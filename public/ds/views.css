@@ -553,7 +553,10 @@ body.kv-spoke #navSegs{display:none;}
 .kr-stats b{font:700 22px/1.1 var(--font-mono);letter-spacing:-.03em;white-space:nowrap;}
 .kr-stats span{font:600 13px var(--font-ui);}
 .kr-stats .g{color:var(--positive);}.kr-stats .r{color:var(--accent);}.kr-stats .b{color:var(--info);}.kr-stats .a{color:var(--pick-ink);}
-@media (min-width:560px){ .kr{padding:24px 28px;} .kr-stats{grid-template-columns:repeat(4,minmax(0,1fr));} .kr-stats b{font-size:28px;} .kr-avg b{font-size:34px;} .kr-title b{font-size:34px;} .kr-bars{height:140px;} }
+/* Sized by the card's own width, not the screen's: on an iPad or laptop the card can sit in a narrow column. */
+.kr{container-type:inline-size;}
+@media (min-width:560px){ .kr{padding:24px 28px;} }
+@container (min-width:500px){ .kr-stats{grid-template-columns:repeat(4,minmax(0,1fr));} .kr-stats b{font-size:28px;} .kr-avg b{font-size:34px;} .kr-title b{font-size:34px;} .kr-bars{height:140px;} }
 @media (max-width:380px){ .kr-bars{gap:2px;} .kr-title b{font-size:24px;} .kr-avg b{font-size:22px;} }
 
 @media (min-width:1024px){
