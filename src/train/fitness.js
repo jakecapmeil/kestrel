@@ -162,12 +162,14 @@ function addDays(dateKey, n) {
 
 async function loadInputs(db, personId, today) {
   const since = addDays(today, -365);
+  // The PR search reads three years of runs; the estimate only the last one.
+  const prSince = addDays(today, -PR_SEARCH_DAYS);
   const [person, workouts, days, maxRow, events, efforts, well, model, goalRows] = await Promise.all([
     db.prepare('SELECT id, prs, five_k_time, five_k_set_at, sex, settings FROM people WHERE id = ?').bind(personId).first(),
     db.prepare(
       `SELECT strava_id, date, name, category, distance_mi, raw_distance_mi, moving_sec, elapsed_sec, avg_hr, max_hr, elev_gain_ft, laps, surface, course, course_id, gps_vc, gps_course, load, temp_f, dew_point_f, effort, hr_effort
        FROM workouts WHERE person_id = ? AND date >= ? ORDER BY date`
-    ).bind(personId, since).all(),
+    ).bind(personId, prSince).all(),
     db.prepare(
       'SELECT date, manual_miles, splits, split_reps, surface FROM training_days WHERE person_id = ? AND date >= ?'
     ).bind(personId, since).all(),
@@ -177,7 +179,7 @@ async function loadInputs(db, personId, today) {
       `SELECT e.date, e.type, e.title, e.location, e.description, l.name AS loc_name FROM events e
        JOIN team_members tm ON tm.team_id = e.team_id AND tm.person_id = ?
        LEFT JOIN locations l ON l.id = e.location_id WHERE e.date >= ?`
-    ).bind(personId, since).all(),
+    ).bind(personId, prSince).all(),
     db.prepare(
       `SELECT b.meters, b.sec, b.date, b.activity_id, w.category, w.laps, w.name, w.distance_mi, w.elev_gain_ft, w.surface, w.course, w.course_id, w.gps_vc, w.gps_course, w.temp_f, w.dew_point_f FROM best_efforts b
        LEFT JOIN workouts w ON w.person_id = b.person_id AND w.strava_id = 'intervals:' || b.activity_id WHERE b.person_id = ?`
@@ -196,7 +198,7 @@ async function loadInputs(db, personId, today) {
   ];
   const courses = await coursesById(db, courseIds);
   return {
-    person, models, courses, workouts: workouts.results, days: days.results, maxHr: maxRow?.m || null,
+    person, models, courses, workouts: workouts.results.filter((w) => w.date >= since), prWorkouts: workouts.results, days: days.results, maxHr: maxRow?.m || null,
     events: events.results, meets: new Set(events.results.filter((e) => e.type === 'meet').map((e) => e.date)),
     efforts: efforts.results, wellness: well.results, paceModel: model || null,
     goals: goalRows.results.map((g) => g.event).filter(Boolean),
@@ -250,11 +252,16 @@ function rawReps(w, dayRow) {
 
 // Race distances a whole run can count as, by GPS distance (3%).
 // 2.5 mi before 4000 m: it's the high school course at Van Cortlandt.
-const RACE_METERS = [1600, MILE, 3200, 2 * MILE, 2.5 * MILE, 4000, 5000, 3 * MILE, 6000, 8000, 10000];
+// 1500 and 3000 are here so a labelled 1500 or 3000 isn't snapped to the 1600 or 3200 (6% away) and filed as one.
+const RACE_METERS = [1500, 1600, MILE, 3000, 3200, 2 * MILE, 2.5 * MILE, 4000, 5000, 3 * MILE, 6000, 8000, 10000];
+// How far back the PR search looks.
+const PR_SEARCH_DAYS = 3 * 365;
 // `extra`: distances raced on the course the run was on (a 6K course, say). `loose`: the run is labelled a race, so a
 // GPS reading further off (XC watches often read 5-7% long) still snaps to the nearest distance.
 function raceDistance(m, extra = [], loose = false) {
-  for (const d of RACE_METERS) if (Math.abs(m - d) / d <= 0.03) return d;
+  // The nearest within 3%, not the first: 1600 and a mile are 0.6% apart.
+  const hit = RACE_METERS.map((d) => ({ d, off: Math.abs(m - d) / d })).filter((x) => x.off <= 0.03).sort((a, b) => a.off - b.off)[0];
+  if (hit) return hit.d;
   // A course's own distances get more slack: a GPS watch reads a measured cross-country 5K anywhere from 4.8 to 5.2 km.
   for (const d of extra) if (Math.abs(m - d) / d <= 0.045) return d;
   if (!loose) return null;
@@ -262,7 +269,8 @@ function raceDistance(m, extra = [], loose = false) {
   return near(extra, 0.08) ?? near(RACE_METERS, 0.06);
 }
 // PR events a race distance updates, and the time scaled to that event.
-const PR_FOR = { 1600: '1600', [MILE]: '1600', 3200: '3200', [2 * MILE]: '3200', 5000: '5K', 10000: '10K' };
+// A 1500 or 3000 has no standard PR event: it is filed under its distance, the key a goal at that distance uses.
+const PR_FOR = { 1500: 'm:1500', 1600: '1600', [MILE]: '1600', 3000: 'm:3000', 3200: '3200', [2 * MILE]: '3200', 5000: '5K', 10000: '10K' };
 // Flat PR distances a whole run can be, by event key. 100 to 1000 m are checked only for PRs, never added to the
 // estimate as races (a PR there counts as one on the next pass, as a typed one does).
 const FLAT_PR_M = [[100, '100'], [200, '200'], [400, '400'], [600, '600'], [800, '800'], [1000, '1000'], [1600, '1600'], [MILE, '1600'],
@@ -286,7 +294,7 @@ function nearestPr(m, list, loose) {
   return list.map((d) => ({ ...d, off: Math.abs(m - d.m) / d.m })).filter((d) => d.off <= tol).sort((a, b) => a.off - b.off)[0] || null;
 }
 
-export function computeFitness({ person, models = modelSet(), workouts, days, maxHr, meets = new Set(), events = [], efforts = [], wellness = [], paceModel = null, courses = new Map(), goals = [] }, today) {
+export function computeFitness({ person, models = modelSet(), workouts, prWorkouts = null, days, maxHr, meets = new Set(), events = [], efforts = [], wellness = [], paceModel = null, courses = new Map(), goals = [] }, today) {
   const RM = models;
   const sources = [];
   const prs = normalizePrs(parsePrs(person?.prs));
@@ -349,7 +357,8 @@ export function computeFitness({ person, models = modelSet(), workouts, days, ma
   const goalDists = goals.map((g) => goalPrTarget(g)).filter((g) => g && !g.flat);
   const prOnly = [...PR_ONLY, ...goalDists.filter((g) => !RACE_METERS.some((d) => Math.abs(d - g.m) / d < 0.005))];
   const goalAt = (m) => goalDists.find((g) => Math.abs(g.m - m) / m < 0.005);
-  for (const w of workouts) {
+  const recentSince = addDays(today, -365);
+  for (const w of prWorkouts || workouts) {
     if (!w.distance_mi || !w.moving_sec || w.category === 'crosstrain') continue;
     const cid = courseIdOf(w, events);
     // A run labelled a race (by the runner, a race tag or Kai) is one: its label is trusted over heart rate and GPS.
@@ -389,7 +398,8 @@ export function computeFitness({ person, models = modelSet(), workouts, days, ma
     const adj = t / cond.factor;
     const credit = cond.factor > 1.004 ? `; ${cond.note}: worth ${fmtTime(adj)} flat and cool` : '';
     const label = `${raceDay ? 'Race' : 'Hard run'} ${m === MILE ? 'mile' : m === 2 * MILE ? '2 mi' : m === 2.5 * MILE ? '2.5 mi' : m === 3 * MILE ? '3 mi' : `${m >= 1000 && m % 1000 === 0 ? m / 1000 + 'K' : m + 'm'}`} in ${fmtTime(t)} (${w.date}${credit})`;
-    sources.push({ kind: 'race', max: true, m, s: adj, age: ageDays(w.date, today), date: w.date, quality: raceDay ? 1 : 0.9, label });
+    // Only the last year's races count toward today's estimate; older ones are searched for PRs only.
+    if (w.date >= recentSince) sources.push({ kind: 'race', max: true, m, s: adj, age: ageDays(w.date, today), date: w.date, quality: raceDay ? 1 : 0.9, label });
     // PRs are the raw time. A race on a course is a PR for that course, never a track one.
     const cname = cid ? courses.get(cid)?.name || '' : '';
     const picked = !!w.course_id && w.course_id !== 'none';
@@ -936,7 +946,7 @@ export function misfiledPrs(prsRaw, workouts, events = []) {
 }
 
 // Takes back the PRs Kestrel found from one run (its course was changed or cleared). The recompute that follows
-// finds again whatever is still true. A PR this run had beaten, from more than a year ago, is not searched for again.
+// finds again whatever is still true. A PR this run had beaten, from more than three years ago, is not searched for again.
 export async function dropAutoPrsFrom(db, personId, run) {
   const row = await db.prepare('SELECT prs FROM people WHERE id = ?').bind(personId).first();
   const prs = normalizePrs(parsePrs(row?.prs));
@@ -948,7 +958,7 @@ export async function dropAutoPrsFrom(db, personId, run) {
 export async function recomputeFitness(db, personId, today) {
   const inputs = await loadInputs(db, personId, today);
   if (!inputs.person) return null;
-  const misfiled = misfiledPrs(inputs.person.prs, inputs.workouts, inputs.events);
+  const misfiled = misfiledPrs(inputs.person.prs, inputs.prWorkouts || inputs.workouts, inputs.events);
   if (misfiled.length) {
     const prs = normalizePrs(parsePrs(inputs.person.prs));
     await Promise.all(misfiled.map((k) => dropPrCheck(db, personId, k, prs[k]?.date)));
