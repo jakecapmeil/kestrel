@@ -5,7 +5,7 @@
 // matter which AI sent it. The built-in Kestrel AI (gemini.js) uses the same scoring.
 import { coachTracking } from './tracking.js';
 import { plansOf, rankOf } from './plans.js';
-import { logTools, callLogTool, LogError, getDays, compactDays, fiveKFor, getPrs, PR_EVENTS } from './log.js';
+import { logTools, callLogTool, LogError, getDays, compactDays, fiveKFor, getPrs, PR_EVENTS, isHandRun, setRunTag, BUILTIN_TAGS } from './log.js';
 import { getFitness } from './fitness.js';
 import { trackMiles } from './workouts.js';
 import { BODY_PARTS } from './body.js';
@@ -414,9 +414,12 @@ async function mergeDuplicates(db, personId, clean) {
   const sameElapsed = (a, b) => a && b && Math.abs(a - b) <= Math.max(5, 0.05 * Math.max(a, b));
   for (const w of clean) {
     if (rows.some((r) => r.strava_id === w.strava_id)) continue;
+    // A run added by hand is never the same run as a watch's: a double on the same day can match on distance. If
+    // the watch later sends that run too, the runner deletes the hand copy.
+    if (isHandRun(w.strava_id)) continue;
     // A run the runner corrected by typing its laps no longer has the watch's distance (0.87 mi became 1.49): the same
     // activity from another source is known by its times instead.
-    const twin = rows.find((r) => r.date === w.date && srcOf(r.strava_id) !== srcOf(w.strava_id)
+    const twin = rows.find((r) => r.date === w.date && !isHandRun(r.strava_id) && srcOf(r.strava_id) !== srcOf(w.strava_id)
       && (r.hand ? sameElapsed(r.moving_sec, w.moving_sec) && sameElapsed(r.elapsed_sec, w.elapsed_sec) : sameDistance(r.gps_mi, w.raw_distance_mi ?? w.distance_mi)
         && (sameTime(r.moving_sec, w.moving_sec) || sameElapsed(r.elapsed_sec, w.elapsed_sec) || sameElapsed(r.moving_sec, w.elapsed_sec)))
       && !clean.some((o) => o !== w && o.strava_id === r.strava_id));
@@ -520,6 +523,50 @@ export async function logWorkouts(db, person, list) {
   });
   await db.batch(stmts);
   return { logged: results, max_hr_used: maxHr, this_week: await weekSummary(db, person, todayInTz()) };
+}
+
+// A run added by hand: no watch, or one the watch missed. It is its own row, scored like a synced run, so it can sit
+// beside a watch's runs on the same day and be edited the same way. tag: a run type the runner picked ('' lets the
+// pace decide). Returns { id }.
+export async function addHandRun(db, person, b, today) {
+  const date = clip(b?.date, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new CoachError('date must be YYYY-MM-DD');
+  if (date > today) throw new CoachError('Runs can be added for today or earlier.');
+  const mi = num(b?.distance_mi, { max: 200 });
+  const sec = r(num(b?.moving_sec, { max: 86400 }));
+  if (!(mi > 0)) throw new CoachError('Add the distance in miles.');
+  if (!(sec > 0)) throw new CoachError('Add how long it took.');
+  const tag = clip(b?.tag, 24);
+  const builtin = tag ? BUILTIN_TAGS.find((t) => t.id === tag) : null;
+  const custom = tag && !builtin ? await db.prepare('SELECT base FROM run_tags WHERE person_id = ? AND name = ?').bind(person.id, tag).first() : null;
+  if (tag && (!(builtin || custom) || tag === 'crosstrain')) throw new CoachError('Unknown run type.');
+  const handId = () => 'hand:' + crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+  const id = handId();
+  const list = [];
+  // A day logged by hand before runs were rows (miles typed on the day): that run becomes a row too, or adding this
+  // one would hide its miles (a day with runs counts only its runs).
+  const hasRuns = await db.prepare('SELECT 1 FROM workouts WHERE person_id = ? AND date = ? LIMIT 1').bind(person.id, date).first();
+  const day = hasRuns ? null : await db.prepare('SELECT manual_miles, minutes FROM training_days WHERE person_id = ? AND date = ?').bind(person.id, date).first();
+  const carry = day?.manual_miles > 0;
+  if (carry) list.push({ activity_id: handId(), date, category: 'easy', distance_mi: day.manual_miles, moving_sec: day.minutes > 0 ? day.minutes * 60 : null });
+  list.push({
+    activity_id: id, date, category: builtin?.base || custom?.base || 'easy', distance_mi: mi, moving_sec: sec,
+    start_local: clip(b?.start_local, 5), name: clip(b?.name, 200), surface: b?.surface === 'track' ? 'track' : '', laps: b?.laps,
+  });
+  await logWorkouts(db, person, list);
+  if (carry) await db.prepare('UPDATE training_days SET manual_miles = NULL, minutes = NULL, runs = NULL, difficulty = NULL WHERE person_id = ? AND date = ?').bind(person.id, date).run();
+  if (tag) await setRunTag(db, person.id, id, tag);
+  return { id, date };
+}
+
+// Remove a run added by hand. Synced runs can't be deleted here (the next sync would bring them back).
+export async function deleteHandRun(db, personId, id) {
+  id = clip(id, 40);
+  if (!isHandRun(id)) throw new CoachError('Only runs added by hand can be deleted. Delete a watch run on the watch.');
+  const row = await db.prepare('SELECT date FROM workouts WHERE person_id = ? AND strava_id = ?').bind(personId, id).first();
+  if (!row) throw new CoachError('That run is already gone.');
+  await db.prepare('DELETE FROM workouts WHERE person_id = ? AND strava_id = ?').bind(personId, id).run();
+  return { date: row.date };
 }
 
 // Runs labeled before the pace check (every lapped run used to come out a "workout"): run the check again on

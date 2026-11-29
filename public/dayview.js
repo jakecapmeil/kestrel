@@ -309,10 +309,12 @@
     return `<h2 class="kv-ct">Every rep</h2>${R.sets ? R.sets.map((S)=> block(S, `Set ${S.n} · ${S.label}`)).join('') : block(R)}`;
   }
   const repCards = (s, R)=> R.sets ? R.sets.map((S)=> repCard(s, S, { n: S.n, of: R.sets.length })).join('') : repCard(s, R);
+  // A session's time to the second (its runs' moving time), not the whole minutes the day's totals use.
+  const sessSec = (s)=> (s.activities || []).reduce((a, z)=> a + (z.moving_sec || 0), 0) || (s.minutes ? s.minutes * 60 : 0);
   function sessionStats(s){
     return `<div class="kd-stats">
       ${stat('Distance', s.miles != null ? r2(s.miles) : null, ' mi')}
-      ${stat('Time', s.minutes ? clock(s.minutes * 60) : null)}
+      ${stat('Time', sessSec(s) ? clock(sessSec(s)) : null)}
       ${stat('Pace', s.pace, '/mi')}
       ${stat('Effort', s.effort, '/10')}
       ${stat('Avg HR', s.avg_hr, ' bpm')}
@@ -332,7 +334,7 @@
     if(s.manual) return `<div class="kd-eb">${eye}Kestrel AI on this session</div><p class="kv-hint">Logged by hand. Ask Kestrel AI about it in chat.</p>`;
     if(!s.report && t?.serverOwn && !t.own) return `<div class="kd-eb">${eye}Kestrel AI on this session</div><p class="kv-hint">Your run summaries are set to your own model, which this device doesn’t have. Switch them back to Kestrel free, or add your model here in You → Integrate.</p><button type="button" class="sm-btn" data-a="sumKestrel">Use Kestrel free for summaries</button>`;
     const btn = t?.own ? `<button type="button" class="sm-btn" data-a="sessReport" data-v="${esc(s.key)}"${busy ? ' disabled' : ''}>${busy ? 'Writing…' : s.report ? 'Rewrite' : 'Write it'} with ${esc(t.label)}</button>` : '';
-    return `<div class="kd-eb">${eye}Kestrel AI on this session</div>${s.report ? `<p>${esc(s.report)}</p>` : `<p class="kv-hint">${t?.own ? 'Not written yet.' : 'Kestrel AI writes this once the run syncs and it reviews your day.'}</p>`}${btn}`;
+    return `<div class="kd-eb">${eye}Kestrel AI on this session</div>${s.report ? `<p>${esc(s.report)}</p>` : `<p class="kv-hint">${t?.own ? 'Not written yet.' : String(s.main_id || '').startsWith('hand:') ? 'Added by hand. Ask Kestrel AI about it in chat.' : 'Kestrel AI writes this once the run syncs and it reviews your day.'}</p>`}${btn}`;
   }
   async function writeReport(x, key){
     const s = sessionOf(x, key), el = document.getElementById('ksReport');
@@ -981,7 +983,7 @@
   }
 
   window.KDay = { setFiveK, prepare, writeReport, peekHtml, mountPeek, dayHtml, sessionHtml, mountSession, sessionOf, shownOf, sessionName, repsOf, notchesHtml, levelOf, mileSplits,
-    setTags, startEdit(x){ startEdit(x); E.x = x; seedSplits(x); }, editing, stopEdit, dirty, dayEditHtml: dayEditHtml2, sessionEditHtml: sessionEditPage, onInput, addSplit, delSplit, useLaps, editPayload };
+    setTags, startEdit(x){ startEdit(x); E.x = x; seedSplits(x); }, editing, stopEdit, dirty, dayEditHtml: dayEditHtml2, sessionEditHtml: sessionEditPage, onInput, addSplit, delSplit, useLaps, editPayload, parseRunTime };
   document.addEventListener('input', (e)=>{ const el = e.target.closest('.kde-on .kde-in'); if(el) onInput(el); });
   document.addEventListener('change', (e)=>{ const el = e.target.closest('.kde-on .kde-in'); if(el && (el.tagName === 'SELECT' || el.type === 'checkbox')) onInput(el); });
 })();

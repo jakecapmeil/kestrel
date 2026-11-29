@@ -95,7 +95,7 @@
       <div class="kv-ch-r"><button type="button" class="pri kd-open" data-a="dayFull" data-v="${d}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2h4v4M6 14H2v-4M14 2 9 7M2 14l5-5"/></svg>${wide() ? 'Full screen' : 'Open'}</button></div></div>
       ${window.KDay.peekHtml(x, wide())}</div>`;
     const head = `<div class="card kv-card kv-dayhead"><div class="kv-ch"><div><div class="kv-eb">${esc(nice(d, { weekday:'long', month:'short', day:'numeric' }))}${isToday ? ' · today' : ''}</div><div class="kv-ct big">${esc(ttl)}</div></div>
-      <div class="kv-ch-r"><button type="button" class="pri" data-a="dayFull" data-v="${d}">${x?.notes || x?.summary ? 'Open' : d <= todayKey() ? 'Add a run' : 'Details'}</button></div></div>
+      <div class="kv-ch-r">${d <= todayKey() && own() ? `<button type="button" class="pri" data-a="addRun" data-v="${d}">Add a run</button>` : ''}<button type="button" class="${d <= todayKey() && own() ? '' : 'pri'}" data-a="dayFull" data-v="${d}">${d > todayKey() ? 'Details' : 'Open'}</button></div></div>
       ${p && !x?.miles ? `<div class="kv-hint">Planned: ${esc(p.type === 'Off' ? 'rest' : `${p.type} ${p.miles} mi`)}${sessionText(p) || p.base?.notes ? ' · ' + esc(sessionText(p) || p.base.notes) : ''}</div>` : ''}
       ${x?.plan ? `<div class="kv-hint">Plan: ${esc(x.plan.planned || x.plan.label || '')}</div>` : ''}
       ${x?.day_line ? `<div class="kv-note"><b>Kestrel AI:</b> ${esc(x.day_line)}</div>` : ''}</div>`;
@@ -127,7 +127,10 @@
     // The session shown in full on the day page (the only one, or on a laptop the one beside the list) can be edited on
     // its own too.
     const picked = window.KDay.shownOf(x, V.sessSel, wide())?.key || null;
-    const btns = own() ? `<span class="kd-acts">${picked ? `<button type="button" class="sm-btn" data-a="sessEdit" data-v="${esc(picked)}">Edit session</button>` : ''}<button type="button" class="sm-btn" data-a="dayEdit">Edit day</button></span>` : '';
+    // A run added by hand can be deleted from here too (on a laptop its page sits beside the list).
+    const ps = picked ? window.KDay.sessionOf(x, picked) : null;
+    const handPicked = ps && !ps.manual && String(ps.main_id || '').startsWith('hand:') && (ps.activities || []).length === 1 ? ps.main_id : null;
+    const btns = own() ? `<span class="kd-acts">${handPicked ? `<button type="button" class="sm-btn" data-a="runDel" data-v="${esc(handPicked)}">Delete run</button>` : ''}${picked ? `<button type="button" class="sm-btn" data-a="sessEdit" data-v="${esc(picked)}">Edit session</button>` : ''}<button type="button" class="sm-btn" data-a="dayEdit">Edit day</button>${d <= todayKey() ? `<button type="button" class="sm-btn" data-a="addRun" data-v="${d}">Add a run</button>` : ''}</span>` : '';
     return `<div class="kd-top"><button type="button" class="kv-back" data-a="back">‹ Back</button>${btns}</div>${window.KDay.dayHtml(x, V.sessSel, wide())}<div id="kvDayHost" hidden></div>`;
   };
   // The date of the page on top: a day page is "day|2026-11-24", a session page "sess|2026-11-24#0".
@@ -282,13 +285,68 @@
     }
     const ss = x.sessions || [], i = ss.indexOf(s);
     const step = ss.length > 1 ? `<div class="ks-step">${i > 0 ? `<button type="button" class="sm-btn" data-a="sessGo" data-v="${esc(ss[i - 1].key)}" aria-label="Previous session">‹</button>` : ''}<span>${i + 1} of ${ss.length}</span>${i < ss.length - 1 ? `<button type="button" class="sm-btn" data-a="sessGo" data-v="${esc(ss[i + 1].key)}" aria-label="Next session">›</button>` : ''}</div>` : '';
-    const edit = own() ? `<button type="button" class="sm-btn" data-a="sessEdit" data-v="${esc(s.key)}">Edit session</button>` : '';
+    const hand = own() && !s.manual && String(s.main_id || '').startsWith('hand:') && (s.activities || []).length === 1;
+    const edit = own() ? `${hand ? `<button type="button" class="sm-btn" data-a="runDel" data-v="${esc(s.main_id)}">Delete run</button>` : ''}<button type="button" class="sm-btn" data-a="sessEdit" data-v="${esc(s.key)}">Edit session</button>` : '';
     return `<div class="kd-top ks-top"><button type="button" class="kv-back" data-a="back">‹ ${esc(nice(d, { weekday:'short', month:'short', day:'numeric' }))}</button>${step}${edit}</div>${window.KDay.sessionHtml(x, s)}`;
   };
   SCREENS.sess.after = (el, key)=>{ const d = String(key).split('#')[0], x = V.cache['day:' + d]; if(x && !window.KDay.editing(d)) window.KDay.mountSession(x, key, own()); };
   ACT.sumKestrel = async ()=>{ await window.kestrelSetSummary?.('kestrel'); redraw(); };
   ACT.sessReport = (key)=>{ const x = V.cache['day:' + String(key).split('#')[0]]; if(x) window.KDay.writeReport(x, key); };
   ACT.sessGo = (key)=>{ V.stack[V.stack.length - 1] = 'sess|' + key; V.sessSel = key; window.scrollTo(0, 0); redraw(); };
+
+  // ---------------------------------------------------------------- Add a run (by hand)
+  // A run with no watch, or one the watch missed: its own session on the day, beside any synced runs. Splits, notes
+  // and the rest are added from the day page afterwards, the same as for any run.
+  ACT.addRun = (d)=>{ if(own() && d && d <= todayKey()) push('addrun|' + d); };
+  SCREENS.addrun = async (d)=>{
+    if(!own()) return need('Pick your name to add a run.');
+    if(!d || d > todayKey()) return `<button type="button" class="kv-back" data-a="back">‹ Back</button>${need('Runs can be added for today or earlier.')}`;
+    const lg = await logRange(d, d), t = lg?.tags || { builtin: [], custom: [] };
+    const opt = (id, label)=> `<option value="${esc(id)}">${esc(label)}</option>`;
+    const types = opt('', 'Auto (from pace)') + (t.builtin || []).filter((x)=> x.id !== 'crosstrain').map((x)=> opt(x.id, x.label)).join('') + (t.custom || []).map((x)=> opt(x.name, x.name)).join('');
+    const now = new Date(), start = d === todayKey() ? `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}` : '';
+    const had = lg?.days?.[0]?.locked ? 'It shows as its own session beside the day’s other runs.' : 'It shows as its own session on the day.';
+    return `<button type="button" class="kv-back" data-a="back">‹ Back</button>
+      <div class="kv-row" style="--c:1.2fr 1fr"><section class="card kv-card"><h2 class="kv-ct">The run</h2><p class="kv-hint">${had}</p>
+      <form class="kv-form" data-f="addRunSave" data-v="${d}">
+        <div class="kv-grid2"><label><span>Distance (mi)</span><input name="mi" inputmode="decimal" placeholder="5" required autofocus></label>
+          <label><span>Time</span><input name="time" inputmode="numeric" placeholder="40:00" required></label>
+          <label><span>Started at</span><input name="start" type="time" value="${start}"></label>
+          <label><span>Run type</span><select name="tag">${types}</select></label></div>
+        <label><span>Name (optional)</span><input name="name" maxlength="200" placeholder="Treadmill, Easy loop with the team"></label>
+        <label class="kv-check"><input type="checkbox" name="track"> On the track</label>
+        <div class="kv-btns"><button type="submit" class="pri">Add run</button><button type="button" data-a="back">Cancel</button><span class="kv-hint" id="addRunMsg" role="status"></span></div>
+      </form></section>
+      ${card('Then', '', '<div class="kv-how"><p><b>Splits:</b> open the run and press Edit session to type its laps or reps.</p><p><b>Time:</b> 40:00, 1:05:30, or just minutes (40).</p><p><b>Watch caught it after all?</b> Delete this one from its page, so it isn’t counted twice.</p></div>')}</div>`;
+  };
+  ACT.addRunSave = async (d, f)=>{
+    const b = Object.fromEntries(new FormData(f)), msg = document.getElementById('addRunMsg');
+    const say = (t)=>{ if(msg) msg.textContent = t; else alert(t); };
+    const mi = Number(String(b.mi || '').trim()), sec = window.KDay.parseRunTime(b.time);
+    if(!(mi > 0) || mi > 200) return say('Distance: miles as a number, like 5 or 6.2.');
+    if(!(sec > 0)) return say('Time: 40:00, 1:05:30, or minutes (40).');
+    const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Adding…';
+    const r = await post('/api/log/run', { personId:activePersonId, date:d, distance_mi:mi, moving_sec:sec, start_local:b.start || '', tag:b.tag || '', name:b.name || '', surface:b.track ? 'track' : '' });
+    if(!r || r.error){ btn.disabled = false; btn.textContent = 'Add run'; return say(r?.error || 'Couldn’t save. Check your connection.'); }
+    V.cache = {}; fitnessData = null;
+    try{ window.dispatchEvent(new Event('kestrel:log-changed')); }catch(e){}
+    toast((r.new_prs || []).length ? `Run added · new PR: ${r.new_prs.map((p)=> `${p.event} ${p.time}`).join(', ')}` : 'Run added');
+    // Back to the day, which now has the run.
+    V.stack.pop();
+    if(V.stack[V.stack.length - 1] !== 'day|' + d) V.stack.push('day|' + d);
+    V.sel = d; window.scrollTo(0, 0); redraw();
+  };
+  ACT.runDel = async (id)=>{
+    if(!confirm('Delete this run? It comes off your log, your totals and your fitness.')) return;
+    const r = await post('/api/log/run/delete', { personId:activePersonId, strava_id:id });
+    if(r?.error) return alert(r.error);
+    V.cache = {}; fitnessData = null; V.sessSel = null;
+    try{ window.dispatchEvent(new Event('kestrel:log-changed')); }catch(e){}
+    toast('Run deleted');
+    const top = V.stack[V.stack.length - 1] || '';
+    if(top.startsWith('sess|')) V.stack.pop();
+    redraw();
+  };
 
   // ---------------------------------------------------------------- Run › The Kestrel ethos
   // What every Kestrel AI follows, whichever model runs it, and the runner's own ethos on top.

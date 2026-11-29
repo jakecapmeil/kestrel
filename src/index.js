@@ -16,7 +16,7 @@ import { WORKOUTS, WORKOUT_GROUPS, workoutGroup, workoutTargets, personalWorkout
 import { maxHrFor, vo2rFor, editRuns, handLaps, bodyStatus, followSplitsText } from './train/coach.js';
 import { SUMMARY_RUBRIC, activityFacts, templateReport, templateDayLine, allowedNumbers, ungroundedNumbers } from './train/runfacts.js';
 import { paceStructure } from './train/grade.js';
-import { todayInTz, weekStartOf, weekKindOf, meetDates, WEEK_KINDS, getCoachContext, compactFitness, loadPerson, planFor, COACH_TOOLS, callCoachTool, personForToken, workoutsForApp, issueCoachToken, CoachError } from './train/coach.js';
+import { todayInTz, weekStartOf, weekKindOf, meetDates, WEEK_KINDS, getCoachContext, compactFitness, loadPerson, planFor, COACH_TOOLS, callCoachTool, personForToken, workoutsForApp, issueCoachToken, CoachError, addHandRun, deleteHandRun } from './train/coach.js';
 import { connect as icuConnect, disconnect as icuDisconnect, status as icuStatus, syncPerson, importHistory, syncDue, IntervalsError, SYNC_CRON, splitsText as icuSplitsText } from './train/intervals.js';
 import { getFitness, recomputeFitness, fitnessHistory, dropAutoPrsFrom } from './train/fitness.js';
 import { snapshotDue, calibrationFor } from './train/calibration.js';
@@ -385,6 +385,16 @@ async function rewriteFromFacts(db, personId, date, changed) {
   }
   const line = day.day_line ? templateDayLine(all) : '';
   if (line) await saveDay(db, personId, date, { day_line: line });
+}
+
+// A run added or deleted by hand: the day's line (when it has one) is written again from the runs now on the day, so
+// it neither leaves the new run out nor names the deleted one.
+async function refreshDayLine(db, personId, date) {
+  const day = (await getDays(db, personId, date, date))[0];
+  if (!day?.day_line) return;
+  const all = [];
+  for (const s of (day.sessions || []).filter((x) => x.main_id && !x.manual)) all.push({ main_id: String(s.main_id), facts: await sessionFacts(db, personId, s) });
+  await saveDay(db, personId, date, { day_line: (all.length && templateDayLine(all)) || '' });
 }
 
 // ------------------------------------------------------------------ teams
@@ -2509,6 +2519,21 @@ async function route(request, env, url) {
     const day = await saveDay(db, me.id, date, fields);
     if ('split_reps' in fields || 'manual_miles' in fields) await db.prepare('UPDATE fitness_states SET computed_at = 0 WHERE person_id = ?').bind(me.id).run();
     return json(day);
+  }
+  // Add a run by hand, on any day up to today: one with no watch, or one the watch missed beside its other runs.
+  if (path === '/api/log/run') {
+    const run = await addHandRun(db, await loadPerson(db, me.id), b, today);
+    await refreshDayLine(db, me.id, run.date);
+    const fitness = await recomputeFitness(db, me.id, today).catch(() => null);
+    return json({ ok: true, ...run, new_prs: fitness?.new_prs || [] });
+  }
+  if (path === '/api/log/run/delete') {
+    const id = str(b.strava_id, 40);
+    const { date } = await deleteHandRun(db, me.id, id);
+    await refreshDayLine(db, me.id, date);
+    await dropAutoPrsFrom(db, me.id, id);
+    await recomputeFitness(db, me.id, today).catch(() => null);
+    return json({ ok: true });
   }
   if (path === '/api/intervals/connect') return json(await icuConnect(env, me.id, b.athleteId, b.apiKey));
   if (path === '/api/intervals/disconnect') return json(await icuDisconnect(env, me.id));

@@ -130,22 +130,20 @@
     const date = todayKeyOf(sm.date);
     btn.disabled = true;
     try{
-      const res = await fetch(`/api/log?personId=${encodeURIComponent(activePersonId)}&from=${date}&to=${date}`, { cache:'no-store' });
-      const day = (await res.json()).days?.[0] || null;
-      const fields = {};
+      // Its own run on the day (beside any watch runs), scored like a synced one.
       const effort = Number(document.getElementById('recEffort')?.value);
       const note = (document.getElementById('recNote')?.value || '').trim();
-      const tag = `Recorded with Kestrel GPS: ${mi.toFixed(2)} mi in ${clock(sm.sec)} (${pace(sm.dist, sm.sec)}/mi).`;
-      if(!day?.locked){
-        fields.manual_miles = Math.round(((day?.miles || 0) + mi) * 100) / 100;
-        fields.minutes = Math.round((day?.minutes || 0) + sm.sec / 60);
-        fields.runs = (day?.runs || 0) + 1;
-        if(effort >= 1 && effort <= 10) fields.difficulty = Math.round(effort);
-        if(!(day?.split_reps || []).length && sm.splits.length > 1) fields.split_reps = sm.splits.map(x=>({ m:x.m, s:x.s, rest:'' }));
-      }
-      fields.notes = [day?.notes, note, tag].filter(Boolean).join('\n');
-      const out = await apiPost('/api/log/day', { personId:activePersonId, date, fields });
+      const laps = sm.splits.length > 1 ? sm.splits.map(x=>({ m:x.m, s:x.s })) : undefined;
+      const out = await apiPost('/api/log/run', { personId:activePersonId, date, distance_mi:Math.round(mi * 100) / 100, moving_sec:Math.round(sm.sec),
+        start_local:`${pad(sm.date.getHours())}:${pad(sm.date.getMinutes())}`, name:'Recorded with Kestrel GPS', laps });
       if(!out || out.error) throw new Error(out?.error || 'Couldn’t save. Check your connection.');
+      // How it felt goes in the day's notes.
+      const extra = [effort >= 1 && effort <= 10 ? `Effort ${Math.round(effort)}/10.` : '', note].filter(Boolean).join(' ');
+      if(extra){
+        const res = await fetch(`/api/log?personId=${encodeURIComponent(activePersonId)}&from=${date}&to=${date}`, { cache:'no-store' });
+        const day = (await res.json()).days?.[0] || null;
+        await apiPost('/api/log/day', { personId:activePersonId, date, fields:{ notes:[day?.notes, extra].filter(Boolean).join('\n') } });
+      }
       R.summary.saved = true;
       Object.assign(R, { state:'idle', pts:[], dist:0, el:0, splits:[] });
       persist();
