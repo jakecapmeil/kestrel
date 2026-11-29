@@ -5,7 +5,7 @@
 // matter which AI sent it. The built-in Kestrel AI (gemini.js) uses the same scoring.
 import { coachTracking } from './tracking.js';
 import { plansOf, rankOf } from './plans.js';
-import { logTools, callLogTool, LogError, getDays, compactDays, fiveKFor, getPrs, PR_EVENTS } from './log.js';
+import { logTools, callLogTool, LogError, getDays, compactDays, fiveKFor, getPrs, PR_EVENTS, isHandRun, setRunTag, BUILTIN_TAGS } from './log.js';
 import { getFitness } from './fitness.js';
 import { trackMiles } from './workouts.js';
 import { BODY_PARTS } from './body.js';
@@ -404,7 +404,8 @@ async function mergeDuplicates(db, personId, clean) {
   const dates = [...new Set(clean.map((w) => w.date))];
   if (!dates.length) return;
   const rows = (await db.prepare(
-    `SELECT strava_id, date, distance_mi, COALESCE(raw_distance_mi, distance_mi) AS gps_mi, moving_sec, elapsed_sec, avg_hr, max_hr, avg_cadence, elev_gain_ft, temp_f, dew_point_f FROM workouts WHERE person_id = ? AND date IN (${dates.map(() => '?').join(',')})`
+    `SELECT strava_id, date, distance_mi, COALESCE(raw_distance_mi, distance_mi) AS gps_mi, moving_sec, elapsed_sec, avg_hr, max_hr, avg_cadence, elev_gain_ft, temp_f, dew_point_f,
+       laps LIKE '%"f":2%' AS hand FROM workouts WHERE person_id = ? AND date IN (${dates.map(() => '?').join(',')})`
   ).bind(personId, ...dates).all()).results;
   const srcOf = (id) => (id.includes(':') ? id.split(':')[0] : 'strava');
   const sameDistance = (a, b) => a && b && Math.abs(a - b) <= Math.max(0.02, 0.015 * Math.max(a, b));
@@ -413,9 +414,14 @@ async function mergeDuplicates(db, personId, clean) {
   const sameElapsed = (a, b) => a && b && Math.abs(a - b) <= Math.max(5, 0.05 * Math.max(a, b));
   for (const w of clean) {
     if (rows.some((r) => r.strava_id === w.strava_id)) continue;
-    const twin = rows.find((r) => r.date === w.date && srcOf(r.strava_id) !== srcOf(w.strava_id)
-      && sameDistance(r.gps_mi, w.raw_distance_mi ?? w.distance_mi)
-      && (sameTime(r.moving_sec, w.moving_sec) || sameElapsed(r.elapsed_sec, w.elapsed_sec) || sameElapsed(r.moving_sec, w.elapsed_sec))
+    // A run added by hand is never the same run as a watch's: a double on the same day can match on distance. If
+    // the watch later sends that run too, the runner deletes the hand copy.
+    if (isHandRun(w.strava_id)) continue;
+    // A run the runner corrected by typing its laps no longer has the watch's distance (0.87 mi became 1.49): the same
+    // activity from another source is known by its times instead.
+    const twin = rows.find((r) => r.date === w.date && !isHandRun(r.strava_id) && srcOf(r.strava_id) !== srcOf(w.strava_id)
+      && (r.hand ? sameElapsed(r.moving_sec, w.moving_sec) && sameElapsed(r.elapsed_sec, w.elapsed_sec) : sameDistance(r.gps_mi, w.raw_distance_mi ?? w.distance_mi)
+        && (sameTime(r.moving_sec, w.moving_sec) || sameElapsed(r.elapsed_sec, w.elapsed_sec) || sameElapsed(r.moving_sec, w.elapsed_sec)))
       && !clean.some((o) => o !== w && o.strava_id === r.strava_id));
     if (twin) w.strava_id = twin.strava_id;
   }
@@ -460,11 +466,23 @@ export async function logWorkouts(db, person, list) {
   const dates = clean.map((w) => w.date).sort();
   const meets = await meetDates(db, person.id, dates[0], addDays(dates[dates.length - 1], 6));
   const plan = planFor(person);
+  // Runs the runner corrected by hand (typed laps, f: 2) keep their laps, distance and time when logged again (Claude's
+  // log_workouts, a re-import): they are scored from the runner's numbers, not the watch's GPS.
+  const own = new Map((await db.prepare(
+    `SELECT strava_id, laps, distance_mi, raw_distance_mi, moving_sec FROM workouts
+     WHERE person_id = ? AND laps LIKE '%"f":2%' AND strava_id IN (${clean.map(() => '?').join(',')})`
+  ).bind(person.id, ...clean.map((w) => w.strava_id)).all()).results.map((x) => [x.strava_id, x]));
   const now = Date.now();
   const results = [];
   const stmts = clean.map((w) => {
+    const mine = own.get(w.strava_id);
+    if (mine) {
+      // A report sent with the watch's numbers describes a run that is no longer there: the corrected one keeps its own.
+      if (w.summary && (movedBy(w.distance_mi, mine.distance_mi, 0.05) || movedBy(w.moving_sec, mine.moving_sec, 10))) w.summary = '';
+      Object.assign(w, { laps: mine.laps, distance_mi: mine.distance_mi, raw_distance_mi: mine.raw_distance_mi, moving_sec: mine.moving_sec });
+    }
     // Whoever labeled the run (rules, Kestrel AI, Claude), its pace has the last word on "workout".
-    w.category = checkedCategory(w, gctx, { meetDay: meets.includes(w.date) }).category;
+    w.category = checkedCategory(w, gctx, { meetDay: meets.includes(w.date), handLaps: !!mine }).category;
     const planned = plannedFor(plan, w.date, meets);
     const g = gradeOfRun(w, gctx);
     const effort = g.effort;
@@ -488,7 +506,7 @@ export async function logWorkouts(db, person, list) {
          planned_type=excluded.planned_type, planned_miles=excluded.planned_miles, effort=excluded.effort,
          plan_score=excluded.plan_score, load=excluded.load, rating=excluded.rating,
          summary=COALESCE(NULLIF(excluded.summary, ''), summary), library_id=COALESCE(NULLIF(excluded.library_id, ''), library_id),
-         start_local=COALESCE(NULLIF(excluded.start_local, ''), start_local), laps=COALESCE(NULLIF(excluded.laps, ''), laps),
+         start_local=COALESCE(NULLIF(excluded.start_local, ''), start_local), laps=CASE WHEN laps LIKE '%"f":2%' THEN laps ELSE COALESCE(NULLIF(excluded.laps, ''), laps) END,
          surface=CASE WHEN excluded.surface = 'track' THEN 'track' ELSE surface END,
          raw_distance_mi=COALESCE(excluded.raw_distance_mi, raw_distance_mi), raw_elev_ft=COALESCE(excluded.raw_elev_ft, raw_elev_ft),
          temp_f=COALESCE(excluded.temp_f, temp_f), dew_point_f=COALESCE(excluded.dew_point_f, dew_point_f),
@@ -505,6 +523,50 @@ export async function logWorkouts(db, person, list) {
   });
   await db.batch(stmts);
   return { logged: results, max_hr_used: maxHr, this_week: await weekSummary(db, person, todayInTz()) };
+}
+
+// A run added by hand: no watch, or one the watch missed. It is its own row, scored like a synced run, so it can sit
+// beside a watch's runs on the same day and be edited the same way. tag: a run type the runner picked ('' lets the
+// pace decide). Returns { id }.
+export async function addHandRun(db, person, b, today) {
+  const date = clip(b?.date, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new CoachError('date must be YYYY-MM-DD');
+  if (date > today) throw new CoachError('Runs can be added for today or earlier.');
+  const mi = num(b?.distance_mi, { max: 200 });
+  const sec = r(num(b?.moving_sec, { max: 86400 }));
+  if (!(mi > 0)) throw new CoachError('Add the distance in miles.');
+  if (!(sec > 0)) throw new CoachError('Add how long it took.');
+  const tag = clip(b?.tag, 24);
+  const builtin = tag ? BUILTIN_TAGS.find((t) => t.id === tag) : null;
+  const custom = tag && !builtin ? await db.prepare('SELECT base FROM run_tags WHERE person_id = ? AND name = ?').bind(person.id, tag).first() : null;
+  if (tag && (!(builtin || custom) || tag === 'crosstrain')) throw new CoachError('Unknown run type.');
+  const handId = () => 'hand:' + crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+  const id = handId();
+  const list = [];
+  // A day logged by hand before runs were rows (miles typed on the day): that run becomes a row too, or adding this
+  // one would hide its miles (a day with runs counts only its runs).
+  const hasRuns = await db.prepare('SELECT 1 FROM workouts WHERE person_id = ? AND date = ? LIMIT 1').bind(person.id, date).first();
+  const day = hasRuns ? null : await db.prepare('SELECT manual_miles, minutes FROM training_days WHERE person_id = ? AND date = ?').bind(person.id, date).first();
+  const carry = day?.manual_miles > 0;
+  if (carry) list.push({ activity_id: handId(), date, category: 'easy', distance_mi: day.manual_miles, moving_sec: day.minutes > 0 ? day.minutes * 60 : null });
+  list.push({
+    activity_id: id, date, category: builtin?.base || custom?.base || 'easy', distance_mi: mi, moving_sec: sec,
+    start_local: clip(b?.start_local, 5), name: clip(b?.name, 200), surface: b?.surface === 'track' ? 'track' : '', laps: b?.laps,
+  });
+  await logWorkouts(db, person, list);
+  if (carry) await db.prepare('UPDATE training_days SET manual_miles = NULL, minutes = NULL, runs = NULL, difficulty = NULL WHERE person_id = ? AND date = ?').bind(person.id, date).run();
+  if (tag) await setRunTag(db, person.id, id, tag);
+  return { id, date };
+}
+
+// Remove a run added by hand. Synced runs can't be deleted here (the next sync would bring them back).
+export async function deleteHandRun(db, personId, id) {
+  id = clip(id, 40);
+  if (!isHandRun(id)) throw new CoachError('Only runs added by hand can be deleted. Delete a watch run on the watch.');
+  const row = await db.prepare('SELECT date FROM workouts WHERE person_id = ? AND strava_id = ?').bind(personId, id).first();
+  if (!row) throw new CoachError('That run is already gone.');
+  await db.prepare('DELETE FROM workouts WHERE person_id = ? AND strava_id = ?').bind(personId, id).run();
+  return { date: row.date };
 }
 
 // Runs labeled before the pace check (every lapped run used to come out a "workout"): run the check again on
@@ -555,10 +617,25 @@ export function handLaps(v) {
     .filter((l) => l.m >= 50 && l.m <= 20000 && l.s > 0 && l.s < 7200);
 }
 
+// The miles a run's laps add up to, when they cover its moving time (within 10%, or 15 s) and its distance doesn't
+// (more than 10%, or 80 m, apart). null when the run's own distance stands. The editor applies the same rule
+// (public/dayview.js lapsRule) so the runner sees the distance before saving.
+export function lapsMiles(laps, w) {
+  const ok = (Array.isArray(laps) ? laps : []).filter((l) => l?.m > 0 && l?.s > 0);
+  if (!ok.length || ok.length !== laps.length || !(w.moving_sec > 0)) return null;
+  const m = ok.reduce((a, l) => a + l.m, 0), s = ok.reduce((a, l) => a + l.s, 0), had = (w.distance_mi || 0) * 1609.344;
+  if (Math.abs(s - w.moving_sec) > Math.max(15, w.moving_sec * 0.1) || Math.abs(m - had) <= Math.max(80, had * 0.1)) return null;
+  return Math.round(m / 16.09344) / 100;
+}
+// Did a number move enough that a report quoting the old one is now wrong? (3%, and at least the floor.)
+const movedBy = (now, was, floor) => Math.abs((now || 0) - (was || 0)) > Math.max(floor, Math.abs(was || 0) * 0.03);
+
 // The runner's own corrections to synced runs. edits: [{ strava_id, distance_mi?, moving_sec?, laps? }]. Each run is
 // then scored again the way a sync scores it: the pace check on its category (unless the runner tagged it),
 // difficulty, load and plan score. The edited distance is also the run's GPS distance from now on, so grading and the
-// track toggle both start from it. Returns [{ strava_id, category, effort }].
+// track toggle both start from it. Typed laps that are the whole run set its distance (lapsMiles).
+// Returns [{ strava_id, date, category, effort, stale?, remeasured?, laps_before?, laps_after?, track? }]: stale when
+// the type, distance or time changed enough to make a report wrong, remeasured when the distance or time changed at all.
 export async function editRuns(db, person, edits) {
   if (!Array.isArray(edits) || !edits.length) return [];
   if (edits.length > 20) throw new CoachError('Edit at most 20 runs at once');
@@ -576,8 +653,9 @@ export async function editRuns(db, person, edits) {
   const out = [];
   const stmts = [];
   for (const e of edits) {
-    const w = { ...rows.find((x) => x.strava_id === clip(e?.strava_id, 80)) };
-    if (!w.strava_id) continue;
+    const saved = rows.find((x) => x.strava_id === clip(e?.strava_id, 80));
+    if (!saved) continue;
+    const w = { ...saved };
     if (e.distance_mi !== undefined) {
       const mi = num(e.distance_mi, { min: 0.01, max: 200 });
       if (mi === null) throw new CoachError('Distance must be between 0.01 and 200 miles');
@@ -590,11 +668,31 @@ export async function editRuns(db, person, edits) {
       w.moving_sec = Math.round(sec);
       if (!(w.elapsed_sec >= w.moving_sec)) w.elapsed_sec = w.moving_sec;
     }
-    if (e.laps !== undefined) { const laps = handLaps(e.laps); w.laps = laps.length ? JSON.stringify(laps) : ''; }
-    if (!w.tag) w.category = checkedCategory(w, gctx, { meetDay: meets.includes(w.date) }).category;
+    const lapsBefore = w.laps || '';
+    if (e.laps !== undefined) {
+      const laps = handLaps(e.laps);
+      // Splits sent but none readable: a mistake, not a request to clear them (that is an empty list).
+      if (!laps.length && Array.isArray(e.laps) && e.laps.length) throw new CoachError('Every split needs a distance (50 m or more) and a time.');
+      w.laps = laps.length ? JSON.stringify(laps) : '';
+    }
+    // Laps the runner typed (now or before) are what was run, so they can make it a workout on their own.
+    let typed = false, lapList = [];
+    try { lapList = JSON.parse(w.laps || '[]') || []; typed = lapList.some((l) => l?.f === 2); } catch { /* none */ }
+    // Typed laps that take as long as the run are the run: a watch indoors reads 0.87 mi for 2400 m of reps, and the
+    // miles count what was run. A distance the runner typed wins.
+    const fromLaps = typed && e.distance_mi === undefined ? lapsMiles(lapList, w) : null;
+    if (fromLaps != null) { w.distance_mi = fromLaps; w.raw_distance_mi = fromLaps; }
+    if (!w.tag) w.category = checkedCategory(w, gctx, { meetDay: meets.includes(w.date), handLaps: typed }).category;
     const g = gradeOfRun(w, gctx);
     const plan_score = planScoreOf(w, g.hr_effort, plannedFor(plan, w.date, meets));
-    out.push({ strava_id: w.strava_id, category: w.category, effort: g.effort });
+    out.push({ strava_id: w.strava_id, date: w.date, category: w.category, effort: g.effort,
+      // What a report written from the old numbers would now get wrong: the run type, the distance or the time
+      // (a tweak of a few hundredths leaves it standing).
+      ...(w.category !== saved.category || movedBy(w.distance_mi, saved.distance_mi, 0.05) || movedBy(w.moving_sec, saved.moving_sec, 10) ? { stale: true } : {}),
+      ...(w.distance_mi !== saved.distance_mi || w.moving_sec !== saved.moving_sec ? { remeasured: true } : {}),
+      // The laps' record for the day's splits line: when they changed, or when they are the runner's own (a run whose
+      // distance was just made to match its typed laps can only now become the day's workout).
+      ...(e.laps !== undefined || typed ? { laps_before: lapsBefore, laps_after: w.laps || '', track: w.surface === 'track' } : {}) });
     stmts.push(db.prepare(
       `UPDATE workouts SET distance_mi = ?, raw_distance_mi = ?, moving_sec = ?, elapsed_sec = ?, laps = ?, category = ?, effort = ?, hr_effort = ?,
          load = ?, plan_score = ?, rating = ?, updated_at = ? WHERE person_id = ? AND strava_id = ?`
@@ -606,6 +704,26 @@ export async function editRuns(db, person, edits) {
     await db.batch(stmts);
   }
   return out;
+}
+
+// The day's splits line was written from a run's laps at sync. When those laps are corrected, the line follows: when it
+// is still the one made from the old laps, or when it is a sync-written line ("384m 1:43 (7:11/mi, 145); ...") and the
+// corrected run is now the day's workout (a line the runner or the coach wrote in their own words stays).
+// changed: editRuns' own record, [{ date, category, laps_before, laps_after, track }]. text(laps, track) builds the line.
+const SYNC_SPLIT = String.raw`(?:\d+m|1 mi) (?:\d+:\d{2}|\d+s) \(\d+:\d{2}/mi(?:, \d+)?\)`;
+export const SYNC_SPLITS = new RegExp(`^${SYNC_SPLIT}(?:; ${SYNC_SPLIT})*$`);
+export async function followSplitsText(db, personId, changed, text) {
+  const parse = (s) => { try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a.filter((l) => l?.m > 0 && l?.s > 0) : []; } catch { return []; } };
+  for (const c of changed) {
+    const before = parse(c.laps_before), after = parse(c.laps_after);
+    const day = await db.prepare('SELECT splits FROM training_days WHERE person_id = ? AND date = ?').bind(personId, c.date).first();
+    if (!day) continue;
+    const fromOld = day.splits && before.length && (day.splits === text(before, c.track) || day.splits === text(before, !c.track));
+    // An empty line counts as the sync's: splits cleared and typed again bring it back.
+    const synced = (!day.splits || SYNC_SPLITS.test(day.splits)) && (c.category === 'workout' || c.category === 'race') && after.length;
+    if (!fromOld && !synced) continue;
+    await db.prepare('UPDATE training_days SET splits = ? WHERE person_id = ? AND date = ?').bind(after.length ? text(after, c.track) : '', personId, c.date).run();
+  }
 }
 
 // Runs logged before Kestrel read the weather: look it up, then rescore

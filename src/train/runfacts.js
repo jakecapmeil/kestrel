@@ -42,6 +42,28 @@ TRACK: a session on a track (facts.on_track, or reps on 200/400/800/1600 marks o
 
 // ---------------------------------------------------------------- facts
 
+// A set of reps of different lengths, by name: "3 × (600 m + 200 m)", "4 × 1000 m + 4 × 200 m". null when the reps
+// are all one length (the count and average say it) or follow no pattern. The session page names them the same way
+// (public/dayview.js cycleLabel, distLabel).
+// Written exactly as the session page writes it (public/dayview.js distLabel), so the report and the page agree.
+const distWord = (m, track) => (!track && Math.abs(m - MILE) < 40 ? '1 mi' : `${m >= 200 ? Math.round(m / 100) * 100 : Math.round(m / 10) * 10} m`);
+export function setLabel(work, track = false) {
+  const tol = track ? 0.06 : 0.12;
+  const groups = [];
+  for (const l of work) {
+    const g = groups[groups.length - 1];
+    if (g && Math.abs(l.m - g.m) <= Math.max(25, g.m * tol)) { g.m = (g.m * g.n + l.m) / (g.n + 1); g.n++; } else groups.push({ m: l.m, n: 1 });
+  }
+  if (groups.length < 2) return null;
+  const word = (g) => (g.n > 1 ? `${g.n} × ${distWord(g.m, track)}` : distWord(g.m, track));
+  for (const c of [2, 3]) {
+    if (groups.length < c * 2 || groups.length % c) continue;
+    const head = groups.slice(0, c);
+    if (groups.every((g, i) => g.n === head[i % c].n && Math.abs(g.m - head[i % c].m) <= Math.max(25, head[i % c].m * tol))) return `${groups.length / c} × (${head.map(word).join(' + ')})`;
+  }
+  return groups.length <= 3 && groups.some((g) => g.n > 1) ? groups.map(word).join(' + ') : null;
+}
+
 // One activity. x: { id, name, type, category (Kestrel's rule label), miles, sec (moving seconds), avg_hr, max_hr,
 // elev_ft, laps: [{ m, s, hr }], paceInfo (paceStructure() result), track, gps (1 | 0 | null), note }, ctx: { maxHr, vo2r }.
 export function activityFacts(x, { maxHr }) {
@@ -71,12 +93,19 @@ export function activityFacts(x, { maxHr }) {
   // No pace fitness to tell the fast laps by (a new runner), but the run was labelled a workout or race: its laps are the work.
   let lapWord = 'fast lap';
   if (work.length < 2 && ['workout', 'race'].includes(x.category)) {
-    const all = (x.laps || []).filter((l) => l?.m >= 250 && l?.s > 0);
+    // The same floor as the pace check: a watch's laps from 250 m, typed ones from 100 m (grade.js paceStructure).
+    const typed = (x.laps || []).some((l) => l?.f === 2);
+    const all = (x.laps || []).filter((l) => l?.m >= (typed ? 100 : 250) && l?.s > 0);
     if (all.length >= 2) { work = all; lapWord = 'lap'; }
   }
   if (work.length >= 2) {
     const secPerMile = (l) => (l.s / l.m) * MILE;
-    const paces = work.map(secPerMile);
+    // Fade and evenness compare like with like: in a mixed set, the reps as long as the first (the 600s, not a 600
+    // against the last 200).
+    const set = setLabel(work, x.track);
+    const like = set ? work.filter((l) => Math.abs(l.m - work[0].m) <= Math.max(25, work[0].m * (x.track ? 0.06 : 0.12))) : work;
+    const one = set && like.length >= 2 ? `${distWord(work[0].m, x.track)} rep` : lapWord;
+    const paces = (like.length >= 2 ? like : work).map(secPerMile);
     const totalM = work.reduce((a, l) => a + l.m, 0), totalS = work.reduce((a, l) => a + l.s, 0);
     const avgM = Math.round(totalM / work.length / 50) * 50;
     const avgPace = (totalS / totalM) * MILE;
@@ -84,10 +113,13 @@ export function activityFacts(x, { maxHr }) {
     const spread = Math.round(Math.max(...paces) - Math.min(...paces));
     const hrs = work.map((l) => l.hr).filter(Boolean);
     f.reps = { n: work.length, avg_m: avgM, avg_pace: pace(avgPace), zone: p.rep_zone || null, pct_of_race_vo2max: p.rep_pct != null ? Math.round(p.rep_pct * 100) : null, fade_s_per_mile: fade, spread_s_per_mile: spread, first_hr: hrs[0] ?? null, last_hr: hrs.length ? hrs[hrs.length - 1] : null };
-    f.findings.push(`${work.length} ${lapWord}s averaging ${avgM} m at ${pace(avgPace)}/mi${p.rep_zone ? `, ${ZONE_WORD[p.rep_zone]} for this runner (${f.reps.pct_of_race_vo2max}% of race VO2max)` : ''}.`);
-    if (fade >= 5) { f.findings.push(`The last ${lapWord} was ${fade} s/mi slower than the first.`); f.flags.push('fade'); }
-    else if (fade <= -5) f.findings.push(`The ${lapWord}s got quicker: the last was ${-fade} s/mi faster than the first.`);
-    else if (spread <= 6) f.findings.push(spread === 0 ? `The ${lapWord}s were all the same pace.` : `The ${lapWord}s were even (within ${spread} s/mi of each other).`);
+    // Reps of different lengths ("3 × (600 m + 200 m)") are named as a set: their average length would read as 400s.
+    if (set) f.reps.set = set;
+    const zone = p.rep_zone ? `, ${ZONE_WORD[p.rep_zone]} for this runner (${f.reps.pct_of_race_vo2max}% of race VO2max)` : '';
+    f.findings.push(set ? `${set}: ${work.length} ${lapWord}s at ${pace(avgPace)}/mi on average${zone}.` : `${work.length} ${lapWord}s averaging ${avgM} m at ${pace(avgPace)}/mi${zone}.`);
+    if (fade >= 5) { f.findings.push(`The last ${one} was ${fade} s/mi slower than the first.`); f.flags.push('fade'); }
+    else if (fade <= -5) f.findings.push(`The ${one}s got quicker: the last was ${-fade} s/mi faster than the first.`);
+    else if (spread <= 6) f.findings.push(spread === 0 ? `The ${one}s were all the same pace.` : `The ${one}s were even (within ${spread} s/mi of each other).`);
     if (hrs.length >= 3 && hrs[hrs.length - 1] - hrs[0] >= 8) { f.findings.push(`Heart rate rose from ${hrs[0]} to ${hrs[hrs.length - 1]} bpm across the ${lapWord}s.`); f.flags.push('hr_drift'); }
   } else if (p.kind === 'tempo' || p.kind === 'steady') {
     f.findings.push('Most of the run was at tempo pace or quicker.');
@@ -143,6 +175,9 @@ function totals(sess) {
   return { miles, parts: sess.facts.length };
 }
 const mainOf = (sess) => sess.facts.find((f) => f.id === String(sess.main_id)) || sess.facts[0];
+// The main part's pace stands for the session, except for a workout or race with a warm-up and cool-down: "5 mi at
+// 4:30/mi" would be the reps' pace over the whole day's miles (the reps' own paces follow in the findings).
+const paceOf = (m, parts) => (m.pace && !(parts > 1 && ['workout', 'race'].includes(m.rule_category)) ? ` at ${m.pace}/mi` : '');
 
 // The note for one session, from the facts. Never invents: every number comes from them.
 export function templateReport(sess) {
@@ -151,7 +186,7 @@ export function templateReport(sess) {
   const { miles, parts } = totals(sess);
   if (m.rule_category === 'crosstrain') return `${cap(wordsOf(m.type))} for ${m.minutes} min${m.avg_hr ? `, heart rate averaging ${m.avg_hr}` : ''}. Cross-training counts toward your week and rests your legs from the pounding of running.`;
   const kind = KIND[m.rule_category] || 'Run';
-  const head = `${kind}, ${miles} mi${parts > 1 ? ` in ${parts} parts` : ''}${m.pace ? ` at ${m.pace}/mi` : ''}.`;
+  const head = `${kind}, ${miles} mi${parts > 1 ? ` in ${parts} parts` : ''}${paceOf(m, parts)}.`;
   // Workouts, races and long runs (or a flagged run when the model was unavailable): lead with the findings.
   if (['workout', 'race', 'long'].includes(m.rule_category) || m.reps || m.flags.length) {
     const lines = m.findings.filter((s) => !s.startsWith('Heart rate averaged') || !m.reps).slice(0, 4);
@@ -177,8 +212,10 @@ export function templateDayLine(sessions) {
     const m = mainOf(s);
     if (!m) return '';
     if (m.rule_category === 'crosstrain') return `${wordsOf(m.type)} for ${m.minutes} min`;
-    const { miles } = totals(s);
-    return `${(KIND[m.rule_category] || 'Run').toLowerCase()}, ${miles} mi${m.pace ? ` at ${m.pace}/mi` : ''}`;
+    const { miles, parts } = totals(s);
+    // A workout says what it was: "workout, 5 mi with 3 × (600 m + 200 m)".
+    const what = m.reps && ['workout', 'race'].includes(m.rule_category) ? ` with ${m.reps.set || `${m.reps.n} × ${m.reps.avg_m} m`}` : '';
+    return `${(KIND[m.rule_category] || 'Run').toLowerCase()}, ${miles} mi${paceOf(m, parts)}${what}`;
   }).filter(Boolean);
   if (!parts.length) return '';
   const text = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;

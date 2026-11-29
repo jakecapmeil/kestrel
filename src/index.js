@@ -13,11 +13,11 @@ import { BUILTIN, DEFAULTS, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, co
 import { PLANS, plansOf, rankOf, milesOfRank, rankForMiles, libraryRank, validateTeamPlans, expandPlanSpec, PlanFormatError, levelByMiles, scaleLevel, setPlanCell, addLevel, removeLevel } from './train/plans.js';
 import { getLog, sessionsOf, setRunTag, addCustomTag, removeCustomTag, saveDay, setDayTrack, libraryMeta, setFiveK, fiveKFor, setPrs, getPrs, LogError } from './train/log.js';
 import { WORKOUTS, WORKOUT_GROUPS, workoutGroup, workoutTargets, personalWorkout } from './train/workouts.js';
-import { maxHrFor, vo2rFor, editRuns, handLaps, bodyStatus } from './train/coach.js';
-import { SUMMARY_RUBRIC, activityFacts, templateReport, allowedNumbers, ungroundedNumbers } from './train/runfacts.js';
+import { maxHrFor, vo2rFor, editRuns, handLaps, bodyStatus, followSplitsText } from './train/coach.js';
+import { SUMMARY_RUBRIC, activityFacts, templateReport, templateDayLine, allowedNumbers, ungroundedNumbers } from './train/runfacts.js';
 import { paceStructure } from './train/grade.js';
-import { todayInTz, weekStartOf, weekKindOf, meetDates, WEEK_KINDS, getCoachContext, compactFitness, loadPerson, planFor, COACH_TOOLS, callCoachTool, personForToken, workoutsForApp, issueCoachToken, CoachError } from './train/coach.js';
-import { connect as icuConnect, disconnect as icuDisconnect, status as icuStatus, syncPerson, importHistory, syncDue, IntervalsError, SYNC_CRON } from './train/intervals.js';
+import { todayInTz, weekStartOf, weekKindOf, meetDates, WEEK_KINDS, getCoachContext, compactFitness, loadPerson, planFor, COACH_TOOLS, callCoachTool, personForToken, workoutsForApp, issueCoachToken, CoachError, addHandRun, deleteHandRun } from './train/coach.js';
+import { connect as icuConnect, disconnect as icuDisconnect, status as icuStatus, syncPerson, importHistory, syncDue, IntervalsError, SYNC_CRON, splitsText as icuSplitsText } from './train/intervals.js';
 import { getFitness, recomputeFitness, fitnessHistory, dropAutoPrsFrom } from './train/fitness.js';
 import { snapshotDue, calibrationFor } from './train/calibration.js';
 import { runnerAssessment } from './train/runnertype.js';
@@ -353,6 +353,48 @@ async function sessionFacts(db, personId, sess) {
     avg_hr: a.avg_hr, max_hr: a.max_hr, elev_ft: a.elev_ft, laps: a.laps, track: a.track,
     paceInfo: paceStructure({ distance_mi: a.miles, moving_sec: a.moving_sec, avg_hr: a.avg_hr, laps: a.laps, elev_gain_ft: a.elev_ft, name: a.name }, ctx),
   }, ctx));
+}
+
+// A save of the runner's corrections, whichever page sent it (the day or session editor, the old splits card): rescore
+// the runs (editRuns), bring the day's splits line along, write each changed session's report again on its own day,
+// and drop PRs Kestrel found from the old numbers. Returns editRuns' record.
+async function applyRunEdits(db, personId, person, edits) {
+  const edited = await editRuns(db, person, edits);
+  await followSplitsText(db, personId, edited.filter((r) => r.laps_before !== undefined), icuSplitsText);
+  for (const d of new Set(edited.filter((r) => r.stale).map((r) => r.date))) await rewriteFromFacts(db, personId, d, edited.filter((r) => r.stale && r.date === d));
+  for (const r of edited.filter((x) => x.remeasured)) await dropAutoPrsFrom(db, personId, r.strava_id);
+  return edited;
+}
+
+// After an edit changes a run's type, distance or time, its session's report and the day's line were written from the
+// old numbers ("Recovery run, 4.4 mi" over what is now a workout). Write them again from the new facts, the way a
+// sync does when the model is unavailable; Kestrel AI can then write them in full (the reassess prompt).
+async function rewriteFromFacts(db, personId, date, changed) {
+  if (!changed.length || !isDate(date)) return;
+  const ids = new Set(changed.map((r) => String(r.strava_id)));
+  const day = (await getDays(db, personId, date, date))[0];
+  const sessions = (day?.sessions || []).filter((s) => s.main_id && !s.manual);
+  if (!sessions.some((s) => (s.activities || []).some((a) => ids.has(String(a.id))))) return;
+  const all = [];
+  for (const s of sessions) {
+    const one = { main_id: String(s.main_id), facts: await sessionFacts(db, personId, s) };
+    all.push(one);
+    if (!(s.activities || []).some((a) => ids.has(String(a.id)))) continue;
+    const report = templateReport(one);
+    if (report) await db.prepare('UPDATE workouts SET summary = ? WHERE person_id = ? AND strava_id = ?').bind(report, personId, one.main_id).run();
+  }
+  const line = day.day_line ? templateDayLine(all) : '';
+  if (line) await saveDay(db, personId, date, { day_line: line });
+}
+
+// A run added or deleted by hand: the day's line (when it has one) is written again from the runs now on the day, so
+// it neither leaves the new run out nor names the deleted one.
+async function refreshDayLine(db, personId, date) {
+  const day = (await getDays(db, personId, date, date))[0];
+  if (!day?.day_line) return;
+  const all = [];
+  for (const s of (day.sessions || []).filter((x) => x.main_id && !x.manual)) all.push({ main_id: String(s.main_id), facts: await sessionFacts(db, personId, s) });
+  await saveDay(db, personId, date, { day_line: (all.length && templateDayLine(all)) || '' });
 }
 
 // ------------------------------------------------------------------ teams
@@ -1851,6 +1893,14 @@ async function route(request, env, url) {
     const feed = await icsFeed(db, ics[1]);
     return feed ? new Response(feed, { headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="kestrel-meets.ics"' } }) : new Response('Not found', { status: 404 });
   }
+  // The public schedule: anyone with the team's share link sees events only (no people, RSVPs, notes, posts or training).
+  const pubSched = path.match(/^\/api\/public\/schedule\/([0-9a-f]{20,64})$/);
+  if (pubSched && method === 'GET') {
+    const team = await db.prepare('SELECT id, name, school FROM teams WHERE share_token = ?').bind(pubSched[1]).first();
+    if (!team) throw new NotFound('This schedule link is not active. Ask your team for a new one.');
+    const { results } = await db.prepare('SELECT date, title, time, end_time, description, type, kind, location FROM events WHERE team_id = ? AND date >= ? ORDER BY date, time').bind(team.id, addDays(todayInTz(), -120)).all();
+    return json({ team: { name: team.name, school: team.school }, today: todayInTz(), events: results.map((e) => ({ date: e.date, title: e.title, time: e.time || '', endTime: e.end_time || '', desc: e.description || '', type: e.type, kind: e.kind || '', location: e.location || '' })) }, 200, { 'X-Robots-Tag': 'noindex', 'Cache-Control': 'no-store' });
+  }
   const mcp = path.match(/^\/mcp\/coach\/([a-f0-9]{20,64})$/);
   if (mcp) {
     if (method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...CORS, 'Access-Control-Allow-Headers': 'Content-Type, Mcp-Protocol-Version, Mcp-Session-Id' } });
@@ -2154,6 +2204,19 @@ async function route(request, env, url) {
       await db.prepare('UPDATE teams SET invite_code = ? WHERE id = ?').bind(inviteCode(), teamId).run();
       return json(await teamView(db, teamId, role));
     }
+    if (sub === 'share' && (method === 'GET' || method === 'POST')) {
+      const cur = await db.prepare('SELECT share_token FROM teams WHERE id = ?').bind(teamId).first();
+      let token = cur?.share_token || null;
+      if (method === 'POST') {
+        if (!isLead(role)) throw new Forbidden('Only the team owner or a captain can change the schedule link.');
+        const act = (await readJson(request)).action;
+        if (act === 'off') token = null;
+        else if (act === 'on' || act === 'new') { if (act === 'new' || !token) token = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join(''); }
+        else throw new BadRequest('action must be on, off or new.');
+        await db.prepare('UPDATE teams SET share_token = ? WHERE id = ?').bind(token, teamId).run();
+      }
+      return json({ token, canEdit: isLead(role) });
+    }
     const mm = sub.match(/^members\/(.+)$/);
     if (mm && method === 'DELETE') {
       if (mm[1] !== me.id && !owner) throw new Forbidden('Only the team owner can remove someone.');
@@ -2379,12 +2442,15 @@ async function route(request, env, url) {
   if (path === '/api/posts/delete') { needTeam(); await deletePost(db, teamId, me, role, b.postId); return json({ ok: true }); }
   // Your own training (Kestrel paths)
   if (path === '/api/plan/reset') { await resetPlanDay(db, me.id, str(b.date, 10), b.keep === true); return json(await kaiState(db, me.id)); }
+  // The old day card's split builder on a watch session: the same save as the day editor's, so the run is scored
+  // again (category, difficulty, load) and the day's splits line follows.
   if (path === '/api/log/session-splits') {
-    const reps = handLaps(b.reps);
-    const res = await db.prepare('UPDATE workouts SET laps = ? WHERE person_id = ? AND strava_id = ?').bind(reps.length ? JSON.stringify(reps) : '', me.id, str(b.strava_id, 60)).run();
-    if (!res.meta.changes) throw new NotFound('Unknown session.');
-    await db.prepare('UPDATE fitness_states SET computed_at = 0 WHERE person_id = ?').bind(me.id).run();
-    return json({ ok: true, reps });
+    const id = str(b.strava_id, 60);
+    if (!(await db.prepare('SELECT 1 FROM workouts WHERE person_id = ? AND strava_id = ?').bind(me.id, id).first())) throw new NotFound('Unknown session.');
+    // An empty list clears the splits; anything that isn't a list is a mistake, not a request to clear them.
+    if (!Array.isArray(b.reps)) throw new BadRequest('reps must be a list of splits');
+    await applyRunEdits(db, me.id, await loadPerson(db, me.id), [{ strava_id: id, laps: b.reps }]);
+    return json({ ok: true, reps: handLaps(b.reps) });
   }
   if (path === '/api/log/tag') {
     await setRunTag(db, me.id, str(b.strava_id, 80), b.tag);
@@ -2427,19 +2493,22 @@ async function route(request, env, url) {
   // fields, saved together. A hand-logged day's miles and minutes go in fields as on /api/log/day.
   if (path === '/api/log/edit') {
     const date = str(b.date, 10);
+    // Checked before anything is written, so a bad request changes nothing.
+    if (!isDate(date)) throw new BadRequest('date must be YYYY-MM-DD');
     for (const t of (Array.isArray(b.tags) ? b.tags : []).slice(0, 20)) await setRunTag(db, me.id, str(t?.strava_id, 80), t?.tag);
     const person = await loadPerson(db, me.id);
-    const runs = await editRuns(db, person, (Array.isArray(b.runs) ? b.runs : []).filter((e) => e && typeof e === 'object'));
+    const edited = await applyRunEdits(db, me.id, person, (Array.isArray(b.runs) ? b.runs : []).filter((e) => e && typeof e === 'object'));
+    const runs = edited.map(({ laps_before, laps_after, track, stale, remeasured, ...r }) => r);
     const fields = { ...(b.fields && typeof b.fields === 'object' ? b.fields : {}) };
     if (await db.prepare('SELECT 1 FROM workouts WHERE person_id = ? AND date = ? LIMIT 1').bind(me.id, date).first()) ['manual_miles', 'minutes', 'runs', 'difficulty'].forEach((k) => delete fields[k]);
     if (Object.keys(fields).length) {
       await saveDay(db, me.id, date, fields);
       if ('split_reps' in fields || 'manual_miles' in fields) await db.prepare('UPDATE fitness_states SET computed_at = 0 WHERE person_id = ?').bind(me.id).run();
     }
-    // A PR Kestrel found from a run whose distance or time was just corrected came from the old numbers: search again.
-    const timed = (Array.isArray(b.runs) ? b.runs : []).filter((e) => e && (e.distance_mi !== undefined || e.moving_sec !== undefined)).map((e) => str(e.strava_id, 80));
-    for (const id of timed) await dropAutoPrsFrom(db, me.id, id);
-    const fitness = timed.length || (Array.isArray(b.tags) && b.tags.length) ? await recomputeFitness(db, me.id, today).catch(() => null) : null;
+    // New distances, times and laps feed the race estimates (and can find a PR): those count too.
+    const remeasured = edited.some((r) => r.remeasured);
+    const lapped = edited.some((r) => r.laps_before !== undefined);
+    const fitness = remeasured || lapped || (Array.isArray(b.tags) && b.tags.length) ? await recomputeFitness(db, me.id, today).catch(() => null) : null;
     return json({ ok: true, runs, new_prs: fitness?.new_prs || [] });
   }
   if (path === '/api/log/day') {
@@ -2450,6 +2519,21 @@ async function route(request, env, url) {
     const day = await saveDay(db, me.id, date, fields);
     if ('split_reps' in fields || 'manual_miles' in fields) await db.prepare('UPDATE fitness_states SET computed_at = 0 WHERE person_id = ?').bind(me.id).run();
     return json(day);
+  }
+  // Add a run by hand, on any day up to today: one with no watch, or one the watch missed beside its other runs.
+  if (path === '/api/log/run') {
+    const run = await addHandRun(db, await loadPerson(db, me.id), b, today);
+    await refreshDayLine(db, me.id, run.date);
+    const fitness = await recomputeFitness(db, me.id, today).catch(() => null);
+    return json({ ok: true, ...run, new_prs: fitness?.new_prs || [] });
+  }
+  if (path === '/api/log/run/delete') {
+    const id = str(b.strava_id, 40);
+    const { date } = await deleteHandRun(db, me.id, id);
+    await refreshDayLine(db, me.id, date);
+    await dropAutoPrsFrom(db, me.id, id);
+    await recomputeFitness(db, me.id, today).catch(() => null);
+    return json({ ok: true });
   }
   if (path === '/api/intervals/connect') return json(await icuConnect(env, me.id, b.athleteId, b.apiKey));
   if (path === '/api/intervals/disconnect') return json(await icuDisconnect(env, me.id));
