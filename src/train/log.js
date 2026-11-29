@@ -30,6 +30,8 @@ export const BUILTIN_TAGS = [
   { id: 'crosstrain', label: 'Cross-training', base: 'crosstrain' },
 ];
 export const TAG_BASES = ['easy', 'recovery', 'long', 'workout', 'race'];
+// Runs added by hand on the day page (or recorded with the phone) are stored as runs too, with ids like "hand:…".
+export const isHandRun = (id) => String(id || '').startsWith('hand:');
 const TAG_LABEL = Object.fromEntries(BUILTIN_TAGS.map((t) => [t.id, t.label]));
 
 export async function customTags(db, personId) {
@@ -217,9 +219,11 @@ function activityDetail(w, events = [], role = '', prs = []) {
 
 export function sessionsOf(rs, events = [], prMap = new Map()) {
   rs = [...rs].sort(byEnd);
-  const roles = rolesOf(rs);
+  // Runs added by hand are sessions of their own: never a watch session's warm-up, and never a reason to split one.
+  const watch = rs.filter((w) => !isHandRun(w.strava_id));
+  const roles = rolesOf(watch);
   const groups = [];
-  for (const w of rs) {
+  for (const w of watch) {
     const start = toMin(w.start_local);
     const last = groups[groups.length - 1];
     const sameKind = last && (w.category === 'crosstrain') === (last.items[0].category === 'crosstrain');
@@ -229,6 +233,8 @@ export function sessionsOf(rs, events = [], prMap = new Map()) {
     const g = groups[groups.length - 1];
     g.end = start === null ? null : start + Math.round((w.elapsed_sec || w.moving_sec || 0) / 60);
   }
+  for (const w of rs) if (isHandRun(w.strava_id)) groups.push({ items: [w] });
+  groups.sort((a, b) => byEnd(a.items[0], b.items[0]));
   return groups.map(({ items }, i) => {
     const main = items.reduce((a, b) => ((RANK[b.category] ?? 0) > (RANK[a.category] ?? 0) || ((RANK[b.category] ?? 0) === (RANK[a.category] ?? 0) && (b.distance_mi || 0) > (a.distance_mi || 0)) ? b : a));
     const miles = items.reduce((a, w) => a + (w.distance_mi || 0), 0);
