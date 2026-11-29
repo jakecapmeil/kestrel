@@ -8,7 +8,7 @@
 // Cross-training load is session RPE (minutes x effort 1-10, Foster 2001), the same unit coaches use for any sport.
 // Race goals read the runner's Fitness States estimate; equivalent times at other distances use Riegel (t2 = t1 (d2/d1)^1.06).
 import { parseTime, fmtTime } from '../events.js';
-import { EVENTS as FIT_EVENTS, EXTRA_EVENTS } from './fitness.js';
+import { EVENTS as FIT_EVENTS, EXTRA_EVENTS, goalPrTarget } from './fitness.js';
 import { offOf, cleanOff, hiddenTools } from './modules.js';
 
 export class TrackError extends Error {}
@@ -412,16 +412,18 @@ function buildGuide(event, target) {
 
 const paceOf = (sec, m, per) => fmtTime((sec / m) * per);
 
-async function raceProgress(db, personId, g, fitness, today) {
+async function raceProgress(db, personId, g, fitness, today, prs = {}) {
   const ev = eventOf(g.event);
   if (!ev || !(g.target > 0)) return { state: 'incomplete' };
   const est = estimateFor(fitness, g.event);
   const current = est?.sec || null;
-  const prTime = est?.pr?.time || (typeof est?.pr === 'string' ? est.pr : null);
+  // The PR at the goal's distance: Kestrel searches every run for it when the goal is set, and checks each new run.
+  const own = prs[goalPrTarget(g.event)?.event];
+  const prTime = own?.time || est?.pr?.time || (typeof est?.pr === 'string' ? est.pr : null);
   const prSec = prTime ? parseTime(prTime) : NaN;
   const out = {
     target_time: fmtTime(g.target), goal_pace_mi: paceOf(g.target, ev.m, MILE), goal_pace_km: paceOf(g.target, ev.m, 1000),
-    estimate: current ? fmtTime(current, false) : null, range: est?.range || null, pr: prTime,
+    estimate: current ? fmtTime(current, false) : null, range: est?.range || null, pr: prTime, pr_date: own?.date || null, pr_auto: !!own?.auto,
     equivalents: GOAL_EVENTS.filter((e) => e.key !== ev.key && e.m >= ev.m / 4.5 && e.m <= ev.m * 4.5 && e.m >= 1600)
       .map((e) => ({ event: e.key, label: e.label, time: fmtTime(g.target * Math.pow(e.m / ev.m, 1.06)) })),
     guide: buildGuide(g.event, g.target),
@@ -462,6 +464,8 @@ export async function goalsView(db, personId, today, fitness) {
   const last4 = full.slice(-4);
   const avg4 = last4.length ? round1(last4.reduce((s, w) => s + w.miles, 0) / last4.length) : 0;
   const goals = [];
+  let prs = {};
+  try { prs = JSON.parse((await db.prepare('SELECT prs FROM people WHERE id = ?').bind(personId).first())?.prs || '{}') || {}; } catch { /* no PRs */ }
   for (const g of results) {
     const base = { id: g.id, kind: g.kind, title: g.title, event: g.event, target: g.target, target_date: g.target_date, why: g.why, status: g.status, priority: g.priority, created_at: g.created_at };
     if (g.target_date && isDate(g.target_date)) base.days_left = Math.round((Date.parse(g.target_date) - Date.parse(today)) / DAY);
@@ -472,7 +476,7 @@ export async function goalsView(db, personId, today, fitness) {
         await db.prepare('UPDATE goals SET start_value = ? WHERE id = ? AND person_id = ?').bind(est, g.id, personId).run();
         g.start_value = est;
       }
-      Object.assign(base, await raceProgress(db, personId, g, fitness, today), { mpw: avg4 });
+      Object.assign(base, await raceProgress(db, personId, g, fitness, today, prs), { mpw: avg4 });
     }
     if (g.kind === 'mileage') {
       base.current = avg4;

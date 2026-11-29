@@ -45,6 +45,8 @@ export async function recordPrChecks(db, personId, prs, today) {
     if (!sec || !v?.date || v.date > today) continue;
     // A 5K raced on a course is checked once, as that course's PR, against the course estimate.
     if (v.course) continue;
+    // A goal's own distance (a 3000) has no estimate to score against.
+    if (!estimateFor(event) && !event.startsWith('course:')) continue;
     const prSec = round1(sec);
     if (have.get(`${event}|${v.date}`) === prSec) continue;
     const snap = await db.prepare(

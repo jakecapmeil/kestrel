@@ -61,7 +61,10 @@
 
   function drawRecords(){
     const head = '<div class="pr-row rec-row head"><span>Event</span><span>Time</span><span>When</span><span></span></div>';
-    $('recStd').innerHTML = head + STD.map(k=> prRow(k, NAME[k])).join('');
+    // PRs at a goal's own distance (10K, half, a 3000) that Kestrel found or you typed, after the standard events.
+    const extra = Object.keys(S.prs).filter(k=> !STD.includes(k) && !parseKey(k) && (k === '10K' || k === 'half' || k === 'marathon' || /^m:\d+$/.test(k)));
+    const extraName = (k)=> k === 'half' ? 'Half marathon' : k === 'marathon' ? 'Marathon' : k === '10K' ? '10K' : distLabel(Number(k.slice(2)));
+    $('recStd').innerHTML = head + STD.map(k=> prRow(k, NAME[k])).join('') + extra.map(k=> prRow(k, extraName(k), 'goal distance')).join('');
     const keys = courseKeys();
     $('recCourseList').innerHTML = keys.length
       ? `<div class="rec-course">${head}<span></span></div>` + keys.map(k=>{

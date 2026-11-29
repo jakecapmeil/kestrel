@@ -2,7 +2,7 @@
 // Coach logged from Strava that day. Same idea as the XC Coach Log in Notion:
 // planned vs actual, status, difficulty, notes, and a rolling load note.
 import { WORKOUTS, WORKOUT_TYPES, RACES, PHASES, PACE_ZONES, pacesFrom5k, findWorkouts, workoutTargets, parseReps, snap100, trackMiles, TRACK_MILE_M } from './workouts.js';
-import { getFitness } from './fitness.js';
+import { getFitness, isGoalPrKey } from './fitness.js';
 import { conditionsOf, courseIdOf } from './conditions.js';
 import { normalizePrs, parseCourseKey, getCourse, coursesById, courseLabel } from './courses.js';
 
@@ -529,6 +529,8 @@ export async function setFiveK(db, personId, time) {
 }
 
 const PR_TIME = /^(\d{1,2}:)?\d{1,2}(\.\d{1,2})?$|^\d{1,2}:\d{2}(\.\d{1,2})?$/;
+// A half or marathon PR (a goal's distance) runs past an hour.
+const PR_LONG = /^\d{1,2}:\d{2}:\d{2}$/;
 
 export function parsePrs(raw) {
   try {
@@ -553,10 +555,10 @@ export async function setPrs(db, personId, prs) {
     const ck = parseCourseKey(event);
     if (ck) {
       if (!(await getCourse(db, ck.id))) throw new LogError(`Unknown course "${ck.id}". Course PRs look like course:vc:5000 (the course id, then metres).`);
-    } else if (!PR_EVENTS.includes(event)) throw new LogError(`Unknown event "${event}". Use: ${PR_EVENTS.join(', ')}, or course:<id>:<metres> for a course PR.`);
+    } else if (!PR_EVENTS.includes(event) && !isGoalPrKey(event)) throw new LogError(`Unknown event "${event}". Use: ${PR_EVENTS.join(', ')}, or course:<id>:<metres> for a course PR.`);
     const time = clip(typeof v === 'string' ? v : v?.time, 10);
     if (!time) { delete current[event]; continue; }
-    if (!PR_TIME.test(time)) throw new LogError(`${event}: time must look like 58.4, 2:15 or 19:38`);
+    if (!PR_TIME.test(time) && !(isGoalPrKey(event) && PR_LONG.test(time))) throw new LogError(`${event}: time must look like 58.4, 2:15 or 19:38`);
     const date = clip(v?.date, 10);
     if (date && !isDate(date)) throw new LogError(`${event}: date must be YYYY-MM-DD`);
     // A 5K raced on a course keeps the course, so the estimate credits it back to flat.
