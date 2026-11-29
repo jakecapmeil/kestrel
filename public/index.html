@@ -2086,7 +2086,7 @@
           <label class="track-toggle" id="tlTrackWrap"><input type="checkbox" id="tlTrack"><span><b>On the track</b><small id="tlTrackHint">Reps round to the nearest 100 m, miles to eighths, no elevation.</small></span></label>
           <div class="lock-note" id="tlLockNote" style="display:none;"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Miles, time and difficulty come from the day’s runs. Edit a run, or add one, from the day page.</div>
           <div class="field-grid" id="tlManual">
-            <label class="field"><span>Miles</span><input type="number" step="0.01" min="0" id="tlMiles" inputmode="decimal"></label>
+            <label class="field"><span>Distance (mi, or m like 3200 m)</span><input type="text" id="tlMiles" inputmode="decimal" autocomplete="off"></label>
             <label class="field"><span>Minutes</span><input type="number" step="1" min="0" id="tlMinutes" inputmode="numeric"></label>
             <label class="field"><span>Runs</span><input type="number" step="1" min="0" max="10" id="tlRuns" inputmode="numeric"></label>
             <label class="field"><span>Difficulty 1-10</span><input type="number" step="1" min="1" max="10" id="tlDifficulty" inputmode="numeric"></label>
@@ -5990,7 +5990,11 @@ async function saveTrainingDay(){
     strength: $('tlStrength').checked,
     notes: $('tlNotes').value,
   };
-  if(!tlDays[tlSelected]?.locked){ fields.manual_miles = num('tlMiles'); fields.minutes = num('tlMinutes'); fields.runs = num('tlRuns'); fields.difficulty = num('tlDifficulty'); }
+  if(!tlDays[tlSelected]?.locked){
+    // Miles or metres ("3200 m", "5k"); a bare number under 50 is miles.
+    const dist = window.KDay?.parseRunDist ? window.KDay.parseRunDist($('tlMiles').value) : num('tlMiles');
+    if(Number.isNaN(dist)){ alert('Distance: miles or metres, like 5, 6.2 mi, 3200 m or 5k.'); return; }
+    fields.manual_miles = dist; fields.minutes = num('tlMinutes'); fields.runs = num('tlRuns'); fields.difficulty = num('tlDifficulty'); }
   // Splits save to the open session (its main activity), or to the day when
   // it was hand-logged.
   if(tlSplitTarget === null && tlSessions.some(x=>x.key === tlOpenSession && x.manual) || !tlSessions.length) fields.split_reps = reps;
