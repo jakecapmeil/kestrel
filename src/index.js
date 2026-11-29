@@ -2089,7 +2089,10 @@ async function route(request, env, url) {
   }
   // The onboarding race goal becomes a tracked goal (once, if there are no goals yet).
   if (path === '/api/me/goal-from-profile' && method === 'POST') {
-    return json({ goal: await goalFromProfile(db, me.id, settingsOf(me).profile, await getFitness(db, me.id, today).catch(() => null)) });
+    const goal = await goalFromProfile(db, me.id, settingsOf(me).profile, await getFitness(db, me.id, today).catch(() => null));
+    // A new race goal searches every run for the fastest at its distance.
+    const fitness = goal ? await recomputeFitness(db, me.id, today).catch(() => null) : null;
+    return json({ goal, new_prs: fitness?.new_prs || [] });
   }
 
   if (path === '/api/chats' && method === 'GET') return json({ chats: await listChats(db, me) });
@@ -2467,7 +2470,12 @@ async function route(request, env, url) {
   if (path === '/api/xtrain/delete') return json(await deleteXtrain(db, me.id, b.id));
   if (path === '/api/food') return json(await saveFood(db, me.id, b));
   if (path === '/api/food/delete') return json(await deleteFood(db, me.id, b.id));
-  if (path === '/api/goals') return json(await saveGoal(db, me.id, b, await getFitness(db, me.id, today).catch(() => null)));
+  if (path === '/api/goals') {
+    const saved = await saveGoal(db, me.id, b, await getFitness(db, me.id, today).catch(() => null));
+    // A race goal searches every run for the fastest at its distance; each new run is checked by the recompute after it.
+    const fitness = b.kind === 'race' ? await recomputeFitness(db, me.id, today).catch(() => null) : null;
+    return json({ ...saved, new_prs: fitness?.new_prs || [] });
+  }
   if (path === '/api/goals/delete') return json(await deleteGoal(db, me.id, b.id));
   if (path === '/api/fitness/refresh') return json({ fitness: await recomputeFitness(db, me.id, today) });
   if (path === '/api/people/prs') return json({ ...(await setPrs(db, me.id, b.prs)), fitness: await recomputeFitness(db, me.id, today) });

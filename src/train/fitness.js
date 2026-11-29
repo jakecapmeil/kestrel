@@ -66,7 +66,7 @@ const SHORT_ONLY_PR = { '100': '100', '200': '200', '2000 SC': 'S2000', '3000 SC
 // Which PR each estimate row is compared with. The table reads `pr` off the
 // estimate itself, so a new event only needs adding here, in PR_METERS and in
 // PR_EVENTS (log.js). Course rows ("course:vc:5000") are their own PR key.
-export const PR_FOR_ESTIMATE = { '100': '100', '200': '200', '400': '400', '600': '600', '800': '800', '1000': '1000', '1600': '1600', '3200': '3200', '5K': '5K', '2000SC': '2000 SC', '3000SC': '3000 SC' };
+export const PR_FOR_ESTIMATE = { '100': '100', '200': '200', '400': '400', '600': '600', '800': '800', '1000': '1000', '1600': '1600', '3200': '3200', '5K': '5K', '10K': '10K', half: 'half', marathon: 'marathon', '2000SC': '2000 SC', '3000SC': '3000 SC' };
 export const PR_METERS = { '100': 100, '200': 200, '400': 400, '600': 600, '800': 800, '1000': 1000, '1600': 1600, '3200': 3200, '5K': 5000, '2000 SC': 2000, '3000 SC': 3000 };
 
 // ------------------------------------------------------------------ Daniels
@@ -162,7 +162,7 @@ function addDays(dateKey, n) {
 
 async function loadInputs(db, personId, today) {
   const since = addDays(today, -365);
-  const [person, workouts, days, maxRow, events, efforts, well, model] = await Promise.all([
+  const [person, workouts, days, maxRow, events, efforts, well, model, goalRows] = await Promise.all([
     db.prepare('SELECT id, prs, five_k_time, five_k_set_at, sex, settings FROM people WHERE id = ?').bind(personId).first(),
     db.prepare(
       `SELECT strava_id, date, name, category, distance_mi, raw_distance_mi, moving_sec, elapsed_sec, avg_hr, max_hr, elev_gain_ft, laps, surface, course, course_id, gps_vc, gps_course, load, temp_f, dew_point_f, effort, hr_effort
@@ -184,6 +184,7 @@ async function loadInputs(db, personId, today) {
     ).bind(personId).all(),
     db.prepare('SELECT date, vo2max, resting_hr, ctl, atl FROM wellness WHERE person_id = ? AND date >= ? ORDER BY date').bind(personId, since).all(),
     db.prepare('SELECT cs, d_prime, r2, updated_at FROM pace_models WHERE person_id = ?').bind(personId).first(),
+    db.prepare("SELECT DISTINCT event FROM goals WHERE person_id = ? AND kind = 'race' AND status = 'active'").bind(personId).all(),
   ]);
   const models = person ? modelSet(await pickedModels(db, personId, person.settings), person.sex) : modelSet();
   // Every course the runner's PRs, followed distances and runs refer to.
@@ -198,6 +199,7 @@ async function loadInputs(db, personId, today) {
     person, models, courses, workouts: workouts.results, days: days.results, maxHr: maxRow?.m || null,
     events: events.results, meets: new Set(events.results.filter((e) => e.type === 'meet').map((e) => e.date)),
     efforts: efforts.results, wellness: well.results, paceModel: model || null,
+    goals: goalRows.results.map((g) => g.event).filter(Boolean),
   };
 }
 
@@ -260,9 +262,31 @@ function raceDistance(m, extra = [], loose = false) {
   return near(extra, 0.08) ?? near(RACE_METERS, 0.06);
 }
 // PR events a race distance updates, and the time scaled to that event.
-const PR_FOR = { 1600: '1600', [MILE]: '1600', 3200: '3200', [2 * MILE]: '3200', 5000: '5K' };
+const PR_FOR = { 1600: '1600', [MILE]: '1600', 3200: '3200', [2 * MILE]: '3200', 5000: '5K', 10000: '10K' };
+// Flat PR distances a whole run can be, by event key. 100 to 1000 m are checked only for PRs, never added to the
+// estimate as races (a PR there counts as one on the next pass, as a typed one does).
+const FLAT_PR_M = [[100, '100'], [200, '200'], [400, '400'], [600, '600'], [800, '800'], [1000, '1000'], [1600, '1600'], [MILE, '1600'],
+  [3200, '3200'], [2 * MILE, '3200'], [5000, '5K'], [10000, '10K']];
+const PR_ONLY = FLAT_PR_M.filter(([m]) => m <= 1000).map(([m, event]) => ({ event, m }));
+const GOAL_M = { half: 21097.5, marathon: 42195 };
+// The PR a race goal tracks: a flat PR event ('800', '1600', '10K'; a custom 1609 m is the 1600), or the goal's own
+// distance ('half', 'marathon', 'm:3000'), which Kestrel files under the goal's key.
+export function goalPrTarget(key) {
+  if (FLAT_PR_M.some(([, k]) => k === key)) return { event: key, flat: true };
+  const m = GOAL_M[key] ?? Number(/^m:(\d+(?:\.\d+)?)$/.exec(key || '')?.[1]);
+  if (!(m >= 100 && m <= 100000)) return null;
+  const hit = FLAT_PR_M.find(([d]) => Math.abs(d - m) / d < 0.005);
+  return hit ? { event: hit[1], flat: true } : { event: key, m };
+}
+// A PR key only a goal makes: kept in people.prs beside the standard events.
+export const isGoalPrKey = (key) => { const t = goalPrTarget(key); return key === '10K' || (!!t && !t.flat); };
+// Nearest distance in `list` within 3% (6% for a run labelled a race, as raceDistance).
+function nearestPr(m, list, loose) {
+  const tol = loose ? 0.06 : 0.03;
+  return list.map((d) => ({ ...d, off: Math.abs(m - d.m) / d.m })).filter((d) => d.off <= tol).sort((a, b) => a.off - b.off)[0] || null;
+}
 
-export function computeFitness({ person, models = modelSet(), workouts, days, maxHr, meets = new Set(), events = [], efforts = [], wellness = [], paceModel = null, courses = new Map() }, today) {
+export function computeFitness({ person, models = modelSet(), workouts, days, maxHr, meets = new Set(), events = [], efforts = [], wellness = [], paceModel = null, courses = new Map(), goals = [] }, today) {
   const RM = models;
   const sources = [];
   const prs = normalizePrs(parsePrs(person?.prs));
@@ -321,13 +345,23 @@ export function computeFitness({ person, models = modelSet(), workouts, days, ma
   // The PR search: every run, whatever it was labelled, that covered a race
   // distance at race effort (a meet, a race label, or 86%+ of max HR).
   const prCandidates = [];
+  // Race goals at a distance with no PR event of its own (a half, a 3000) get one, found the same way.
+  const goalDists = goals.map((g) => goalPrTarget(g)).filter((g) => g && !g.flat);
+  const prOnly = [...PR_ONLY, ...goalDists.filter((g) => !RACE_METERS.some((d) => Math.abs(d - g.m) / d < 0.005))];
+  const goalAt = (m) => goalDists.find((g) => Math.abs(g.m - m) / m < 0.005);
   for (const w of workouts) {
     if (!w.distance_mi || !w.moving_sec || w.category === 'crosstrain') continue;
     const cid = courseIdOf(w, events);
     // A run labelled a race (by the runner, a race tag or Kai) is one: its label is trusted over heart rate and GPS.
     const labelled = w.category === 'race';
-    const m = raceDistance((w.raw_distance_mi ?? w.distance_mi) * MILE, cid ? [...(courses.get(cid)?.distances || []), ...tracked.filter((t) => t.course === cid).map((t) => t.m)] : [], labelled);
-    if (!m) continue;
+    const runM = (w.raw_distance_mi ?? w.distance_mi) * MILE;
+    // A PR-only distance (an 800, a 1000, a goal's 3000) within 3% wins over a race distance a labelled run would only
+    // snap to loosely: a 3010 m race is a 3000, not a 3200.
+    const strict = nearestPr(runM, prOnly, false);
+    const m = strict ? null : raceDistance(runM, cid ? [...(courses.get(cid)?.distances || []), ...tracked.filter((t) => t.course === cid).map((t) => t.m)] : [], labelled);
+    // Not a race distance: maybe a PR-only one, which files a PR and nothing else.
+    const pm = strict || (m ? null : nearestPr(runM, prOnly, labelled));
+    if (!m && !pm) continue;
     const hrPct = hrMax && w.avg_hr ? w.avg_hr / hrMax : null;
     const raceDay = labelled || meets.has(w.date);
     // Race effort: a race label, a meet day at 80%+ of max HR, 86%+ of max HR, or a run the pace and heart rate grade says was
@@ -345,6 +379,13 @@ export function computeFitness({ person, models = modelSet(), workouts, days, ma
     const t = w.elapsed_sec && w.elapsed_sec <= w.moving_sec * 1.05 ? w.elapsed_sec : w.moving_sec;
     // Credited back to a flat course in good weather.
     const cond = conditionsOf(w, events, { courseFactor: RM.courseFactor });
+    if (pm) {
+      // GPS can't measure a few laps, and a hard rep saved on its own looks like a short race: under a mile it takes a
+      // race label, or a hard run on the track.
+      const shortOk = pm.m >= 1500 || labelled || (w.surface === 'track' && hard);
+      if (shortOk && !cond.course) prCandidates.push({ event: pm.event, sec: t, date: w.date, name: w.name || '', run: w.strava_id });
+      continue;
+    }
     const adj = t / cond.factor;
     const credit = cond.factor > 1.004 ? `; ${cond.note}: worth ${fmtTime(adj)} flat and cool` : '';
     const label = `${raceDay ? 'Race' : 'Hard run'} ${m === MILE ? 'mile' : m === 2 * MILE ? '2 mi' : m === 2.5 * MILE ? '2.5 mi' : m === 3 * MILE ? '3 mi' : `${m >= 1000 && m % 1000 === 0 ? m / 1000 + 'K' : m + 'm'}`} in ${fmtTime(t)} (${w.date}${credit})`;
@@ -356,6 +397,9 @@ export function computeFitness({ person, models = modelSet(), workouts, days, ma
     // A whole 5K raced on a course is also the runner's 5K: the PR keeps its course, so the estimate credits it back to flat.
     if (cid && m === 5000 && (picked || w.surface !== 'track')) prCandidates.push({ event: '5K', sec: t, date: w.date, name: cname, run: w.strava_id, course: cid });
     if (!cond.course && PR_FOR[m]) prCandidates.push({ event: PR_FOR[m], sec: t * (m === MILE ? 1600 / MILE : m === 2 * MILE ? 3200 / (2 * MILE) : 1), date: w.date, name: w.name || '', run: w.strava_id });
+    // A goal at a race distance with no PR event of its own (an 8K, 3 mi).
+    const gm = !cond.course && !PR_FOR[m] && goalAt(m);
+    if (gm) prCandidates.push({ event: gm.event, sec: t, date: w.date, name: w.name || '', run: w.strava_id });
   }
 
   // Fastest stretches inside any run (intervals.icu's pace curve). Real
