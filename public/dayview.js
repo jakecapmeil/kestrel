@@ -765,6 +765,16 @@
     const n = +m[1], u = m[2];
     return Math.round(u === 'mi' || u === 'mile' || u === 'miles' || (!u && n < 50) ? n * MI : u === 'k' || u === 'km' ? n * 1000 : n);
   }
+  // A run's distance, in miles. Typed as miles or metres: "5", "5 mi", "3200 m", "5k". A bare number is in `unit`
+  // ('mi' or 'm'); in miles, one of 50 or more can only be metres (3200 is a two-mile, not 3200 miles).
+  function parseRunDist(v, unit = 'mi'){
+    const t = String(v ?? '').trim().toLowerCase(); if(!t) return null;
+    const m = t.replace(/,/g, '').match(/^(\d+(?:\.\d+)?)\s*(m|meters?|metres?|k|km|mi|miles?)?$/);
+    if(!m) return NaN;
+    const n = +m[1], u = m[2] || (unit === 'm' || n >= 50 ? 'm' : 'mi');
+    const mi = u.startsWith('mi') ? n : u === 'k' || u === 'km' ? n * 1000 / MI : n / MI;
+    return mi > 0 ? Math.round(mi * 100) / 100 : NaN;
+  }
   const numOr = (v)=>{ const t = String(v ?? '').trim(); return t === '' ? null : Number.isFinite(+t) ? +t : NaN; };
   const lapDist = (m)=> m == null ? '' : m < 1000 || m % 100 === 0 ? String(m) : Math.abs(m / MI - Math.round(m / MI)) < 0.002 ? Math.round(m / MI) + ' mi' : (m / MI).toFixed(2) + ' mi';
   const lapTime = (s)=> s == null ? '' : s >= 60 ? `${Math.floor(s / 60)}:${(s % 60).toFixed(Number.isInteger(s) ? 0 : 1).padStart(Number.isInteger(s) ? 2 : 4, '0')}` : String(s);
@@ -794,7 +804,7 @@
   function editStats(s){
     const as = runActs(s), one = s.manual ? 'day' : as.length === 1 ? as[0].id : null, t = sessTotals(s);
     const src = one === 'day' ? E.day : one ? E.acts[one] : null;
-    const dist = src ? inBox(`data-e="mi" data-id="${esc(one)}"`, src.mi != null ? r2(src.mi) : '', 'mi', 'Distance in miles')
+    const dist = src ? inBox(`data-e="mi" data-id="${esc(one)}"`, src.mi != null ? r2(src.mi) : '', 'mi', 'Distance in miles, or metres like 3200 m')
       : `<b data-o="smi" data-k="${esc(s.key)}">${r2(t.mi || 0)}<i> mi</i></b>`;
     const time = src ? inBox(`data-e="sec" data-id="${esc(one)}"`, runTime(src.sec), '', 'Moving time', 'text')
       : `<b data-o="ssec" data-k="${esc(s.key)}">${t.sec ? clock(t.sec) : '–'}</b>`;
@@ -812,7 +822,7 @@
     if(as.length < 2) return '';
     return `<section class="card kv-card ks-parts kde-parts"><h2 class="kv-ct">Parts</h2>
       ${as.map((z)=> `<div class="ks-part"><span class="m">${esc(ampm(z.start))}</span><b>${esc(ROLE[z.role] || KIND[z.category] || 'Run')}</b>
-        ${inBox(`data-e="mi" data-id="${esc(z.id)}"`, E.acts[z.id].mi != null ? r2(E.acts[z.id].mi) : '', 'mi', `${ROLE[z.role] || 'Run'} distance in miles`)}
+        ${inBox(`data-e="mi" data-id="${esc(z.id)}"`, E.acts[z.id].mi != null ? r2(E.acts[z.id].mi) : '', 'mi', `${ROLE[z.role] || 'Run'} distance in miles, or metres like 3200 m`)}
         ${inBox(`data-e="sec" data-id="${esc(z.id)}"`, runTime(E.acts[z.id].sec), '', `${ROLE[z.role] || 'Run'} moving time`, 'text')}
         <span data-o="apace" data-id="${esc(z.id)}">${paceTxt(E.acts[z.id].sec, E.acts[z.id].mi)}<i>/mi</i></span></div>`).join('')}</section>`;
   }
@@ -907,7 +917,7 @@
     const k = el.dataset.e, id = el.dataset.id, lk = el.dataset.k, i = +el.dataset.i;
     let bad = false;
     if(k === 'mi' || k === 'sec'){
-      const v = k === 'mi' ? numOr(el.value) : parseRunTime(el.value);
+      const v = k === 'mi' ? parseRunDist(el.value) : parseRunTime(el.value);
       bad = Number.isNaN(v) || (v != null && v <= 0);
       const tgt = id === 'day' ? E.day : E.acts[id];
       if(tgt && !bad) tgt[k] = v;
@@ -983,7 +993,9 @@
   }
 
   window.KDay = { setFiveK, prepare, writeReport, peekHtml, mountPeek, dayHtml, sessionHtml, mountSession, sessionOf, shownOf, sessionName, repsOf, notchesHtml, levelOf, mileSplits,
-    setTags, startEdit(x){ startEdit(x); E.x = x; seedSplits(x); }, editing, stopEdit, dirty, dayEditHtml: dayEditHtml2, sessionEditHtml: sessionEditPage, onInput, addSplit, delSplit, useLaps, editPayload, parseRunTime };
+    setTags, startEdit(x){ startEdit(x); E.x = x; seedSplits(x); }, editing, stopEdit, dirty, dayEditHtml: dayEditHtml2, sessionEditHtml: sessionEditPage, onInput, addSplit, delSplit, useLaps, editPayload, parseRunTime, parseRunDist };
   document.addEventListener('input', (e)=>{ const el = e.target.closest('.kde-on .kde-in'); if(el) onInput(el); });
+  // A distance typed in metres shows as the miles it counts for once you leave the box.
+  document.addEventListener('focusout', (e)=>{ const el = e.target.closest?.('.kde-on .kde-in[data-e="mi"]'); if(!el) return; const v = parseRunDist(el.value); if(v > 0 && String(v) !== el.value.trim()) el.value = r2(v); });
   document.addEventListener('change', (e)=>{ const el = e.target.closest('.kde-on .kde-in'); if(el && (el.tagName === 'SELECT' || el.type === 'checkbox')) onInput(el); });
 })();

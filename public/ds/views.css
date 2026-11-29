@@ -87,6 +87,8 @@
 .kv-form input:not([type=checkbox]),.kv-form textarea,.kv-form select{background:var(--surface-2);border:0;border-radius:var(--r-sm);padding:10px 12px;font:500 var(--fs-md) var(--font-ui);color:var(--text);width:100%;min-width:0;height:auto;}
 .kv-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}
 .kv-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+.kv-unit{display:flex;gap:6px;min-width:0;}
+.kv-form .kv-unit select{width:auto;flex:none;}
 .kv-form label.kv-check{flex-direction:row;align-items:center;gap:10px;font-size:var(--fs-md);color:var(--text);}
 .kv-check small{color:var(--text-2);}
 .kv-compose{display:flex;gap:8px;align-items:center;margin-top:12px;}

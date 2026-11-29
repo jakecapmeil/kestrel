@@ -309,7 +309,7 @@
     return `<button type="button" class="kv-back" data-a="back">‹ Back</button>
       <div class="kv-row" style="--c:1.2fr 1fr"><section class="card kv-card"><h2 class="kv-ct">The run</h2><p class="kv-hint">${had}</p>
       <form class="kv-form" data-f="addRunSave" data-v="${d}">
-        <div class="kv-grid2"><label><span>Distance (mi)</span><input name="mi" inputmode="decimal" placeholder="5" required autofocus></label>
+        <div class="kv-grid2"><label><span>Distance</span><span class="kv-unit"><input name="mi" inputmode="decimal" placeholder="5" required autofocus aria-label="Distance"><select name="unit" aria-label="Unit"><option value="mi">mi</option><option value="m">m</option></select></span></label>
           <label><span>Time</span><input name="time" inputmode="numeric" placeholder="40:00" required></label>
           <label><span>Started at</span><input name="start" type="time" value="${start}"></label>
           <label><span>Run type</span><select name="tag">${types}</select></label></div>
@@ -317,13 +317,13 @@
         <label class="kv-check"><input type="checkbox" name="track"> On the track</label>
         <div class="kv-btns"><button type="submit" class="pri">Add run</button><button type="button" data-a="back">Cancel</button><span class="kv-hint" id="addRunMsg" role="status"></span></div>
       </form></section>
-      ${card('Then', '', '<div class="kv-how"><p><b>Splits:</b> open the run and press Edit session to type its laps or reps.</p><p><b>Time:</b> 40:00, 1:05:30, or just minutes (40).</p><p><b>Watch caught it after all?</b> Delete this one from its page, so it isn’t counted twice.</p></div>')}</div>`;
+      ${card('Then', '', '<div class="kv-how"><p><b>Splits:</b> open the run and press Edit session to type its laps or reps.</p><p><b>Distance:</b> miles or metres. Pick the unit, or type it: 5 mi, 3200 m, 5k.</p><p><b>Time:</b> 40:00, 1:05:30, or just minutes (40).</p><p><b>Watch caught it after all?</b> Delete this one from its page, so it isn’t counted twice.</p></div>')}</div>`;
   };
   ACT.addRunSave = async (d, f)=>{
     const b = Object.fromEntries(new FormData(f)), msg = document.getElementById('addRunMsg');
     const say = (t)=>{ if(msg) msg.textContent = t; else alert(t); };
-    const mi = Number(String(b.mi || '').trim()), sec = window.KDay.parseRunTime(b.time);
-    if(!(mi > 0) || mi > 200) return say('Distance: miles as a number, like 5 or 6.2.');
+    const mi = window.KDay.parseRunDist(b.mi, b.unit), sec = window.KDay.parseRunTime(b.time);
+    if(!(mi > 0) || mi > 200) return say('Distance: miles or metres, like 5, 6.2 mi, 3200 m or 5k.');
     if(!(sec > 0)) return say('Time: 40:00, 1:05:30, or minutes (40).');
     const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Adding…';
     const r = await post('/api/log/run', { personId:activePersonId, date:d, distance_mi:mi, moving_sec:sec, start_local:b.start || '', tag:b.tag || '', name:b.name || '', surface:b.track ? 'track' : '' });
