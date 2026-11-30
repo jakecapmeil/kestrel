@@ -1569,6 +1569,60 @@ const SCHEDULE_TOOLS = [
     inputSchema: noArgs({ days: { type: 'integer', minimum: 1, maximum: 120 } }) },
 ];
 
+// The athlete's shoe tracker (Kestrel > You > Shoes). Personal: only this athlete's own pairs and miles.
+const SHOE_FIELDS = {
+  since: { type: 'string', description: 'YYYY-MM-DD: first day they wore them. Runs before this never count toward the pair. Leave out if unknown.' },
+  start_mi: { type: 'number', minimum: 0, maximum: 3000, description: 'Miles already on the pair before Kestrel counts (default 0). Always in miles.' },
+  limit_mi: { type: 'number', minimum: 50, maximum: 1500, description: 'Miles at which to replace them (default 400).' },
+  uses: { type: 'array', items: { type: 'string', enum: SHOE_USES }, description: 'The kinds of run this pair is for. Runs of that kind count toward it automatically. Leave out or empty for a pair worn for anything.' },
+};
+const SHOE_TOOLS = [
+  { name: 'get_shoes', description: "The athlete's shoes: each pair with its id, miles so far, runs, last run, miles left and status (ok, soon, replace or retired), plus recent runs no pair covers. Check it before add_shoe so the same pair isn't added twice.", inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'add_shoe', description: 'Add a pair of shoes to the athlete\'s tracker. Every run then counts toward a pair by the kind of run it is (uses) and the dates it was worn (since). Ask for the pair\'s name, and roughly how many miles are already on it, if you do not know.',
+    inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string', description: 'Like "Nike Pegasus 41" or "Vaporfly (race day)"' }, ...SHOE_FIELDS }, additionalProperties: false } },
+  { name: 'update_shoe', description: 'Change a pair of shoes, found by its id from get_shoes or by its name: only the fields you send change. retired sets the day they were retired (an empty string un-retires them); remove: true deletes the pair (its runs then count toward another pair or none, so confirm with the athlete first).',
+    inputSchema: { type: 'object', properties: { shoe_id: { type: 'string' }, shoe: { type: 'string', description: 'Or the pair\'s name' }, name: { type: 'string' }, ...SHOE_FIELDS, retired: { type: 'string', description: 'YYYY-MM-DD, or empty to un-retire' }, remove: { type: 'boolean' } }, additionalProperties: false } },
+];
+const shoeList = (me) => (Array.isArray(settingsOf(me).shoes) ? settingsOf(me).shoes : []);
+async function callShoeTool(db, person, name, args) {
+  const me = await loadMe(db, person);
+  const day = (v, what) => { if (v !== '' && !isDate(v)) throw new McpToolError(`${what} must be a date like 2026-03-14.`); return v; };
+  try {
+    if (name === 'get_shoes') { const list = await shoesView(db, me); return { shoes: list, unassigned_last_60_days: list.unassigned }; }
+    const shoes = shoeList(me);
+    if (name === 'add_shoe') {
+      const nm = str(args.name, 60);
+      if (!nm) throw new McpToolError('Name the pair of shoes.');
+      if (shoes.length >= 30) throw new McpToolError('That is 30 pairs already. Remove one first.');
+      if (shoes.some((s) => s.name.toLowerCase() === nm.toLowerCase() && !s.retired)) throw new McpToolError(`There is already a pair called "${nm}". Use update_shoe to change it, or give this one a different name.`);
+      const added = { name: nm, since: day(str(args.since, 10), 'since'), start_mi: args.start_mi, limit_mi: args.limit_mi, retired: '', uses: args.uses };
+      const list = await saveShoes(db, me, [...shoes, added]);
+      const id = list.find((s) => !shoes.some((o) => o.id === s.id))?.id;
+      return { added: list.find((s) => s.id === id), shoes: list, unassigned_last_60_days: list.unassigned };
+    }
+    if (name === 'update_shoe') {
+      const key = str(args.shoe_id || args.shoe, 60);
+      if (!key) throw new McpToolError('Say which pair: shoe_id (from get_shoes) or shoe (its name).');
+      const byName = shoes.filter((s) => s.name.toLowerCase() === key.toLowerCase());
+      const hit = shoes.find((s) => s.id === key) || (byName.length === 1 ? byName[0] : null);
+      if (!hit) throw new McpToolError(byName.length > 1 ? `More than one pair is called "${key}". Use its shoe_id from get_shoes.` : `No pair of shoes matches "${key}". Pairs: ${shoes.map((s) => `${s.name} (${s.id})`).join(', ') || 'none yet'}.`);
+      if (args.remove) { const list = await saveShoes(db, me, shoes.filter((s) => s.id !== hit.id)); return { removed: hit.name, shoes: list, unassigned_last_60_days: list.unassigned }; }
+      const next = { ...hit };
+      if (args.name !== undefined) next.name = str(args.name, 60);
+      if (args.since !== undefined) next.since = day(str(args.since, 10), 'since');
+      if (args.retired !== undefined) next.retired = day(str(args.retired, 10), 'retired');
+      for (const k of ['start_mi', 'limit_mi', 'uses']) if (args[k] !== undefined) next[k] = args[k];
+      if (Object.keys(args).every((k) => k === 'shoe_id' || k === 'shoe')) throw new McpToolError('Nothing to change. Send at least one field.');
+      const list = await saveShoes(db, me, shoes.map((s) => (s.id === hit.id ? next : s)));
+      return { saved: list.find((s) => s.id === hit.id), shoes: list, unassigned_last_60_days: list.unassigned };
+    }
+  } catch (err) {
+    if (err instanceof BadRequest || err instanceof NotFound) throw new McpToolError(err.message);
+    throw err;
+  }
+  throw new McpToolError(`Unknown tool: ${name}`);
+}
+
 // Which team a tool call means: the one named (id or name), else their only team.
 async function mcpTeam(db, personId, wanted) {
   const { results } = await db.prepare(
@@ -1828,10 +1882,11 @@ async function serveMcp(request, tools, call, key = '') {
     if (limited && method === 'tools/call') return ok({ content: [{ type: 'text', text: 'Too many requests. Wait a minute and try again.' }], isError: true });
     if (method === 'initialize') {
       const asked = params?.protocolVersion;
-      return ok({ protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'kestrel', title: 'Kestrel AI', version: '1.3.0' },
+      return ok({ protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'kestrel', title: 'Kestrel AI', version: '1.4.0' },
         instructions: 'Kestrel is the athlete\'s running coach. Call get_coach_context first every time. Use get_profile before asking the athlete anything, and set_profile to save what they tell you. Plan changes are checked by fixed guardrails and may be refused with a reason; pass that reason on. '
           + 'Team owners and captains can also change their team\'s plan: call get_team_plan first, then change_team_plan to change one day of a level or a level\'s weekly miles, or to add or remove a level (confirm before removing one), or change_team_level to put a teammate on another level. Name levels by weekly miles (for example "the 35 mi level"). Kestrel refuses anyone who is not the owner or a captain and says why; pass that on. The team schedule works the same way: get_events or get_team_state first, then create_event, update_event or delete_event for practices and meets (anyone adds; whoever added it, a captain or the owner changes it), apply_week_template for a week of practices, and create_post for the feed. '
-          + 'RSVPs, availability, day notes, health and body marks are always the athlete\'s own. Athletes join with their own account, so to add someone use invite_athlete and send them the link. Confirm before deleting anything. Never pass one teammate\'s training or health to another.' });
+          + 'RSVPs, availability, day notes, health and body marks are always the athlete\'s own. Athletes join with their own account, so to add someone use invite_athlete and send them the link. Confirm before deleting anything. Never pass one teammate\'s training or health to another. '
+          + 'Shoes: get_shoes first, then add_shoe (name, and if known the miles already on them, the day they started wearing them and which kinds of run they are for); update_shoe retires, renames or removes a pair (confirm before removing). Miles are always miles.' });
     }
     if (method === 'ping') return ok({});
     if (method === 'tools/list') return ok({ tools: toolList });
@@ -1908,10 +1963,11 @@ async function route(request, env, url) {
     const person = await personForToken(db, mcp[1]);
     // 404, not 401: a 401 makes connectors go looking for an OAuth sign-in service, which this link does not use.
     if (!person) return json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unknown Kestrel AI link. Make a new one in Kestrel > You > Settings.' } }, 404);
-    return await serveMcp(request, [...WATCH_TOOLS, ...COACH_TOOLS, ...TEAM_TOOLS, ...SCHEDULE_TOOLS], (name, args) =>
+    return await serveMcp(request, [...WATCH_TOOLS, ...COACH_TOOLS, ...TEAM_TOOLS, ...SCHEDULE_TOOLS, ...SHOE_TOOLS], (name, args) =>
       (WATCH_TOOLS.some((t) => t.name === name) ? callWatchTool(env, person, name, args)
         : TEAM_TOOLS.some((t) => t.name === name) ? callTeamTool(db, person, name, args)
-          : SCHEDULE_TOOLS.some((t) => t.name === name) ? callScheduleTool(db, person, name, args, url.origin) : callCoachTool(db, person, name, args)), mcp[1]);
+          : SCHEDULE_TOOLS.some((t) => t.name === name) ? callScheduleTool(db, person, name, args, url.origin)
+            : SHOE_TOOLS.some((t) => t.name === name) ? callShoeTool(db, person, name, args) : callCoachTool(db, person, name, args)), mcp[1]);
   }
 
   // ---- Kestrel Lab: public reads, downloads and the developer API
