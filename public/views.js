@@ -8,7 +8,7 @@
   const SCREENS = {}, ACT = {};
   // Tab/view (from the heading row) to the screen that draws it.
   const SCREEN_OF = { 'run/plan':'plan', 'run/library':'library', 'run/ethos':'ethos', 'run/fitness':'fitness', 'run/goals':'goals', 'calendar/log':'log',
-    'body/recovery':'recovery', 'body/xtrain':'xtrain', 'body/food':'food', 'team/feed':'feed', 'team/meets':'meets', 'team/training':'teamplan', 'team/roster':'roster' };
+    'body/recovery':'recovery', 'body/xtrain':'xtrain', 'body/food':'food', 'team/feed':'feed', 'team/meets':'meets', 'team/training':'teamplan', 'team/roster':'roster', 'team/friends':'friends', 'team/board':'board' };
   const host = ()=> document.getElementById('pageV');
   const own = ()=> isRealPerson();
   const modOn = (id)=> window.kMods ? window.kMods.has(id) : true;
@@ -136,6 +136,7 @@
     if(k === 'body/recovery') return V.cache.feelTitle || 'How you feel';
     if(k === 'body/xtrain') return V.cache.xtTitle || 'Cross-training';
     if(k === 'body/food') return V.cache.foodTitle || 'Fuel';
+    if(k === 'team/friends') return 'Friends';
     if(k.startsWith('team/')) return (window.KESTREL?.teams || []).find(t=> t.id === window.KESTREL?.teamId)?.name || 'Team';
     return '';
   }

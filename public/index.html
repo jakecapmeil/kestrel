@@ -2570,6 +2570,7 @@
         </details>
       </details>
       </div>
+      <div class="card" id="stravaCard" hidden></div>
       <div class="card setup-card" id="setupCard">
         <details class="fold" id="watchFold">
         <summary class="section-head">
@@ -3895,7 +3896,7 @@ const NAV = {
   run:{ segs:[['plan','Plan'],['library','Workouts'],['fitness','Fitness'],['goals','Goals'],['kai','Coach']] },
   calendar:{ segs:[['log','Training'],['team','Team']] },
   body:{ segs:[['recovery','Recovery'],['xtrain','Cross-train'],['food','Fuel']] },
-  team:{ segs:[['feed','Feed'],['meets','Schedule'],['training','Plan'],['roster','Roster']] },
+  team:{ segs:[['feed','Feed'],['friends','Friends'],['board','Board'],['meets','Schedule'],['training','Plan'],['roster','Roster']] },
   you:{ segs:[['profile','Profile'],['records','Records'],['integrations','Integrate'],['settings','Settings']] },
   record:{ segs:[] },
 };
@@ -6344,7 +6345,7 @@ async function renderTeam(){
   const iShare = rows.some(r=> r.id === activePersonId);
   $('teamShareNudge').hidden = iShare;
   $('teamShareBtn').onclick = async ()=>{ const r = await window.kestrelSaveProfile?.({ share_miles: true }); if(r) renderTeam(); };
-  if(!rows.length) $('teamLeader').innerHTML = '<div class=\"hint\">Nobody shares their weekly miles yet. Turn it on in You → Profile to appear here; the team totals above count everyone.</div>';
+  if(!rows.length) $('teamLeader').innerHTML = '<div class=\"hint\">Nobody shares their weekly miles yet. Turn it on in You → Settings to appear here; the team totals above count everyone.</div>';
 }
 
 function openCalendarDay(date){

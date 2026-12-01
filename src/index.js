@@ -38,6 +38,8 @@ import { modelList } from './train/aimodels.js';
 import { COURSE_DISTANCES, CourseError, listCourses, getCourse, coursesById, createCourse, setTracked, trackedOf, courseStats, parseCourseKey } from './train/courses.js';
 import { getTrack } from './train/tracks.js';
 import { moduleMeta } from './train/modules.js';
+import { authorizeUrl as stravaAuthorizeUrl, handleCallback as stravaCallback, view as stravaView, saveSettings as stravaSave, disconnect as stravaDisconnect, pushRecent as stravaPush, setShoeResolver, StravaError } from './strava.js';
+import { feedActivities, setActivityPrivacy, friendsView, requestFriend, respondFriend, removeFriend, boardView, addBoardLink, deleteBoardLink, addStandard, deleteStandard, SocialError } from './social.js';
 import { TrackError, prefsOf, cleanPrefs, trackMeta, xtrainView, saveXtrain, deleteXtrain, foodView, saveFood, deleteFood, recentFoods, goalsView, saveGoal, deleteGoal, goalFromProfile, setGoals, deleteGoalForCoach } from './train/tracking.js';
 import { shareOf, cleanShare, ShareError, exportDataset } from './train/dataset.js';
 import { getDays, rolesOf } from './train/log.js';
@@ -85,7 +87,7 @@ const settingsOf = (row) => { try { return JSON.parse(row?.settings || '{}'); } 
 async function loadMe(db, auth) {
   let row = await db.prepare('SELECT * FROM people WHERE id = ?').bind(auth.id).first();
   if (!row) {
-    await db.prepare('INSERT OR IGNORE INTO people (id, email, name, color, created_at, share_miles, share_activities) VALUES (?, ?, ?, ?, ?, 1, 1)')
+    await db.prepare('INSERT OR IGNORE INTO people (id, email, name, color, created_at, share_miles, share_activities, share_splits) VALUES (?, ?, ?, ?, ?, 1, 1, 1)')
       .bind(auth.id, auth.email, str(auth.name, 60), COLORS[Math.floor(Math.random() * COLORS.length)], Date.now()).run();
     row = await db.prepare('SELECT * FROM people WHERE id = ?').bind(auth.id).first();
   }
@@ -108,7 +110,7 @@ async function meView(db, me) {
   return {
     user: {
       id: me.id, email: me.email, name: me.name, color: me.color, sex: me.sex, class_year: me.class_year,
-      age_ok: !!me.age_ok, share_miles: !!me.share_miles, share_activities: !!me.share_activities, plan_rank: me.plan_rank,
+      age_ok: !!me.age_ok, share_miles: !!me.share_miles, share_activities: !!me.share_activities, share_splits: !!me.share_splits, plan_rank: me.plan_rank,
     },
     profile: settingsOf(me).profile || {},
     prefs: prefsOf(settingsOf(me)),
@@ -181,6 +183,7 @@ async function updateMe(db, me, b) {
   if (b.age_ok !== undefined) set('age_ok', b.age_ok ? 1 : 0);
   if (b.share_miles !== undefined) set('share_miles', b.share_miles ? 1 : 0);
   if (b.share_activities !== undefined) set('share_activities', b.share_activities ? 1 : 0);
+  if (b.share_splits !== undefined) set('share_splits', b.share_splits ? 1 : 0);
   // Weekly miles now -> the plan level to start on (only before any level has been set).
   if (b.weekly_miles !== undefined && me.plan_rank == null) {
     const r = rankForMiles(Number(b.weekly_miles));
@@ -261,6 +264,14 @@ async function shoeAssignments(db, me, shoes, ids = null) {
   }
   return out;
 }
+// The shoe each run counts toward, for the Strava push (strava.js).
+setShoeResolver(async (db, person, ids) => {
+  const shoes = Array.isArray(settingsOf(person).shoes) ? settingsOf(person).shoes : [];
+  const out = new Map();
+  if (!shoes.length) return out;
+  for (const [id, a] of await shoeAssignments(db, person, shoes, ids)) if (a.shoe_id) out.set(id, a.shoe_id);
+  return out;
+});
 async function shoesView(db, me) {
   const shoes = Array.isArray(settingsOf(me).shoes) ? settingsOf(me).shoes : [];
   const per = new Map(shoes.map((sh) => [sh.id, { mi: 0, runs: 0, last: '' }]));
@@ -1083,62 +1094,6 @@ async function teamMileage(db, teamId) {
   weeks.forEach((w) => { w.miles = round(w.miles); });
   return { today, week_of: weekStart, weeks, athletes, members: people.results.length, logged, this_week: weeks[7].miles, last_week: weeks[6].miles };
 }
-
-// Team activities, newest first, like a Strava feed: one card per athlete per day's session, going back as far as
-// the team's history goes (`before` is the cursor from the last page). Teammates appear only if they share
-// activities; you always see your own. Only summary numbers leave here: no map, no splits, no coach notes.
-const FEED_PAGE = 20;
-async function teamActivities(db, teamId, me, before) {
-  const cut = /^\d{4}-\d{2}-\d{2}\|[\w-]+$/.test(before || '') ? before.split('|') : null;
-  const { results: days } = await db.prepare(
-    `SELECT x.date, x.person_id FROM (
-       SELECT w.date, w.person_id FROM workouts w
-       UNION
-       SELECT d.date, d.person_id FROM training_days d WHERE d.manual_miles > 0
-     ) x
-     JOIN team_members m ON m.person_id = x.person_id AND m.team_id = ?1
-     JOIN people p ON p.id = x.person_id
-     WHERE (p.share_activities = 1 OR p.id = ?2) AND (?3 IS NULL OR x.date < ?3 OR (x.date = ?3 AND x.person_id > ?4))
-     ORDER BY x.date DESC, x.person_id ASC LIMIT ?5`
-  ).bind(teamId, me.id, cut ? cut[0] : null, cut ? cut[1] : '', FEED_PAGE + 1).all();
-  const more = days.length > FEED_PAGE;
-  const page = days.slice(0, FEED_PAGE);
-  if (!page.length) return { activities: [], next: null };
-  const ids = [...new Set(page.map((d) => d.person_id))];
-  const dates = [...new Set(page.map((d) => d.date))];
-  const qs = (n) => Array(n).fill('?').join(',');
-  const [people, runs, manual] = await Promise.all([
-    db.prepare(`SELECT id, name, color, share_activities FROM people WHERE id IN (${qs(ids.length)})`).bind(...ids).all(),
-    db.prepare(`SELECT * FROM workouts WHERE person_id IN (${qs(ids.length)}) AND date IN (${qs(dates.length)})`).bind(...ids, ...dates).all(),
-    db.prepare(`SELECT person_id, date, manual_miles, minutes, types FROM training_days WHERE person_id IN (${qs(ids.length)}) AND date IN (${qs(dates.length)}) AND manual_miles > 0`).bind(...ids, ...dates).all(),
-  ]);
-  const who = new Map(people.results.map((p) => [p.id, p]));
-  const activities = [];
-  for (const d of page) {
-    const p = who.get(d.person_id);
-    const rs = runs.results.filter((w) => w.person_id === d.person_id && w.date === d.date);
-    const head = { person: { id: p.id, name: p.name, color: p.color }, date: d.date, private: !p.share_activities };
-    if (rs.length) {
-      sessionsOf(rs).forEach((s) => activities.push({
-        ...head, key: `${d.person_id}|${s.key}`, category: s.category, label: s.tag_label || '', title: s.title,
-        start: s.start, miles: s.miles, minutes: s.minutes, pace: s.pace, avg_hr: s.avg_hr, elev_ft: s.elev_ft, track: s.track, parts: s.activities.length,
-      }));
-    } else {
-      const m = manual.results.find((x) => x.person_id === d.person_id && x.date === d.date);
-      let types = [];
-      try { types = JSON.parse(m?.types || '[]'); } catch { /* ignore */ }
-      const miles = Math.round((m?.manual_miles || 0) * 100) / 100;
-      activities.push({
-        ...head, key: `${d.person_id}|${d.date}#manual`, category: types.find((t) => t !== 'strides') || 'easy', label: '', title: '', start: '', miles,
-        minutes: m?.minutes ? Math.round(m.minutes) : null, pace: m?.minutes && miles > 0.2 ? clockPace(m.minutes * 60 / miles) : null,
-        avg_hr: null, elev_ft: null, track: false, parts: 0, manual: true,
-      });
-    }
-  }
-  const last = page[page.length - 1];
-  return { activities, next: more ? `${last.date}|${last.person_id}` : null };
-}
-const clockPace = (sec) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
 
 // ------------------------------------------------------------------ coaching
 
@@ -2542,7 +2497,12 @@ async function route(request, env, url) {
   if (method === 'GET') {
     if (path === '/api/state') return json(await teamState(db, me, role ? teamId : null));
     if (path === '/api/team') { needTeam(); return json(await teamMileage(db, teamId)); }
-    if (path === '/api/team/activities') { needTeam(); return json(await teamActivities(db, teamId, me, str(q.get('before'), 80))); }
+    if (path === '/api/team/activities') { needTeam(); return json(await feedActivities(db, { team: teamId }, me, str(q.get('before'), 80))); }
+    if (path === '/api/strava') return json(await stravaView(env, db, me.id));
+    if (path === '/api/strava/connect') return json({ url: await stravaAuthorizeUrl(env, new URL(request.url), me.id) });
+    if (path === '/api/friends') return json(await friendsView(db, me));
+    if (path === '/api/friends/activities') return json(await feedActivities(db, { friends: true }, me, str(q.get('before'), 80)));
+    if (path === '/api/team/board') { needTeam(); return json(await boardView(db, teamId)); }
     if (path === '/api/cohort') { const rep = await cohortReport(db, me.id, str(q.get('goal'), 12)); return json(rep, rep.error ? 400 : 200); }
     if (path === '/api/plan/export') {
       const fitness = await getFitness(db, me.id, today);
@@ -2710,6 +2670,22 @@ async function route(request, env, url) {
     return json({ addedPlaces, addedEvents, skipped });
   }
   if (path === '/api/rsvp') { needTeam(); await saveRsvp(db, teamId, me, b.eventId, b.status); return json({ ok: true }); }
+  if (path === '/api/strava/settings') return json(await stravaSave(db, me.id, b));
+  if (path === '/api/strava/disconnect') return json(await stravaDisconnect(env, db, me.id));
+  if (path === '/api/strava/sync') return json(await stravaPush(env, me.id) || { updated: 0 });
+  if (path === '/api/friends/request') return json(await requestFriend(db, me, b));
+  if (path === '/api/friends/respond') return json(await respondFriend(db, me, b.personId, b.accept === true));
+  if (path === '/api/friends/remove') return json(await removeFriend(db, me, b.personId));
+  if (path === '/api/activity/privacy') return json(await setActivityPrivacy(db, me.id, { ids: b.ids, date: str(b.date, 10), hidden: b.hidden === true }));
+  // The billboard: owners and captains pin links and qualifying times for the team.
+  if (path.startsWith('/api/team/board/')) {
+    needTeam();
+    if (!isLead(role)) throw new Forbidden('Only the owner or a captain can change the billboard.');
+    if (path === '/api/team/board/link') return json({ link: await addBoardLink(db, teamId, me, b) });
+    if (path === '/api/team/board/link/delete') return json(await deleteBoardLink(db, teamId, b.id));
+    if (path === '/api/team/board/standard') return json({ standard: await addStandard(db, teamId, me, b) });
+    if (path === '/api/team/board/standard/delete') return json(await deleteStandard(db, teamId, b.id));
+  }
   if (path === '/api/posts') { needTeam(); return json({ post: await createPost(db, teamId, me, b) }); }
   if (path === '/api/posts/delete') { needTeam(); await deletePost(db, teamId, me, role, b.postId); return json({ ok: true }); }
   // Your own training (Kestrel paths)
@@ -2919,6 +2895,8 @@ export default {
     // The Kestrel AI link is the login: there is no OAuth. Say so plainly when a connector probes for it.
     if (url.pathname.startsWith('/.well-known/')) return json({ error: 'Kestrel AI uses a private link, not OAuth.' }, 404);
     if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/mcp/')) return env.ASSETS.fetch(request);
+    // Strava sends the runner's browser back here with no sign-in header; the state it carries says who it is.
+    if (url.pathname === '/api/strava/callback') return stravaCallback(env, url);
     try {
       return await route(request, env, url);
     } catch (err) {
@@ -2926,7 +2904,7 @@ export default {
       if (err instanceof AuthError) return json({ error: err.message, auth: true }, 401, cors);
       if (err instanceof Forbidden) return json({ error: err.message }, 403, cors);
       if (err instanceof NotFound) return json({ error: err.message }, 404, cors);
-      if (err instanceof BadRequest || err instanceof ModelError || err instanceof AiError || err instanceof AiConfigError || err instanceof LogError
+      if (err instanceof BadRequest || err instanceof SocialError || err instanceof StravaError || err instanceof ModelError || err instanceof AiError || err instanceof AiConfigError || err instanceof LogError
         || err instanceof IntervalsError || err instanceof CourseError || err instanceof PlanError || err instanceof CalcError || err instanceof PlanFormatError || err instanceof TrackError || err instanceof ShareError || err instanceof FoodError || err instanceof SupportError || err instanceof CoachError) return json({ error: err.message }, 400, cors);
       console.error('kestrel', err?.stack || String(err));
       return json({ error: 'Something went wrong on our side.' }, 500, cors);

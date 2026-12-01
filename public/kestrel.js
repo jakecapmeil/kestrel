@@ -397,7 +397,7 @@ function renderOnboarding(step = 0, d = K.ob || (K.ob = { units: 'mi', age: fals
       ${field('Anything about fueling we should know?', html`<input class="k-input" name="fuel_notes" maxlength="200" placeholder="e.g. Gels upset my stomach; nut allergy" value="${d.fuel_notes ?? ''}">`)}
       ${field('How should your coach talk to you?', sel('coach_tone', [['', 'Whatever works'], ['encouraging', 'Encouraging and positive'], ['direct', 'Straight to the point'], ['detailed', 'The details and the why']], d.coach_tone))}
       ${edit ? '' : html`<label class="k-check"><input type="checkbox" name="age" ${d.age ? 'checked' : ''} required><span>I am 13 or older. If I'm under 18, a parent or guardian knows I'm using Kestrel. I agree to the <a href="/legal#terms" target="_blank" rel="noopener">Terms</a> and <a href="/legal#privacy" target="_blank" rel="noopener">Privacy Policy</a>, and I understand Kestrel is not medical advice.</span></label>
-      <p class="k-small">Teammates see your name, colour, availability and RSVPs, plus your miles and recent activities unless you turn those off in You → Profile. Your health, goals, food log and predictions are only yours.</p>`}`,
+      <p class="k-small">Teammates see your name, colour, availability and RSVPs, plus your miles and recent activities unless you turn those off in You → Settings. Your health, goals, food log and predictions are only yours.</p>`}`,
   };
   const last = step === steps.length - 1;
   gate(html`<div class="k-auth narrow"><div class="k-steps" aria-label="Step ${step + 1} of ${steps.length}">${steps.map((n, i) => html`<i class="${i < step ? 'done' : i === step ? 'on' : ''}"></i>`)}</div>
@@ -785,6 +785,25 @@ const actDay = (d) => {
 };
 const actTime = (m) => (m == null ? '' : m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m} min`);
 
+// "800m 2:45 (5:32/mi, 178); 800m 2:44 (5:30/mi), rest 90s" -> rows for a table. Watch laps carry heart rate, splits
+// built by hand carry the rest after them. Null when any entry doesn't parse.
+function parseSplits(text) {
+  const rows = String(text).split(';').map((x) => x.trim()).filter(Boolean).map((x) => {
+    const m = x.match(/^(.+?) (\d[\d:.]*s?) \(([^)]+?)\/mi(?:, (\d+))?\)(?:, rest (.+))?$/);
+    return m ? { dist: m[1], time: m[2], pace: m[3], hr: m[4] || '', rest: m[5] || '' } : null;
+  });
+  return rows.length && rows.every(Boolean) ? rows : null;
+}
+// A Splits button that opens a table of the run's splits.
+function splitsBlock(text) {
+  const rows = parseSplits(text);
+  if (!rows) return html`<div class="k-act-splits"><small>Splits</small>${text}</div>`;
+  const hasHr = rows.some((r) => r.hr), hasRest = rows.some((r) => r.rest);
+  return html`<div class="k-act-splits"><button type="button" class="k-link k-splits-btn" aria-expanded="false">Splits · ${rows.length}</button>
+    <table class="k-splits" hidden><thead><tr><th>#</th><th>Distance</th><th>Time</th><th>Pace</th>${hasHr ? html`<th>HR</th>` : ''}${hasRest ? html`<th>Rest</th>` : ''}</tr></thead>
+    <tbody>${rows.map((r, i) => html`<tr><td>${i + 1}</td><td>${r.dist}</td><td>${r.time}</td><td>${r.pace}/mi</td>${hasHr ? html`<td>${r.hr}</td>` : ''}${hasRest ? html`<td>${r.rest}</td>` : ''}</tr>`)}</tbody></table></div>`;
+}
+
 function activityCard(a) {
   const kind = a.label || ACT_LABEL[a.category] || 'Run';
   const stats = [
@@ -795,9 +814,53 @@ function activityCard(a) {
   return html`<article class="k-act">
     <header><span class="dot" style="background:${a.person.color}"></span><b>${a.person.name || 'Unnamed'}${mine ? ' (you)' : ''}</b><span class="k-small">${actDay(a.date)}${a.start ? ' · ' + a.start : ''}</span></header>
     <div class="k-act-title">${a.title || kind}</div>
-    <div class="k-act-meta"><span class="badge ${a.category === 'workout' || a.category === 'race' ? 'tone-race' : ''}">${kind}</span>${a.manual ? html` <span class="k-small">Logged by hand</span>` : ''}${a.parts > 1 ? html` <span class="k-small">${a.parts} activities in one session</span>` : ''}${a.private ? html` <span class="k-small">Only you can see this. Turn on activity sharing in You → Profile.</span>` : ''}</div>
+    <div class="k-act-meta"><span class="badge ${a.category === 'workout' || a.category === 'race' ? 'tone-race' : ''}">${kind}</span>${a.manual ? html` <span class="k-small">Logged by hand</span>` : ''}${a.parts > 1 ? html` <span class="k-small">${a.parts} activities in one session</span>` : ''}${a.private ? html` <span class="k-small">Only you can see this. Turn on activity sharing in You → Settings.</span>` : ''}</div>
     <div class="k-act-stats">${stats.map(([v, l]) => html`<span><b>${v}</b><small>${l}</small></span>`)}</div>
+    ${a.day_line ? html`<p class="k-act-line">${a.day_line}</p>` : ''}
+    ${a.splits ? splitsBlock(a.splits) : ''}
+    ${mine ? html`<button type="button" class="k-link k-act-priv" data-ids="${(a.ids || []).join(',')}" data-date="${a.date_key || ''}" data-hidden="${a.hidden ? 1 : 0}">${a.hidden ? 'Private: only you see this. Make it public' : 'Make private'}</button>` : ''}
   </article>`;
+}
+
+// One handler for every feed: a runner's own cards can be made private or public again.
+function wirePrivacy(list) {
+  list.addEventListener('click', (e) => {
+    const sb = e.target.closest('.k-splits-btn');
+    if (sb) {
+      const t = sb.parentElement.querySelector('.k-splits');
+      t.hidden = !t.hidden;
+      sb.setAttribute('aria-expanded', String(!t.hidden));
+      return;
+    }
+    const b = e.target.closest('.k-act-priv');
+    if (!b) return;
+    const hidden = b.dataset.hidden !== '1';
+    attempt(async () => {
+      await api('/api/activity/privacy', { method: 'POST', body: JSON.stringify({ ids: b.dataset.ids ? b.dataset.ids.split(',') : [], date: b.dataset.date, hidden }) });
+      b.dataset.hidden = hidden ? '1' : '0';
+      b.textContent = hidden ? 'Private: only you see this. Make it public' : 'Make private';
+      actsShown.team = null;
+      toast(hidden ? 'Private. Nobody else sees this run.' : 'Public again.');
+    }, b);
+  });
+}
+
+// Pages through a feed: `url(next)` is the endpoint for a page. Calls `done(first page)` once.
+async function loadFeed(list, more, url, emptyText) {
+  let next = null, first = true;
+  const load = async () => {
+    const out = await attempt(() => api(url(next)), more);
+    if (!list.isConnected) return;
+    if (!out) { if (first) list.innerHTML = html`<p class="k-small">Couldn’t load activities. Check your connection.</p>`.s; return; }
+    const cards = out.activities.map((a) => activityCard(a).s).join('');
+    if (first) list.innerHTML = out.activities.length ? cards : html`<p class="k-small">${emptyText}</p>`.s;
+    else list.insertAdjacentHTML('beforeend', cards);
+    first = false;
+    next = out.next;
+    more.hidden = !next;
+  };
+  more.onclick = load;
+  await load();
 }
 
 const actsShown = { team: null, html: '' };
@@ -807,7 +870,7 @@ window.kestrelRenderActivities = async (el) => {
   el.innerHTML = html`<section class="card">
       <div class="section-head"><div>
         <div class="card-title">Activities</div>
-        <div class="hint">Recent runs from teammates who share them, newest first, going back through their training. Turn yours off in You → Profile.</div>
+        <div class="hint">Recent runs from teammates who share them, newest first, going back through their training. Turn yours off in You → Settings.</div>
       </div></div>
       <div class="k-acts" id="kActs">${raw(actsShown.team === teamId ? actsShown.html : html`<p class="k-small">Loading…</p>`.s)}</div>
       <div class="k-row"><button class="k-btn" type="button" id="kActsMore" hidden>Load older activities</button></div>
@@ -829,7 +892,98 @@ window.kestrelRenderActivities = async (el) => {
     more.hidden = !next;
   };
   more.onclick = load;
+  wirePrivacy(list);
   await load();
+};
+
+// ---------- Friends: a general feed (like Strava), added with a code, no team needed
+
+window.kestrelRenderFriends = async (el) => {
+  if (!el) return;
+  const view = async () => (await attempt(() => api('/api/friends'))) || null;
+  const draw = async () => {
+    const f = await view();
+    if (!el.isConnected) return;
+    if (!f) { el.innerHTML = html`<section class="card"><p class="k-small">Couldn’t load friends. Check your connection.</p></section>`.s; return; }
+    const person = (p, btns) => html`<div class="k-friend"><span class="dot" style="background:${p.color}"></span><b>${p.name || 'Unnamed'}</b>${raw(btns)}</div>`;
+    el.innerHTML = html`<section class="card">
+        <div class="card-title">Friends</div>
+        <div class="hint">Add friends with a code, and see each other’s runs here, even if you are on different teams. They see your runs, splits and one-line day summary unless you turn those off in You → Settings, and any run can be made private from its card.</div>
+        <div class="k-row k-friend-code"><span class="k-small">Your friend code</span><b class="k-code" id="kMyCode">${f.code}</b><button type="button" class="k-btn small" id="kCopyCode">Copy</button></div>
+        <form class="k-row" id="kAddFriend"><input name="code" placeholder="A friend’s code" autocomplete="off" maxlength="12" aria-label="A friend’s code"><button type="submit" class="k-btn primary">Add friend</button></form>
+        ${f.incoming.length ? html`<div class="k-small u-mt2">Asking to be your friend</div>${f.incoming.map((p) => person(p, html`<button type="button" class="k-btn small primary" data-accept="${p.id}">Accept</button><button type="button" class="k-btn small" data-decline="${p.id}">Decline</button>`.s))}` : ''}
+        ${f.outgoing.length ? html`<div class="k-small u-mt2">Waiting for them to accept</div>${f.outgoing.map((p) => person(p, html`<button type="button" class="k-btn small" data-remove="${p.id}">Cancel</button>`.s))}` : ''}
+        ${f.friends.length ? html`<div class="k-small u-mt2">${f.friends.length} ${f.friends.length === 1 ? 'friend' : 'friends'}</div>${f.friends.map((p) => person(p, html`<button type="button" class="k-btn small" data-remove="${p.id}">Remove</button>`.s))}` : ''}
+      </section>
+      <section class="card">
+        <div class="card-title">Friends’ activity</div>
+        <div class="k-acts" id="kFriendActs"><p class="k-small">Loading…</p></div>
+        <div class="k-row"><button class="k-btn" type="button" id="kFriendMore" hidden>Load older activities</button></div>
+      </section>`.s;
+    $('kCopyCode').onclick = async () => { try { await navigator.clipboard.writeText(f.code); toast('Code copied.'); } catch { toast(f.code); } };
+    $('kAddFriend').onsubmit = async (e) => {
+      e.preventDefault();
+      const code = form(e.target).code;
+      if (!code) return;
+      const r = await attempt(() => api('/api/friends/request', { method: 'POST', body: JSON.stringify({ code }) }), e.target.querySelector('button'));
+      if (!r) return;
+      toast(r.status === 'accepted' ? `You and ${r.name} are friends.` : `Asked ${r.name}. They need to accept.`);
+      draw();
+    };
+    const act = (sel, path, extra) => el.querySelectorAll(sel).forEach((b) => { b.onclick = async () => { if (await attempt(() => api(path, { method: 'POST', body: JSON.stringify({ personId: b.dataset[sel.slice(6, -1)], ...extra }) }), b)) draw(); }; });
+    act('[data-accept]', '/api/friends/respond', { accept: true });
+    act('[data-decline]', '/api/friends/respond', { accept: false });
+    act('[data-remove]', '/api/friends/remove', {});
+    const list = $('kFriendActs');
+    wirePrivacy(list);
+    await loadFeed(list, $('kFriendMore'), (next) => '/api/friends/activities' + (next ? '?before=' + encodeURIComponent(next) : ''), 'No activity yet. Add a friend with their code, and your own runs show here too.');
+  };
+  await draw();
+};
+
+// ---------- Team billboard: pinned links and qualifying times
+
+window.kestrelRenderBoard = async (el) => {
+  if (!el || !K.teamId) return;
+  const teamId = K.teamId;
+  const lead = K.role === 'owner' || K.role === 'captain';
+  const draw = async () => {
+    const b = await attempt(() => api('/api/team/board', { headers: { 'X-Kestrel-Team': teamId } }));
+    if (K.teamId !== teamId || !el.isConnected) return;
+    if (!b) { el.innerHTML = html`<section class="card"><p class="k-small">Couldn’t load the billboard. Check your connection.</p></section>`.s; return; }
+    const bySection = b.sections.map((sec) => [sec, b.links.filter((l) => l.section === sec)]).filter(([, l]) => l.length);
+    const levels = b.levels.map((lv) => [lv, b.standards.filter((x) => x.level === lv)]).filter(([, l]) => l.length);
+    const del = (kind, id) => (lead ? html`<button type="button" class="k-link" data-del="${kind}" data-id="${id}" aria-label="Remove">Remove</button>` : '');
+    el.innerHTML = html`<section class="card">
+        <div class="card-title">Billboard</div>
+        <div class="hint">Links the team needs in one place: the team page, meet results, state and section information, forms.${lead ? '' : ' Your owner and captains add to it.'}</div>
+        ${bySection.length ? bySection.map(([sec, links]) => html`<div class="k-board-sec"><div class="k-small">${sec}</div>${links.map((l) => html`<div class="k-board-link"><a href="${l.url}" target="_blank" rel="noopener noreferrer"><b>${l.title}</b></a>${l.note ? html`<span class="k-small">${l.note}</span>` : ''}${del('link', l.id)}</div>`)}</div>`) : html`<p class="k-small">Nothing pinned yet.</p>`}
+        ${lead ? html`<form class="k-board-form" id="kBoardLink">
+          <input name="title" placeholder="Title (State meet info)" maxlength="100" required>
+          <input name="url" placeholder="Link (https://…)" maxlength="500" required>
+          <select name="section" aria-label="Section">${b.sections.map((x) => html`<option>${x}</option>`)}</select>
+          <input name="note" placeholder="Note (optional)" maxlength="200">
+          <button type="submit" class="k-btn primary">Pin link</button></form>` : ''}
+      </section>
+      <section class="card">
+        <div class="card-title">Qualifying times</div>
+        <div class="hint">City, section and state standards, and the team’s own goals.${lead ? '' : ' Your owner and captains enter them.'}</div>
+        ${levels.length ? levels.map(([lv, list]) => html`<div class="k-board-sec"><div class="k-small">${lv}</div><div class="k-qual">${list.map((x) => html`<div><span>${x.gender ? x.gender + ' ' : ''}${x.event}</span><b>${x.time}</b>${x.note ? html`<small>${x.note}</small>` : ''}${del('standard', x.id)}</div>`)}</div></div>`) : html`<p class="k-small">No times entered yet.</p>`}
+        ${lead ? html`<form class="k-board-form" id="kBoardStd">
+          <select name="level" aria-label="Level">${b.levels.map((x) => html`<option>${x}</option>`)}</select>
+          <select name="event" aria-label="Event">${b.events.map((x) => html`<option>${x}</option>`)}</select>
+          <select name="gender" aria-label="Girls or boys"><option value="">Everyone</option><option>Girls</option><option>Boys</option></select>
+          <input name="time" placeholder="Time (4:25.00)" maxlength="12" required>
+          <input name="note" placeholder="Note (optional)" maxlength="120">
+          <button type="submit" class="k-btn primary">Add time</button></form>` : ''}
+      </section>`.s;
+    const post = (path, body, btn) => attempt(async () => { await api(path, { method: 'POST', body: JSON.stringify(body), headers: { 'X-Kestrel-Team': teamId } }); return true; }, btn);
+    const lf = $('kBoardLink'), sf = $('kBoardStd');
+    if (lf) lf.onsubmit = async (e) => { e.preventDefault(); if (await post('/api/team/board/link', form(lf), lf.querySelector('button'))) draw(); };
+    if (sf) sf.onsubmit = async (e) => { e.preventDefault(); if (await post('/api/team/board/standard', form(sf), sf.querySelector('button'))) draw(); };
+    el.querySelectorAll('[data-del]').forEach((x) => { x.onclick = async () => { if (!confirm('Remove this from the billboard?')) return; if (await post(`/api/team/board/${x.dataset.del}/delete`, { id: x.dataset.id }, x)) draw(); }; });
+  };
+  await draw();
 };
 
 // ---------- Team tab: roster
@@ -2115,7 +2269,47 @@ function openAddModel(preset = '') {
 }
 window.kestrelAddModel = openAddModel;
 
+// ---------- Strava: Kestrel sets the shoes (and, if wanted, a note) on your own Strava runs
+
+async function renderStravaCard() {
+  const el = $('stravaCard');
+  if (!el || !K.me) return;
+  const st = await api('/api/strava').catch(() => null);
+  // Without a Strava app on the server there is nothing to connect; the card stays out of the way.
+  if (!st || !st.configured) { el.hidden = true; return; }
+  el.hidden = false;
+  if (!st.connected) {
+    el.innerHTML = html`<div class="card-title">Strava</div>
+      <div class="hint">Kestrel can put the right shoes on your Strava runs, so Strava’s shoe mileage matches, and add its note and splits to the description if you want. Your runs still come from your watch; Strava only gets updated. Kestrel never reads anyone else’s Strava.</div>
+      <div class="cluster"><button type="button" class="k-btn primary" id="kStravaConnect">Connect Strava</button></div>`.s;
+    $('kStravaConnect').onclick = (e) => attempt(async () => { location.href = (await api('/api/strava/connect')).url; }, e.currentTarget);
+    return;
+  }
+  const shoes = (await api('/api/shoes').catch(() => ({ shoes: [] }))).shoes || [];
+  el.innerHTML = html`<div class="card-title">Strava <span class="badge tone-int-1">Connected</span></div>
+    <div class="hint">After each sync Kestrel finds the same run on Strava (by its start time) and updates it. It only touches your last week of runs, once each.${st.status && st.status !== 'ok' ? ' ' + st.status : ''}</div>
+    <label class="k-check"><input type="checkbox" id="kStravaShoes" ${st.options.shoes ? 'checked' : ''}><span>Set the shoes on my Strava runs</span></label>
+    ${st.options.shoes ? (shoes.length ? html`<div class="k-small">Match each pair to the one in Strava. Pairs left blank are skipped.</div>${shoes.map((sh) => html`<label class="k-row"><span class="k-small" style="flex:1">${sh.name}</span><select data-shoe="${sh.id}"><option value="">Don’t set</option>${st.gear.map((g) => html`<option value="${g.id}" ${st.gear_map[sh.id] === g.id ? 'selected' : ''}>${g.name} (${g.km} km)</option>`)}</select></label>`)}${st.gear.length ? '' : html`<div class="k-small">No shoes found on your Strava. Add them there first, then reload.</div>`}` : html`<div class="k-small">Add your shoes in Kestrel (the shoe list in Profile) to match them.</div>`) : ''}
+    <label class="k-check"><input type="checkbox" id="kStravaDesc" ${st.options.description ? 'checked' : ''}><span>Add Kestrel’s note and the day’s splits to the description (under a “Kestrel” line; your own words stay)</span></label>
+    <div class="cluster"><button type="button" class="k-btn" id="kStravaNow">Update now</button><button type="button" class="k-btn" id="kStravaOff">Disconnect</button><span class="hint" id="kStravaMsg"></span></div>`.s;
+  const save = (patch) => attempt(() => api('/api/strava/settings', { method: 'POST', body: JSON.stringify(patch) }));
+  $('kStravaShoes').onchange = async (e) => { if (await save({ shoes: e.target.checked })) renderStravaCard(); };
+  $('kStravaDesc').onchange = async (e) => { if (await save({ description: e.target.checked })) toast(e.target.checked ? 'Notes will be added to new runs.' : 'Descriptions are left alone.'); };
+  el.querySelectorAll('select[data-shoe]').forEach((sel) => { sel.onchange = () => save({ gear_map: Object.fromEntries([...el.querySelectorAll('select[data-shoe]')].map((x) => [x.dataset.shoe, x.value])) }); });
+  $('kStravaNow').onclick = (e) => attempt(async () => { const r = await api('/api/strava/sync', { method: 'POST', body: '{}' }); $('kStravaMsg').textContent = r.error ? r.error : r.updated ? `Updated ${r.updated} ${r.updated === 1 ? 'run' : 'runs'} on Strava.` : 'Nothing new to update.'; }, e.currentTarget);
+  $('kStravaOff').onclick = (e) => { if (confirm('Disconnect Strava? Runs already updated stay as they are.')) attempt(async () => { await api('/api/strava/disconnect', { method: 'POST', body: '{}' }); renderStravaCard(); }, e.currentTarget); };
+}
+// Back from Strava's sign-in page.
+{
+  const q = new URLSearchParams(location.search).get('strava');
+  if (q) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    setTimeout(() => toast({ connected: 'Strava connected.', denied: 'Strava was not connected.', scope: 'Strava needs permission to update your activities. Connect again and leave that ticked.', expired: 'That took too long. Connect again.', error: 'Strava did not connect. Try again.' }[q] || '', q !== 'connected'), 1500);
+  }
+}
+
 window.kestrelRenderSettings = async () => {
+  renderStravaCard();
   const ai = $('kAiBody');
   if (ai) renderAiCard(ai);
   const ds = $('kShareBody');
@@ -2141,7 +2335,9 @@ window.kestrelRenderSettings = async () => {
         <li>Team owners and captains can edit the roster and plan, but cannot see your training or health.</li>
       </ul>
       <label class="k-check"><input type="checkbox" id="kShareMiles" ${shared ? 'checked' : ''}><span>Show my weekly miles on my teams' mileage boards</span></label>
-      <label class="k-check"><input type="checkbox" id="kShareActs" ${K.me.user.share_activities ? 'checked' : ''}><span>Show my recent activities to my teammates, like Strava</span></label>`.s;
+      <label class="k-check"><input type="checkbox" id="kShareActs" ${K.me.user.share_activities ? 'checked' : ''}><span>Show my recent activities to my teammates and friends, like Strava</span></label>
+      <label class="k-check"><input type="checkbox" id="kShareSplits" ${K.me.user.share_splits ? 'checked' : ''}><span>Also show my splits and the one-line summary of my day to them. Any run can still be made private from the feed.</span></label>`.s;
+    $('kShareSplits').onchange = (e) => attempt(async () => { await window.kestrelSaveProfile({ share_splits: e.target.checked }); toast(e.target.checked ? 'Teammates and friends can see your splits and day summary.' : 'Your splits and day summary are private.'); });
     $('kShareActs').onchange = (e) => attempt(async () => { await window.kestrelSaveProfile({ share_activities: e.target.checked }); toast(e.target.checked ? 'Teammates can see your activities.' : 'Your activities are hidden from teammates.'); });
     $('kShareMiles').onchange = (e) => attempt(async () => { await window.kestrelSaveProfile({ share_miles: e.target.checked }); toast(e.target.checked ? 'Your miles are on the board.' : 'Your miles are hidden. Team totals still count them.'); });
   }
