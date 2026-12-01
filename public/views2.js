@@ -124,7 +124,7 @@
     // A run gets the full layout; Edit unlocks its boxes in place. Other days show the app's day card.
     if(!x?.miles) return `<button type="button" class="kv-back" data-a="back">‹ Back</button><div id="kvDayHost"></div>`;
     if(V.sessDay !== d){ V.sessDay = d; V.sessSel = null; }
-    return `<div class="kd-top"><button type="button" class="kv-back" data-a="back">‹ Back</button>${own() ? '<button type="button" class="sm-btn" data-a="dayEdit">Edit day</button>' : ''}</div>${own() ? reassessHtml(d) : ''}${window.KDay.dayHtml(x, V.sessSel, wide())}<div id="kvDayHost" hidden></div>`;
+    return `<div class="kd-top"><button type="button" class="kv-back" data-a="back">‹ Back</button>${own() ? '<button type="button" class="sm-btn" data-a="dayEdit">Edit day</button>' : ''}</div>${window.KDay.dayHtml(x, V.sessSel, wide())}<div id="kvDayHost" hidden></div>`;
   };
   ACT.dayEdit = async ()=>{
     const d = (V.stack[V.stack.length - 1] || '').split('|')[1], x = V.cache['day:' + d];
@@ -156,44 +156,52 @@
       document.querySelectorAll('[data-a="kdeSave"]').forEach((b)=>{ b.disabled = false; b.textContent = 'Save changes'; });
       return say(r.error);
     }
-    // Sessions whose splits changed: Kestrel AI's report on them was written from the old splits, so offer to redo it.
-    const lapIds = new Set(p.runs.filter((e)=> e.laps).map((e)=> String(e.strava_id)));
-    const keys = (E0(d)?.sessions || []).filter((s)=> !s.manual && s.main_id && (s.activities || []).some((z)=> lapIds.has(String(z.id)))).map((s)=> s.key);
+    // Any edit to a day (distances, times, splits, tags, the day's own boxes) leaves Kestrel AI's report written from the old
+    // numbers, so ask whether to redo it. Sessions with an edited run first; a day-level edit covers every watch session.
+    const touched = new Set([...p.runs.map((e)=> String(e.strava_id)), ...p.tags.map((e)=> String(e.strava_id))]);
+    const watch = (E0(d)?.sessions || []).filter((s)=> !s.manual && s.main_id);
+    const hit = watch.filter((s)=> (s.activities || []).some((z)=> touched.has(String(z.id))));
+    const keys = (hit.length ? hit : watch).map((s)=> s.key);
     const ai = window.kestrelAiTask?.('summary');
-    V.reassess = keys.length && !ai?.serverOwn ? { date:d, keys, label: ai?.label || 'Kestrel AI' } : null;
+    const ask = keys.length && !ai?.serverOwn ? { date:d, keys, label: ai?.label || 'Kestrel AI' } : null;
     K.stopEdit();
     V.cache = {}; fitnessData = null; library = null;
     toast('Saved');
     redraw();
+    if(ask) askReassess(ask);
   };
   const E0 = (d)=> V.cache['day:' + d];
-  // The prompt after a split edit, at the top of the day page.
-  const reassessHtml = (d)=>{
-    const r = V.reassess;
-    if(!r || r.date !== d) return '';
-    const n = r.keys.length;
-    return `<section class="card kv-card kd-reassess" id="kdReassess" role="status"><div class="kd-eb">Splits changed</div>
-      <p>Have Kestrel AI reassess ${n > 1 ? `these ${n} sessions` : 'this workout'} with your new splits?</p>
-      <p class="kv-hint" id="kdReassessMsg">It rewrites the report${n > 1 ? 's' : ''} using ${esc(r.label)}.</p>
-      <div class="kv-btns"><button type="button" class="pri" data-a="reassessGo">Reassess</button><button type="button" data-a="reassessNo">Not now</button></div></section>`;
-  };
-  ACT.reassessNo = ()=>{ V.reassess = null; document.getElementById('kdReassess')?.remove(); };
-  ACT.reassessGo = async ()=>{
-    const r = V.reassess, box = document.getElementById('kdReassess');
-    if(!r || !box) return;
-    box.querySelectorAll('button').forEach((b)=> b.disabled = true);
-    box.querySelector('.pri').textContent = 'Reassessing…';
-    try{ for(const k of r.keys) await window.kestrelReassess(k); }
-    catch(e){
-      box.querySelectorAll('button').forEach((b)=> b.disabled = false);
-      box.querySelector('.pri').textContent = 'Try again';
-      document.getElementById('kdReassessMsg').textContent = e.message || 'Kestrel AI couldn’t reassess it. Try again in a minute.';
-      return;
-    }
-    V.reassess = null; delete V.cache['day:' + r.date];
-    toast('Kestrel AI reassessed your workout');
-    redraw();
-  };
+  // A pop-up over the day page: yes rewrites the report(s) from the edited numbers, no leaves them.
+  function askReassess(r){
+    document.getElementById('kdAsk')?.remove();
+    const n = r.keys.length, el = document.createElement('div');
+    el.id = 'kdAsk'; el.className = 'kd-ask';
+    el.innerHTML = `<div class="kd-ask-box" role="alertdialog" aria-modal="true" aria-labelledby="kdAskT"><h3 id="kdAskT">Have AI reevaluate?</h3>
+      <p>You edited this day. Should Kestrel AI reevaluate ${n > 1 ? `these ${n} sessions` : 'this session'}?</p>
+      <p class="kv-hint" id="kdAskMsg">It rewrites the report${n > 1 ? 's' : ''} using ${esc(r.label)}.</p>
+      <div class="kv-btns"><button type="button" class="pri" id="kdAskYes">Yes</button><button type="button" id="kdAskNo">No</button></div></div>`;
+    document.body.appendChild(el);
+    const close = ()=> el.remove();
+    el.querySelector('#kdAskNo').onclick = close;
+    el.addEventListener('keydown', (e)=>{ if(e.key === 'Escape') close(); });
+    const yes = el.querySelector('#kdAskYes');
+    yes.focus();
+    yes.onclick = async ()=>{
+      el.querySelectorAll('button').forEach((b)=> b.disabled = true);
+      yes.textContent = 'Reassessing…';
+      try{ for(const k of r.keys) await window.kestrelReassess(k); }
+      catch(e){
+        el.querySelectorAll('button').forEach((b)=> b.disabled = false);
+        yes.textContent = 'Try again';
+        el.querySelector('#kdAskMsg').textContent = e.message || 'Kestrel AI couldn’t reassess it. Try again in a minute.';
+        return;
+      }
+      close();
+      delete V.cache['day:' + r.date];
+      toast('Kestrel AI reevaluated your day');
+      redraw();
+    };
+  }
   // Which session the page shows beside (or under) the day.
   const shownSession = (x)=> V.sessSel || (wide() || (x?.sessions || []).length === 1 ? document.querySelector('#pageV .ks')?.dataset.key : null);
   SCREENS.day.after = (el, d)=>{ mountDay(d, V.days, true); if(window.KDay.editing(d)) return; const x = V.days[d], k = shownSession(x); if(x?.miles && k) window.KDay.mountSession(x, k, own()); };
@@ -543,6 +551,14 @@
   SCREENS.roster = async ()=>{ if(!window.KESTREL?.teamId) return noTeam('its roster'); setSub(''); return '<div id="kvRoster" class="kv-stack"></div>'; };
   SCREENS.roster.after = ()=> window.kestrelRenderRoster?.($('kvRoster'));
   SCREENS.roster.selfFed = true;
+
+  // ---------------------------------------------------------------- Team › Friends and Board (kestrel.js draws them)
+  SCREENS.friends = async ()=>{ if(!own()) return need('Pick your name to add friends.'); setSub(''); return '<div id="kvFriends" class="kv-stack"></div>'; };
+  SCREENS.friends.after = ()=> window.kestrelRenderFriends?.($('kvFriends'));
+  SCREENS.friends.selfFed = true;
+  SCREENS.board = async ()=>{ if(!window.KESTREL?.teamId) return noTeam('its billboard'); setSub(''); return '<div id="kvBoard" class="kv-stack"></div>'; };
+  SCREENS.board.after = ()=> window.kestrelRenderBoard?.($('kvBoard'));
+  SCREENS.board.selfFed = true;
 
   function own(){ return isRealPerson(); }
   function setSub(s){ V.cache['sub:' + V.key] = s; }

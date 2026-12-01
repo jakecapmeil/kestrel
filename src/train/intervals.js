@@ -20,6 +20,7 @@ import { VC_RE } from './conditions.js';
 import { courseAt } from './courses.js';
 import { vo2rFor, withPlans } from './coach.js';
 import { splitsFromFile } from './fitlaps.js';
+import { pushRecent } from '../strava.js';
 import { looksLikeTrack, snap100, trackMilesFromMeters, TRACK_MILE_M } from './workouts.js';
 
 export class IntervalsError extends Error {}
@@ -50,13 +51,13 @@ async function aesKey(env) {
 const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
-async function encrypt(env, text) {
+export async function encrypt(env, text) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(env), new TextEncoder().encode(text));
   return `${b64(iv)}.${b64(ct)}`;
 }
 
-async function decrypt(env, blob) {
+export async function decrypt(env, blob) {
   const [iv, ct] = String(blob || '').split('.');
   if (!iv || !ct) throw new IntervalsError('Not connected');
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, await aesKey(env), unb64(ct));
@@ -202,6 +203,16 @@ export async function summarizeRuns(env, db, person, recent, { maxHr, today, rec
     .filter((e) => pseudo.some((p) => p.date === e.date))
     .map((e) => ({ date: e.date, type: e.type, title: e.title, location: e.loc_name || e.location || '' }));
   const body = await bodyStatus(db, person.id);
+  // The runner's mile and 2 mile PRs on file, so a lap that beats one is said to be a PR.
+  const prSec = {};
+  try {
+    const prRow = await db.prepare('SELECT prs FROM people WHERE id = ?').bind(person.id).first();
+    const prs = JSON.parse(prRow?.prs || '{}');
+    for (const ev of ['1600', '3200']) {
+      const m = String(prs?.[ev]?.time || '').match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+      if (m) prSec[ev] = Number(m[1] || 0) * 60 + Number(m[2]);
+    }
+  } catch { /* no PRs on file */ }
   const byDate = new Map();
   pseudo.forEach((p) => byDate.set(p.date, [...(byDate.get(p.date) || []), p]));
   // Each session with the facts Kestrel worked out from the runner's own paces and heart rate.
@@ -215,7 +226,7 @@ export async function summarizeRuns(env, db, person, recent, { maxHr, today, rec
           return { ...activityFacts({
             id: r.a.id, name: r.a.name || '', type: r.a.type, category: r.category, miles: r.a.distance / 1609.344, sec: r.a.moving_time,
             avg_hr: r.a.average_heartrate, max_hr: r.a.max_heartrate, elev_ft: r.a.total_elevation_gain != null ? r.a.total_elevation_gain * 3.281 : null,
-            laps: r.laps, paceInfo: r.pace, track: r.track, gps: r.gps, note: (r.a.description || '').slice(0, 300),
+            laps: r.laps, paceInfo: r.pace, track: r.track, gps: r.gps, note: (r.a.description || '').slice(0, 300), pr_sec: prSec,
           }, { maxHr }), start: r.start };
         }),
       });
@@ -483,9 +494,16 @@ async function importRange(env, person, key, { oldest, newest, ai: useAi, lapBud
   const catOf = (r) => finalCat.get(String(r.a.id)) || r.category;
   const hard = (r) => (catOf(r) === 'workout' || catOf(r) === 'race' ? 1 : 0);
   const byDate = new Map();
+  // A hard run saved with no laps (a mile as its own activity) is one split of its whole distance.
+  for (const r of runs) {
+    if (!r.splits && !r.laps?.length && hard(r) && r.a.distance >= 400 && r.a.moving_time > 0) r.splits = splitsText([{ m: Math.round(r.a.distance), s: r.a.moving_time }], r.track);
+  }
+  // The day's splits come from the run with the fastest sustained lap, not the one whose label ranks highest: a warm-up
+  // labelled a workout must not outrank the mile run at 4:35.
+  const lapPace = (r) => ((r.laps?.length ? r.laps : [{ m: r.a.distance, s: r.a.moving_time }]).filter((l) => l.m >= 400 && l.s > 0).reduce((b, l) => Math.min(b, (l.s / l.m) * 1609.344), Infinity));
   for (const r of runs) if (r.splits) (byDate.get(r.date) || byDate.set(r.date, []).get(r.date)).push(r);
   for (const list of byDate.values()) {
-    list.sort((x, y) => hard(y) - hard(x) || (y.laps?.length || 0) - (x.laps?.length || 0));
+    list.sort((x, y) => (lapPace(x) === lapPace(y) ? 0 : lapPace(x) - lapPace(y)) || hard(y) - hard(x) || (y.laps?.length || 0) - (x.laps?.length || 0));
     const r = list[0];
     const existing = await db.prepare('SELECT splits FROM training_days WHERE person_id = ? AND date = ?').bind(person.id, r.date).first();
     if (existing?.splits && (existing.splits === r.splits || !list.slice(1).some((o) => o.splits === existing.splits))) continue;
@@ -642,6 +660,8 @@ export async function syncPerson(env, personId, { days, backfill = false } = {})
     await db.prepare('UPDATE people SET icu_synced_at = ?, icu_status = ? WHERE id = ?').bind(Date.now(), note ? `ok (${note})` : 'ok', person.id).run();
     // Always: the PR search and fitness re-run on everything, not just new runs.
     await recomputeFitness(db, person.id, today);
+    // Shoes (and, if the runner opted in, notes) onto the same runs on Strava. Never fails the sync.
+    res.strava = await pushRecent(env, person.id);
     return { ...res, note: note || undefined };
   } catch (err) {
     throw await fail(env, person, err);

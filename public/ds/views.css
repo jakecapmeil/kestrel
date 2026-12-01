@@ -828,5 +828,7 @@ button.kv-link-sm{background:none;border:0;box-shadow:none;height:auto;padding:4
 .kde-check input{width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--accent);}
 .kde-check > span{min-width:0;flex:1;}
 .kde-check i{display:block;font-style:normal;font-size:var(--fs-sm);color:var(--text-2);}
-.kd-reassess{margin-bottom:12px;}
-.kd-reassess p{margin:6px 0 0;}
+.kd-ask{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--scrim,rgba(0,0,0,.5));}
+.kd-ask-box{background:var(--surface,#fff);color:var(--text,#111);border-radius:14px;padding:20px;max-width:380px;width:100%;box-shadow:0 12px 40px rgba(0,0,0,.3);}
+.kd-ask-box h3{margin:0 0 8px;font-size:var(--fs-lg);}
+.kd-ask-box p{margin:6px 0 0;}

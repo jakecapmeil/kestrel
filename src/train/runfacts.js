@@ -38,6 +38,8 @@ PACE DECIDES: facts.pace_zone is the run against the runner's own paces. A run a
 
 THE NOTE (2-4 sentences on the session's main activity; leave warm-up and cool-down notes out): what the session was, how the pace and heart rate compared to the runner's own zones (use the findings), and ONE coaching point: pacing, a fade, heart rate drift, too fast on an easy day, or a strong workout. If heat or hills explain a slow pace or a high heart rate, say so. Be honest but encouraging, like a good high school XC coach. No medical advice; pain that lasts goes to their coach or a doctor.
 
+PRS: if a finding says "New mile PR" or "New 2 mile PR", open the note with it (a big moment for the runner), even when the lap was one part of a longer workout.
+
 TRACK: a session on a track (facts.on_track, or reps on 200/400/800/1600 marks on flat ground) reports its reps as 200/400/800/1200/1600 m.`;
 
 // ---------------------------------------------------------------- facts
@@ -117,6 +119,24 @@ export function activityFacts(x, { maxHr }) {
   if (easyDay && hrPct != null && hrPct >= 83 && (!f.pace_zone || ['recovery', 'easy'].includes(f.pace_zone))) {
     f.findings.push(`Heart rate was high for an easy pace (${hrPct}% of max); heat or tiredness can do that.`);
     f.flags.push('hr_high_for_pace');
+  }
+  // A single watch lap (or a whole short run) over a mile or two miles: say so, and say when it beats the PR on file.
+  // The lap can sit anywhere in the run, so this works for a mile in the middle of a workout.
+  const segs = [...(x.laps || []).filter((l) => l?.m > 0 && l?.s > 0)];
+  if (!segs.length && x.miles > 0.9 && x.sec > 0) segs.push({ m: x.miles * MILE, s: x.sec });
+  for (const [ev, m, label] of [['1600', 1609.344, 'mile'], ['3200', 3218.688, '2 mile']]) {
+    const hit = segs.filter((l) => Math.abs(l.m - m) / m <= 0.02 || (ev === '1600' && Math.abs(l.m - 1600) / 1600 <= 0.02));
+    if (!hit.length) continue;
+    const best = hit.reduce((a, b) => (b.s / b.m < a.s / a.m ? b : a));
+    const sec = best.s * (ev === '1600' ? 1600 : 3200) / (ev === '1600' ? Math.max(best.m, 1600) : Math.max(best.m, 3200));
+    if (!(sec > (ev === '1600' ? 230 : 470))) continue; // faster than any human: a GPS glitch
+    const time = pace(Math.round(sec));
+    const prSec = x.pr_sec?.[ev];
+    if (prSec && sec < prSec - 0.5) {
+      f.findings.unshift(`New ${label} PR: a ${label} lap in ${time}, faster than the ${pace(prSec)} on file.`);
+      f.flags.push('new_pr');
+      f.new_pr = { event: label, time };
+    } else if (prSec && sec <= prSec * 1.03) f.findings.push(`Fastest ${label} lap ${time}, close to your PR of ${pace(prSec)}.`);
   }
   return f;
 }
