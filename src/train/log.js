@@ -137,14 +137,30 @@ export function splitsText(reps, track = false) {
 }
 
 // Watch laps (work reps) for the day, when nobody built splits by hand.
+// The day's splits come from the activity holding the real work, found by pace: the one with the fastest sustained lap.
+// Category alone picked the wrong run when a warm-up (8:10 pace) was labelled a workout and the mile (4:35) was not.
+// A hard run saved with no laps (a mile as its own activity) counts as one lap of its whole distance.
+const lapPaceOf = (laps) => laps.filter((l) => l.m >= 400 && l.s > 0).reduce((best, l) => Math.min(best, (l.s / l.m) * 1609.344), Infinity);
+function fastestPace(w) {
+  let laps = [];
+  try { laps = JSON.parse(w.laps || '[]'); } catch { /* ignore */ }
+  if (Array.isArray(laps) && laps.length) return lapPaceOf(laps);
+  return w.distance_mi >= 0.25 && w.moving_sec > 0 ? w.moving_sec / w.distance_mi : Infinity;
+}
 function lapsOf(rs, track) {
+  const cands = [];
   for (const w of rs) {
-    try {
-      const laps = JSON.parse(w.laps || '[]');
-      if (Array.isArray(laps) && laps.length) return laps.map((l) => ({ m: track || w.surface === 'track' ? snap100(l.m) : l.m, s: l.s, hr: l.hr || null, rest: l.rest || '' }));
-    } catch { /* ignore */ }
+    let laps = [];
+    try { laps = JSON.parse(w.laps || '[]'); } catch { /* ignore */ }
+    if (!Array.isArray(laps)) laps = [];
+    if (!laps.length && HARD_CATS.has(w.category) && w.distance_mi >= 0.25 && w.moving_sec > 0) laps = [{ m: w.distance_mi * 1609.344, s: w.moving_sec }];
+    if (laps.length) cands.push({ w, laps, pace: lapPaceOf(laps) });
   }
-  return [];
+  // Fastest lap first (a stable sort keeps the category order among equals); activities with no judgeable lap go last.
+  cands.sort((a, b) => (a.pace === b.pace ? 0 : a.pace - b.pace));
+  const top = cands[0];
+  if (!top) return [];
+  return top.laps.map((l) => ({ m: track || top.w.surface === 'track' ? snap100(l.m) : l.m, s: l.s, hr: l.hr || null, rest: l.rest || '' }));
 }
 
 // Activities less than 75 min apart (end to start) are one session: warm-up,
@@ -230,7 +246,11 @@ export function sessionsOf(rs, events = [], prMap = new Map()) {
     g.end = start === null ? null : start + Math.round((w.elapsed_sec || w.moving_sec || 0) / 60);
   }
   return groups.map(({ items }, i) => {
-    const main = items.reduce((a, b) => ((RANK[b.category] ?? 0) > (RANK[a.category] ?? 0) || ((RANK[b.category] ?? 0) === (RANK[a.category] ?? 0) && (b.distance_mi || 0) > (a.distance_mi || 0)) ? b : a));
+    let main = items.reduce((a, b) => ((RANK[b.category] ?? 0) > (RANK[a.category] ?? 0) || ((RANK[b.category] ?? 0) === (RANK[a.category] ?? 0) && (b.distance_mi || 0) > (a.distance_mi || 0)) ? b : a));
+    // A label can be wrong (a warm-up called a workout beside a 4:35 mile called easy): when another activity's fastest
+    // sustained lap is 15% quicker than the labelled main's, that one is the session's main.
+    const quick = items.filter((w) => w.category !== 'crosstrain').reduce((a, b) => (a && fastestPace(a) <= fastestPace(b) ? a : b), null);
+    if (quick && quick !== main && fastestPace(quick) * 1.15 < fastestPace(main)) main = quick;
     const miles = items.reduce((a, w) => a + (w.distance_mi || 0), 0);
     const sec = items.reduce((a, w) => a + (w.moving_sec || 0), 0);
     const hr = items.filter((w) => w.avg_hr && w.moving_sec);

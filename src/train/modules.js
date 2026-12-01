@@ -69,9 +69,13 @@ export const MODULES = [
     off: 'The Records view. PRs still feed your race estimates.',
     views: ['you/records'] },
   { id: 'team', group: 'racing', label: 'Team',
-    blurb: 'The team calendar, feed, meets, roster and team plan.',
+    blurb: 'The team calendar, feed, meets, roster, team plan and billboard.',
     off: 'The Team tab and the team schedule. You stay on your team, and what teammates can see does not change.',
-    views: ['calendar/team', 'team/feed', 'team/meets', 'team/training', 'team/roster'] },
+    views: ['calendar/team', 'team/feed', 'team/meets', 'team/training', 'team/roster', 'team/board'] },
+  { id: 'friends', group: 'racing', label: 'Friends',
+    blurb: 'Add friends with a code and see their runs in a feed, like Strava.',
+    off: 'The Friends view. Nobody is removed, and what your friends can see does not change.',
+    views: ['team/friends'] },
 
   { id: 'sync', group: 'devices', label: 'Watch sync',
     blurb: 'Garmin, COROS and others send your runs in through intervals.icu.',
@@ -94,13 +98,13 @@ const KNOWN = new Set(MODULE_IDS);
 // (deviceModules), and a team's owner or captain always keeps Team.
 export const PRESETS = [
   { id: 'starter', label: 'Just getting started', who: 'New to running, or building the habit.',
-    on: ['coach', 'goals', 'recovery'] },
+    on: ['friends', 'coach', 'goals', 'recovery'] },
   { id: 'team', label: 'School or club team', who: 'High school, college and club runners training with a team.',
-    on: ['team', 'coach', 'workouts', 'fitness', 'goals', 'recovery', 'records'] },
+    on: ['friends', 'team', 'coach', 'workouts', 'fitness', 'goals', 'recovery', 'records'] },
   { id: 'distance', label: 'Half or full marathon', who: 'Adults training for the long races: long-run fueling, shoe miles, steady volume.',
-    on: ['coach', 'workouts', 'fitness', 'goals', 'recovery', 'xtrain', 'fuel', 'shoes', 'records'] },
+    on: ['friends', 'coach', 'workouts', 'fitness', 'goals', 'recovery', 'xtrain', 'fuel', 'shoes', 'records'] },
   { id: 'comeback', label: 'Coming back', who: 'Returning from an injury or a long break.',
-    on: ['coach', 'goals', 'recovery', 'xtrain'] },
+    on: ['friends', 'coach', 'goals', 'recovery', 'xtrain'] },
   { id: 'everything', label: 'Everything', who: 'Every tool on, the way Kestrel has always looked.',
     on: MODULE_IDS },
 ];
