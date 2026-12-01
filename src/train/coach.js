@@ -3,7 +3,7 @@
 // per-person MCP endpoint (/mcp/coach/<coach_token>). The assistant only labels each run and writes a short
 // note; the numbers (effort, load, plan match) are worked out here so every run is scored the same way no
 // matter which AI sent it. The built-in Kestrel AI (gemini.js) uses the same scoring.
-import { coachTracking } from './tracking.js';
+import { coachTracking, goalsForCoach } from './tracking.js';
 import { plansOf, rankOf } from './plans.js';
 import { logTools, callLogTool, LogError, getDays, compactDays, fiveKFor, getPrs, PR_EVENTS, isHandRun, setRunTag, BUILTIN_TAGS } from './log.js';
 import { getFitness } from './fitness.js';
@@ -12,6 +12,8 @@ import { BODY_PARTS } from './body.js';
 import { ethosBlock } from './ethos.js';
 import { weatherFor } from './conditions.js';
 import { gradeRun, checkedCategory } from './grade.js';
+import { planWeek } from './kai.js';
+import { plannedDays, planWeeksView, recentOverrides, phasesOf, phaseAt, phaseView } from './personalplan.js';
 
 // Health, training status and the body map, as Kai reads them.
 export async function bodyStatus(db, personId) {
@@ -310,16 +312,16 @@ async function listWorkouts(db, personId, from, to) {
 async function weekSummary(db, person, today) {
   const start = weekStartOf(today);
   const end = addDays(start, 6);
-  const plan = planFor(person);
-  const meets = await meetDates(db, person.id, start, addDays(end, 6));
+  // The plan as it stands for this athlete (their personal weeks and day changes included), like get_plan_status.
+  const wk = await planWeek(db, person, start, today, null);
   const done = await listWorkouts(db, person.id, start, end);
   const days = [];
   for (let i = 0; i < 7; i++) {
     const date = addDays(start, i);
-    const planned = plannedFor(plan, date, meets);
+    const p = wk?.days[i];
     days.push({
       date, day: DAY_NAMES[new Date(date + 'T12:00:00Z').getUTCDay()],
-      planned: planned ? { type: planned.type, miles: planned.miles, detail: planned.detail, notes: planned.notes } : null,
+      planned: p ? { type: p.type, miles: p.miles, detail: p.detail || p.base?.detail || '', notes: p.base?.notes || '', plan_source: p.plan_source } : null,
       logged: done.filter((w) => w.date === date).map((w) => ({ category: w.category, miles: w.distance_mi })),
     });
   }
@@ -328,7 +330,9 @@ async function weekSummary(db, person, today) {
   const plannedMiles = days.reduce((s, d) => s + (d.planned?.miles || 0), 0);
   return {
     week_of: start,
-    week_type: plannedFor(plan, start, meets)?.week ?? null,
+    week_type: wk?.week_type || null,
+    source: wk?.source || null,
+    target_miles: wk?.target_miles ?? null,
     planned_miles: plannedMiles,
     miles_done: Math.round(miles * 10) / 10,
     load: done.reduce((s, w) => s + (w.load || 0), 0),
@@ -367,6 +371,9 @@ export async function getCoachContext(db, person) {
   const logged = await db.prepare(
     'SELECT strava_id FROM workouts WHERE person_id = ? AND date >= ?'
   ).bind(person.id, addDays(today, -30)).all();
+  const fit = await getFitness(db, person.id, today);
+  const phases = await phasesOf(db, person.id);
+  const ahead = await planWeeksView(db, person, { from: today, to: addDays(today, 21), today, fitness: fit }).catch(() => ({ weeks: [] }));
   return {
     athlete: person.first_name || person.name,
     today,
@@ -384,10 +391,20 @@ export async function getCoachContext(db, person) {
     prs: await getPrs(db, person.id),
     missing_prs: PR_EVENTS.filter((e) => !(e in prsNow)),
     five_k_time: (await fiveKFor(db, person.id)) || null,
-    fitness: compactFitness(await getFitness(db, person.id, today)),
+    fitness: compactFitness(fit),
     body: await bodyStatus(db, person.id),
     training_log_last_14_days: compactDays(await getDays(db, person.id, addDays(today, -13), today)),
     ...(await coachTracking(db, person, today).catch(() => ({}))),
+    // Goals with progress (PR and estimate against the target, days left) and their milestones; set_goals edits them.
+    goals: await goalsForCoach(db, person.id, today, fit).catch(() => []),
+    // Where each planned day comes from: athlete_day > athlete_week > team > plan. set_plan_week / set_plan_block plan
+    // this athlete's own weeks on top of the team plan; teammates are never affected.
+    plan_order: 'athlete_day > athlete_week > team > plan',
+    plan_weeks_ahead: ahead.weeks.map(({ days, ...w }) => w),
+    current_phase: phaseView(phaseAt(phases, weekStartOf(today)), today),
+    next_phase: phaseView(phases.find((p) => p.start_week > weekStartOf(today)) || null, today),
+    // Every time a guardrail was overridden in the last 90 days: who, when, which rule and why.
+    plan_overrides: await recentOverrides(db, person.id, 90).catch(() => []),
     rubric: COACH_RUBRIC,
     // How Kestrel coaches (and the runner's own additions). Follow it in every reply and plan change.
     ethos: ethosBlock(await db.prepare('SELECT settings FROM people WHERE id = ?').bind(person.id).first().then((r) => { try { return JSON.parse(r?.settings || '{}').ethos || ''; } catch { return ''; } })),
@@ -465,7 +482,7 @@ export async function logWorkouts(db, person, list) {
   const gctx = { maxHr, vo2r: await vo2rFor(db, person.id) };
   const dates = clean.map((w) => w.date).sort();
   const meets = await meetDates(db, person.id, dates[0], addDays(dates[dates.length - 1], 6));
-  const plan = planFor(person);
+  const planned = await plannedDays(db, person, dates[0], dates[dates.length - 1]);
   // Runs the runner corrected by hand (typed laps, f: 2) keep their laps, distance and time when logged again (Claude's
   // log_workouts, a re-import): they are scored from the runner's numbers, not the watch's GPS.
   const own = new Map((await db.prepare(
@@ -483,14 +500,14 @@ export async function logWorkouts(db, person, list) {
     }
     // Whoever labeled the run (rules, Kestrel AI, Claude), its pace has the last word on "workout".
     w.category = checkedCategory(w, gctx, { meetDay: meets.includes(w.date), handLaps: !!mine }).category;
-    const planned = plannedFor(plan, w.date, meets);
+    const plannedDay = planned.get(w.date) || null;
     const g = gradeOfRun(w, gctx);
     const effort = g.effort;
     const hr_effort = g.hr_effort;
     const load = loadOf(w, effort);
-    const plan_score = planScoreOf(w, hr_effort, planned);
+    const plan_score = planScoreOf(w, hr_effort, plannedDay);
     const rating = gradeOf(plan_score);
-    results.push({ strava_id: w.strava_id, date: w.date, category: w.category, planned: planned ? `${planned.type} ${planned.detail}` : null, effort, load, plan_score });
+    results.push({ strava_id: w.strava_id, date: w.date, category: w.category, planned: plannedDay ? `${plannedDay.type} ${plannedDay.detail}` : null, effort, load, plan_score });
     return db.prepare(
       `INSERT INTO workouts (id, person_id, strava_id, date, name, sport, category, distance_mi, moving_sec, elapsed_sec,
          avg_hr, max_hr, avg_cadence, elev_gain_ft, planned_type, planned_miles, effort, plan_score, load, rating, summary, library_id, start_local, laps,
@@ -517,7 +534,7 @@ export async function logWorkouts(db, person, list) {
     ).bind(
       'w_' + crypto.randomUUID(), person.id, w.strava_id, w.date, w.name, w.sport, w.category, w.distance_mi,
       w.moving_sec, w.elapsed_sec, w.avg_hr, w.max_hr, w.avg_cadence, w.elev_gain_ft,
-      planned?.type ?? '', planned?.miles ?? null, effort, plan_score, load, rating, w.summary, w.library_id, w.start_local, w.laps,
+      plannedDay?.type ?? '', plannedDay?.miles ?? null, effort, plan_score, load, rating, w.summary, w.library_id, w.start_local, w.laps,
       w.surface, w.raw_distance_mi, w.raw_elev_ft, w.temp_f, w.dew_point_f, w.temp_f != null ? 1 : 0, hr_effort, w.metrics, w.course, now, now
     );
   });
@@ -585,7 +602,7 @@ export async function recheckCategories(db, person, { upgradesOnly = false } = {
   const gctx = { maxHr: await maxHrFor(db, person.id), vo2r: await vo2rFor(db, person.id) };
   const dates = rows.map((w) => w.date).sort();
   const meets = await meetDates(db, person.id, dates[0], addDays(dates[dates.length - 1], 6));
-  const plan = planFor(person);
+  const planned = await plannedDays(db, person, dates[0], dates[dates.length - 1]);
   const changed = [];
   const stmts = [];
   for (const row of rows) {
@@ -593,7 +610,7 @@ export async function recheckCategories(db, person, { upgradesOnly = false } = {
     if (category === row.category || (upgradesOnly && category !== 'workout')) continue;
     const w = { ...row, category };
     const g = gradeOfRun(w, gctx);
-    const plan_score = planScoreOf(w, g.hr_effort, plannedFor(plan, w.date, meets));
+    const plan_score = planScoreOf(w, g.hr_effort, planned.get(w.date) || null);
     changed.push({ strava_id: w.strava_id, date: w.date, from: row.category, to: category });
     stmts.push(db.prepare('UPDATE workouts SET category = ?, effort = ?, hr_effort = ?, load = ?, plan_score = ?, rating = ?, updated_at = ? WHERE person_id = ? AND strava_id = ?')
       .bind(category, g.effort, g.hr_effort, loadOf(w, g.effort), plan_score, gradeOf(plan_score), Date.now(), person.id, w.strava_id));
@@ -649,7 +666,7 @@ export async function editRuns(db, person, edits) {
   const gctx = { maxHr: await maxHrFor(db, person.id), vo2r: await vo2rFor(db, person.id) };
   const dates = rows.map((w) => w.date).sort();
   const meets = await meetDates(db, person.id, dates[0], addDays(dates[dates.length - 1], 6));
-  const plan = planFor(person);
+  const planned = await plannedDays(db, person, dates[0], dates[dates.length - 1]);
   const out = [];
   const stmts = [];
   for (const e of edits) {
@@ -684,7 +701,7 @@ export async function editRuns(db, person, edits) {
     if (fromLaps != null) { w.distance_mi = fromLaps; w.raw_distance_mi = fromLaps; }
     if (!w.tag) w.category = checkedCategory(w, gctx, { meetDay: meets.includes(w.date), handLaps: typed }).category;
     const g = gradeOfRun(w, gctx);
-    const plan_score = planScoreOf(w, g.hr_effort, plannedFor(plan, w.date, meets));
+    const plan_score = planScoreOf(w, g.hr_effort, planned.get(w.date) || null);
     out.push({ strava_id: w.strava_id, date: w.date, category: w.category, effort: g.effort,
       // What a report written from the old numbers would now get wrong: the run type, the distance or the time
       // (a tweak of a few hundredths leaves it standing).

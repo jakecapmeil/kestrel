@@ -584,3 +584,118 @@ export async function coachTracking(db, person, today) {
     hidden_tools: hiddenTools(settings.prefs),
   };
 }
+
+// ------------------------------------------------------------------ goals for the coach (MCP set_goals / delete_goal)
+
+// "4:37", "4:36-4:38" or "4:36–4:38" -> [low, high] seconds (low <= high), or null.
+function timeRange(v) {
+  const parts = String(v ?? '').split(/\s*[-–—]\s*|\s+to\s+/).map((x) => parseTime(x.trim())).filter((x) => x > 0);
+  if (!parts.length || parts.length > 2) return null;
+  return [Math.min(...parts), Math.max(...parts)];
+}
+const COACH_KIND = { race: 'race', mileage: 'mileage', other: 'custom', consistency: 'consistency', custom: 'custom' };
+
+// Milestones on one goal, replaced as a set. Each { label?, target, by_date } or { label?, target_low, target_high, by_date }.
+async function saveMilestones(db, personId, goal, list) {
+  await db.prepare('DELETE FROM goal_milestones WHERE goal_id = ? AND person_id = ?').bind(goal.id, personId).run();
+  const out = [];
+  for (const [i, m] of (list || []).entries()) {
+    const by = str(m?.by_date, 10);
+    // A month (YYYY-MM) means its last day.
+    const ym = by.match(/^(\d{4})-(\d{2})$/);
+    const date = ym ? new Date(Date.UTC(Number(ym[1]), Number(ym[2]), 0)).toISOString().slice(0, 10) : by;
+    if (!isDate(date)) throw new TrackError(`Milestone ${i + 1}: by_date is a date (YYYY-MM-DD, or YYYY-MM for the end of a month).`);
+    let low = null, high = null;
+    if (goal.kind === 'race') {
+      const r = m.target_low !== undefined || m.target_high !== undefined ? timeRange(`${m.target_low ?? m.target_high}-${m.target_high ?? m.target_low}`) : timeRange(m.target);
+      if (!r) throw new TrackError(`Milestone ${i + 1}: target is a time like 4:37 or a range like 4:36-4:38.`);
+      [low, high] = r;
+    } else {
+      const n = Number(m.target ?? m.target_high);
+      if (!Number.isFinite(n)) throw new TrackError(`Milestone ${i + 1}: target is a number.`);
+      low = high = n;
+    }
+    const id = newId('gm_');
+    await db.prepare('INSERT INTO goal_milestones (id, goal_id, person_id, label, target_low, target_high, by_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, goal.id, personId, str(m.label, 80), low, high, date, Date.now()).run();
+    out.push({ id, label: str(m.label, 80), target_low: low, target_high: high, by_date: date });
+  }
+  return out;
+}
+
+// Upserts goals; with replace, goals not in the list are removed first. Exactly one active goal is the main one:
+// more than one marked main is refused, and a list that leaves none is refused too.
+export async function setGoals(db, personId, list, { replace = false, fitness = null } = {}) {
+  if (!Array.isArray(list) || !list.length) throw new TrackError('goals needs at least one goal.');
+  if (list.length > 12) throw new TrackError('At most 12 goals.');
+  const mains = list.filter((g) => g?.main === true);
+  if (mains.length > 1) throw new TrackError(`Only one goal can be the main one; ${mains.length} are marked main.`);
+  const { results: existing } = await db.prepare("SELECT id, priority, title FROM goals WHERE person_id = ? AND status = 'active'").bind(personId).all();
+  for (const g of list) if (g.id && !existing.some((e) => e.id === g.id)) throw new TrackError(`No active goal with id ${g.id}.`);
+  const keep = new Set(list.map((g) => g.id).filter(Boolean));
+  const removed = replace ? existing.filter((e) => !keep.has(e.id)) : [];
+  const mainLeft = existing.some((e) => e.priority && !removed.some((r) => r.id === e.id) && !(keep.has(e.id) && list.find((g) => g.id === e.id)?.main === false));
+  if (!mains.length && !mainLeft) throw new TrackError('Mark one goal main: true (exactly one goal is the main one).');
+  // Check every goal before changing anything.
+  const cleaned = list.map((g, i) => {
+    const kind = COACH_KIND[g?.kind];
+    if (!kind) throw new TrackError(`Goal ${i + 1}: kind is race, mileage or other.`);
+    if (kind === 'race' && !eventKey(g.event)) throw new TrackError(`Goal ${i + 1}: event is a distance like 800, 1600 (the mile), 3200, 5K, 10K, half, marathon, or m:<metres>.`);
+    if (kind === 'race' && !(parseTime(str(g.target, 12)) > 0)) throw new TrackError(`Goal ${i + 1}: target is a time like 4:37.`);
+    if (g.target_date && !isDate(g.target_date)) throw new TrackError(`Goal ${i + 1}: target_date is YYYY-MM-DD.`);
+    return { ...g, kind };
+  });
+  for (const r of removed) await deleteGoal(db, personId, r.id);
+  const saved = [];
+  for (const g of cleaned) {
+    const { id } = await saveGoal(db, personId, { id: g.id, kind: g.kind, title: g.title, event: g.event, target: g.target, target_time: g.kind === 'race' ? g.target : undefined, target_date: g.target_date || '', why: g.why || '', priority: g.main === true || (g.main === undefined && !!existing.find((e) => e.id === g.id)?.priority), progress: g.progress }, fitness);
+    let milestones;
+    if (Array.isArray(g.milestones)) milestones = await saveMilestones(db, personId, { id, kind: g.kind }, g.milestones);
+    saved.push({ id, title: g.title || null, main: g.main === true, ...(milestones ? { milestones: milestones.length } : {}) });
+  }
+  // A goal updated with main: false that was the main one: the main moves to the soonest other goal.
+  await ensureMain(db, personId);
+  return { saved, removed: removed.map((r) => ({ id: r.id, title: r.title })) };
+}
+
+// Exactly one active goal is main: when none is, the one with the soonest target date (then the oldest) becomes it.
+async function ensureMain(db, personId) {
+  const { results } = await db.prepare("SELECT id, title, priority, target_date, created_at FROM goals WHERE person_id = ? AND status = 'active'").bind(personId).all();
+  const mains = results.filter((g) => g.priority);
+  if (mains.length === 1 || !results.length) return null;
+  const pick = [...results].sort((a, b) => (a.target_date || '9999').localeCompare(b.target_date || '9999') || a.created_at - b.created_at)[0];
+  await db.prepare('UPDATE goals SET priority = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE person_id = ?').bind(pick.id, personId).run();
+  return { id: pick.id, title: pick.title };
+}
+
+export async function deleteGoalForCoach(db, personId, id) {
+  const g = await db.prepare('SELECT id, title, priority FROM goals WHERE id = ? AND person_id = ?').bind(str(id, 40), personId).first();
+  if (!g) throw new TrackError('No goal with that id (get_coach_context lists them).');
+  await db.prepare('DELETE FROM goal_milestones WHERE goal_id = ? AND person_id = ?').bind(g.id, personId).run();
+  await deleteGoal(db, personId, g.id);
+  const promoted = g.priority ? await ensureMain(db, personId) : null;
+  return { deleted: { id: g.id, title: g.title }, ...(promoted ? { new_main: promoted } : {}) };
+}
+
+// The goals as the coach sees them: each with progress (PR and estimate against the target, days left) and milestones.
+export async function goalsForCoach(db, personId, today, fitness) {
+  const view = await goalsView(db, personId, today, fitness);
+  const { results: ms } = await db.prepare('SELECT * FROM goal_milestones WHERE person_id = ? ORDER BY by_date').bind(personId).all();
+  const t = (s) => (s > 0 ? fmtTime(s, false) : null);
+  return view.goals.filter((g) => g.status === 'active').map((g) => {
+    const prSec = g.pr ? parseTime(g.pr) : null;
+    const out = {
+      id: g.id, title: g.title, kind: g.kind === 'custom' ? 'other' : g.kind, main: !!g.priority, target_date: g.target_date || '', why: g.why || '',
+      ...(g.kind === 'race' ? { event: eventOf(g.event)?.label || g.event, target: t(g.target) } : { target: g.target }),
+      progress: g.kind === 'race'
+        ? { pr: g.pr || null, pr_date: g.pr_date || null, estimate: g.estimate || null, pr_vs_target: prSec ? `${prSec - g.target > 0 ? '+' : '−'}${fmtTime(Math.abs(prSec - g.target), false)}` : null, achieved: !!g.achieved, state: g.state, days_left: g.days_left ?? null }
+        : { current: g.current ?? null, pct: g.pct ?? null, state: g.state || null, days_left: g.days_left ?? null },
+      milestones: ms.filter((m) => m.goal_id === g.id).map((m) => {
+        const range = g.kind === 'race' ? (m.target_low === m.target_high ? t(m.target_low) : `${t(m.target_low)}-${t(m.target_high)}`) : m.target_high;
+        const met = g.kind === 'race' ? (prSec ? prSec <= m.target_high : false) : (g.current ?? 0) >= m.target_high;
+        return { label: m.label, target: range, by_date: m.by_date, days_left: Math.round((Date.parse(m.by_date) - Date.parse(today)) / DAY), met };
+      }),
+    };
+    return out;
+  });
+}

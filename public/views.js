@@ -80,6 +80,9 @@
       window.renderNav?.();
       return;
     }
+    // A background refresh that changed nothing on this screen leaves the page alone: no rebuild, no lost focus or
+    // scroll, no maps or charts redrawn.
+    if(opts.poll && shown && html === V.shownHtml){ V.keepScroll = false; return; }
     V.shownHtml = html;
     window.KV.park?.();
     el.className = 'kv kvs-' + name;
@@ -89,20 +92,24 @@
     if(!V.stack.length && V.key.startsWith('run/') && V.key !== 'run/plan') el.insertAdjacentHTML('beforeend', `<div class="kv-runviews">${runViewsBtn()}</div>`);
     fn.after?.(el, arg);
     window.renderNav?.();
-    if(V.keepScroll) window.scrollTo(0, top); V.keepScroll = false;
+    if(V.keepScroll) jump(top); V.keepScroll = false;
   }
   const redraw = (opts)=>{ V.keepScroll = true; return draw(opts); };
+  // html{scroll-behavior:smooth} (motion.css) would animate these: a restore or a new screen should just be there.
+  // Old WebKit (iOS app WebViews) doesn't know behavior:'instant', so smooth scrolling is switched off around a plain jump.
+  const jump = (y)=>{ const r = document.documentElement, was = r.style.scrollBehavior; r.style.scrollBehavior = 'auto'; window.scrollTo(0, y); r.style.scrollBehavior = was; };
+  window.kvJump = jump;
   window.kvRefresh = ()=>{ if(currentPage === 'v') redraw(); };
   window.KV = {
-    show(key){ V.key = key; V.stack = []; window.scrollTo(0, 0); return draw(); },
+    show(key){ V.key = key; V.stack = []; jump(0); return draw(); },
     redraw,
     key(){ return V.key; },
     spoke(){ return V.stack[V.stack.length - 1] || null; },
     title(){ return title(); },
     sub(){ return subtitle(); },
   };
-  const push = (k)=>{ V.stack.push(k); window.scrollTo(0, 0); draw(); };
-  ACT.back = ()=>{ V.stack.pop(); window.scrollTo(0, 0); draw(); };
+  const push = (k)=>{ V.stack.push(k); jump(0); draw(); };
+  ACT.back = ()=>{ V.stack.pop(); jump(0); draw(); };
   document.addEventListener('click', (e)=>{
     const b = e.target.closest('#pageV [data-a]'); if(!b) return;
     const f = ACT[b.dataset.a]; if(!f) return;

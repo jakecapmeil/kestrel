@@ -93,12 +93,14 @@ body .wrap [id^="page"] > .page-head{display:none;}
 .nav-head .seg[hidden]{display:none;}
 /* Desktop: the views sit on the title's line, so they don't jump when a page has (or loses) a subtitle. */
 @media (min-width:1024px){
-  .nav-head{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"back back" "title segs" "sub sub";align-items:center;column-gap:var(--s-5);row-gap:0;}
+  .nav-head{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"back back" "title segs" "sub sub" "share share";align-items:center;column-gap:var(--s-5);row-gap:0;}
   .nav-titles{display:contents;}
   .nav-back{grid-area:back;justify-self:start;}
   .nav-back[hidden]{display:none;}
   .nav-head .page-title{grid-area:title;}
   .nav-sub{grid-area:sub;}
+  /* Its own row under the subtitle (it used to share the subtitle's cell and sit on top of it). */
+  .nav-head .share-sched-btn{grid-area:share;}
   .nav-head .seg{grid-area:segs;}
 }
 .nav-head .seg-btn{white-space:nowrap;}
@@ -235,3 +237,9 @@ body[data-nav="record"]{overflow:hidden;}
   .rec-btn,.sync-pill{height:var(--tap);}
   .seg-btn{min-height:var(--tap);}
 }
+
+/* Android: no backdrop blur on the sticky header, tab bar and notices (it repaints every scroll frame there). */
+.k-android body .wrap > header{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg);}
+.k-android .k-notif,.k-android .modal-overlay{backdrop-filter:none !important;-webkit-backdrop-filter:none !important;}
+.k-android .k-notif{background:var(--surface);}
+@media (max-width:1023px){ .k-android body .wrap > .page-tabs{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface);} }
