@@ -716,6 +716,14 @@
   SCREENS.roster.after = ()=> window.kestrelRenderRoster?.($('kvRoster'));
   SCREENS.roster.selfFed = true;
 
+  // ---------------------------------------------------------------- Team › Friends and Board (kestrel.js draws them)
+  SCREENS.friends = async ()=>{ if(!own()) return need('Pick your name to add friends.'); setSub(''); return '<div id="kvFriends" class="kv-stack"></div>'; };
+  SCREENS.friends.after = ()=> window.kestrelRenderFriends?.($('kvFriends'));
+  SCREENS.friends.selfFed = true;
+  SCREENS.board = async ()=>{ if(!window.KESTREL?.teamId) return noTeam('its billboard'); setSub(''); return '<div id="kvBoard" class="kv-stack"></div>'; };
+  SCREENS.board.after = ()=> window.kestrelRenderBoard?.($('kvBoard'));
+  SCREENS.board.selfFed = true;
+
   function own(){ return isRealPerson(); }
   function setSub(s){ V.cache['sub:' + V.key] = s; }
 })();

@@ -412,6 +412,37 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     if (gm) prCandidates.push({ event: gm.event, sec: t, date: w.date, name: w.name || '', run: w.strava_id });
   }
 
+  // A single watch lap over a mile or two miles is a continuous effort wherever it sits in the run: a mile in the middle of
+  // a workout, or a mile saved as its own activity. The searches above skip those (a workout is stitched from reps, and a
+  // run needs race-like heart rate), so a PR run that way was never found. A lap that beats the PR on file by itself is a
+  // max effort, since nobody runs a mile faster than their best by accident. With no PR on file the lap has to be clearly
+  // faster than the rest of its run.
+  for (const w of workouts) {
+    if (!w.distance_mi || !w.moving_sec || w.category === 'crosstrain') continue;
+    const segs = [];
+    try { for (const l of JSON.parse(w.laps || '[]')) if (l?.m > 0 && l?.s > 0) segs.push({ m: l.m, s: l.s }); } catch { /* no laps */ }
+    const lapped = segs.length >= 2;
+    // One activity that is a mile or two miles on its own: not paused for long.
+    if (!lapped && (!w.elapsed_sec || w.elapsed_sec <= w.moving_sec * 1.15)) segs.push({ m: (w.raw_distance_mi ?? w.distance_mi) * MILE, s: w.moving_sec });
+    for (const [ev, target, minSec] of [['1600', [MILE, 1600], 230], ['3200', [2 * MILE, 3200], 470]]) {
+      const hit = segs.filter((l) => target.some((t) => Math.abs(l.m - t) / t <= 0.02));
+      if (!hit.length) continue;
+      const best = hit.reduce((a, b) => (b.s / b.m < a.s / a.m ? b : a));
+      // Scaled to the event's distance, but never to a shorter time for GPS that read long.
+      const sec = best.s * Math.min(1, Math.max(0.994, Number(ev) / best.m));
+      if (sec < minSec) continue; // faster than any human: a GPS glitch
+      const cur = parseTime(prs[ev]?.time);
+      if (cur) { if (sec >= cur - 0.5) continue; }
+      else {
+        const rest = segs.filter((l) => l !== best && l.m >= 250);
+        const restPace = rest.length ? rest.reduce((a, l) => a + l.s, 0) / rest.reduce((a, l) => a + l.m, 0) : null;
+        const lapHr = hrMax && w.avg_hr ? w.avg_hr / hrMax : null;
+        if (!(restPace && best.s / best.m <= restPace * 0.92) && !(lapHr != null && lapHr >= 0.86)) continue;
+      }
+      prCandidates.push({ event: ev, sec, date: w.date, name: lapped ? `a ${ev === '1600' ? 'mile' : '2 mile'} lap in ${w.name || 'a run'}` : w.name || '', run: w.strava_id });
+    }
+  }
+
   // Fastest stretches inside any run (intervals.icu's pace curve). Real
   // efforts, but often a split from a longer run, so a little less weight.
   // The fastest a runner's longer races allow over a short distance, for spotting GPS spikes in the pace curve.
