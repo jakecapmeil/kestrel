@@ -981,7 +981,7 @@
 
   .modal-overlay{
     display:none;position:fixed;inset:0;background:var(--scrim);
-    -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+    -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
     align-items:center;justify-content:center;z-index:100;
     padding:calc(20px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right))
             calc(20px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left));
@@ -1528,7 +1528,8 @@
   .link-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;}
   .import-bar{height:6px;border-radius:var(--r-xs);background:var(--bg);overflow:hidden;display:none;}
   .import-bar.show{display:block;}
-  .import-bar i{display:block;height:100%;width:0;background:var(--gold);transition:width .4s ease;}
+  .import-bar i{display:block;height:100%;width:100%;background:var(--gold);transform:scaleX(0);transform-origin:left center;transition:transform .4s ease;}
+  .import-bar i[style*="width"]{transform:none;transition:none;}
 
   /* ---- Calendar: event chips (desktop) and the log link ------------------- */
   #schCalView{display:flex;flex-direction:column;}
@@ -2745,6 +2746,9 @@
 <!-- Body Muscles — Apache-2.0, self-hosted (vendor/body-muscles/): https://github.com/vulovix/body-muscles -->
 <script src="/vendor/body-muscles/body-muscles.umd.min.js"></script>
 <script>
+// Android WebViews (the Android app, Chrome on low-end phones) repaint backdrop blurs on every scroll frame; there the
+// sticky bars use a solid surface instead (ds/shell.css .k-android).
+if(/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('k-android');
 // Kestrel: every API call carries the Supabase sign-in and the team on screen (kestrel.js keeps window.KESTREL current).
 (function(){
   const plain = window.fetch.bind(window);
@@ -3869,6 +3873,8 @@ function setPage(page){
     const cap = name[0].toUpperCase() + name.slice(1);
     $('page' + cap).style.display = page === name ? '' : 'none';
   });
+  // Parts a background refresh skipped while they were hidden catch up now they may be on screen.
+  if(sharedStale){ sharedStale = false; renderShared(true); }
   try{ localStorage.setItem('kestrel.page', page); }catch(e){}
   if(page === 'today') renderTodayPage();
   if(page === 'schedule') renderSchedule();
@@ -4453,7 +4459,7 @@ async function runImport(){
     total += res.imported || 0;
     if(icuState[personId]) Object.assign(icuState[personId], { import_cursor: res.cursor, import_done: res.done });
     const years = res.cursor ? Math.min(1, (Date.now() - Date.parse(res.cursor)) / (3 * 365 * 86400000)) : 0;
-    $('importBar').firstElementChild.style.width = (res.done ? 100 : Math.max(8, Math.round(years * 100))) + '%';
+    $('importBar').firstElementChild.style.transform = `scaleX(${(res.done ? 100 : Math.max(8, Math.round(years * 100))) / 100})`;
     $('importMsg').textContent = res.done ? `Done: ${total} activities imported.` : `Imported back to ${monthLabel(res.cursor)} (${total} activities)…` + (res.note ? ' ' + res.note : '');
     if(res.imported) afterNewRuns();
     if(res.done) break;
@@ -4934,6 +4940,8 @@ function meetCardHtml(ev, p){
 
     const checklistHtml = ev.checklist ? `<div class="meet-card-note"><b>Bring:</b> ${escapeHtml(ev.checklist)}</div>` : '';
     const resultsHtml = ev.results ? `<div class="meet-card-note"><b>Results:</b> ${escapeHtml(ev.results)}</div>` : '';
+    // The meet's events and who from the team is entered in each (set on Team › Schedule › Events, or by Kestrel AI).
+    const racesHtml = (ev.races || []).length ? `<div class="meet-card-note"><b>Events:</b> ${ev.races.map(r=> `${escapeHtml(r.name)}${r.entries.length ? ' (' + r.entries.map(x=> escapeHtml(String(x.name || '').split(/\s+/)[0])).join(', ') + ')' : ''}`).join(' · ')}</div>` : '';
 
     return `<div class="meet-card">
       <div class="meet-card-head">
@@ -4945,6 +4953,7 @@ function meetCardHtml(ev, p){
         : 'Location TBD'}<span class="meet-weather" id="meetWeather_${ev.id}"></span></div>
       ${nudge}
       ${checklistHtml}
+      ${racesHtml}
       ${resultsHtml}
       <div class="meet-card-attending"><b>Attending:</b> ${attendingLabel}</div>
       <div class="meet-card-actions">
@@ -5029,22 +5038,29 @@ async function savePersonal(){
 
 // opts.poll: a background refresh. Screens that load their own data (Team plan, Roster) are left alone.
 // opts.keepScreen: the caller redraws its own part of the redesigned screen, so it is not redrawn here.
-function renderAll(opts = {}){
-  renderPosts();
+// The parts of the older pages every refresh used to redraw. A background refresh (poll) redraws only the ones on
+// screen; the rest wait until their page is shown (setPage), so a 20-second refresh never rebuilds hidden pages.
+var sharedStale = false; // var, not let: setPage can run before this line is reached
+function onScreen(id){ const el = $(id); return !!el && el.getClientRects().length > 0; }
+function renderShared(lazy){
+  const want = (id)=>{ const v = !lazy || onScreen(id); if(!v) sharedStale = true; return v; };
+  if(want('postComposer')) renderPosts();
   $('editModeBtn').style.display = isRealPerson() ? '' : 'none';
   if(!isRealPerson() && editMode) setEditMode(false);
-  renderCalendar();
-  renderDayDetail();
+  if(want('calGrid')){ renderCalendar(); renderDayDetail(); }
 
   $('bodyStatusHint').style.display = isRealPerson() ? 'none' : 'block';
   $('healthPicker').style.opacity = isRealPerson() ? '1' : '0.5';
   $('healthPicker').style.pointerEvents = isRealPerson() ? 'auto' : 'none';
   $('trainingPicker').style.opacity = isRealPerson() ? '1' : '0.5';
   $('trainingPicker').style.pointerEvents = isRealPerson() ? 'auto' : 'none';
-  renderHealthPicker();
-  renderTrainingPicker();
-  renderBodyMap();
-  renderTeamStatus();
+  if(want('healthPicker')){ renderHealthPicker(); renderTrainingPicker(); }
+  if(want('bodyMapFlipLabel')) renderBodyMap();
+  if(want('teamStatusList')) renderTeamStatus();
+}
+function renderAll(opts = {}){
+  if(!opts.poll) sharedStale = false;
+  renderShared(!!opts.poll);
   renderSyncPill();
   if(currentPage === 'you') renderYou();
   if(currentPage === 'schedule' && scheduleView === 'meets') renderMeets();

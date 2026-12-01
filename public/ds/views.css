@@ -844,7 +844,7 @@ button.kv-link-sm{background:none;border:0;box-shadow:none;height:auto;padding:4
    It is outside the page, frosted over whatever is under it, and swipes up to go away. --dy is the swipe. */
 .k-notif{position:fixed;z-index:95;top:calc(env(safe-area-inset-top) + 10px);left:50%;width:min(440px,calc(100% - 24px));
   transform:translate3d(-50%,var(--dy,0px),0);padding:10px 16px 14px;border-radius:var(--r-lg);border:1px solid var(--line);
-  background:color-mix(in srgb,var(--surface) 82%,transparent);-webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);
+  background:color-mix(in srgb,var(--surface) 82%,transparent);-webkit-backdrop-filter:blur(16px) saturate(1.4);backdrop-filter:blur(16px) saturate(1.4);
   box-shadow:var(--shadow-2);color:var(--text);touch-action:none;user-select:none;-webkit-user-select:none;
   animation:k-notif-in var(--t-med) var(--ease-out) backwards;transition:transform var(--t-med) var(--ease-out),opacity var(--t-med) var(--ease-out);}
 .k-notif.drag{transition:none;}
@@ -868,3 +868,20 @@ button.kv-link-sm{background:none;border:0;box-shadow:none;height:auto;padding:4
 @media (min-width:1024px){ .k-notif{left:auto;right:24px;top:20px;transform:translate3d(0,var(--dy,0px),0);animation-name:k-notif-in-r;}
   .k-notif.out{transform:translate3d(0,calc(-100% - 24px),0);}
   @keyframes k-notif-in-r{from{opacity:0;transform:translate3d(0,calc(-100% - 24px),0);}to{opacity:1;transform:none;}} }
+
+/* A meet's events and entries (Team › Schedule). */
+.kv-meet-mine{color:var(--accent-ink) !important;font-weight:600;}
+.kv-meet-line{overflow-wrap:anywhere;}
+.kv-meet-panel{display:flex;flex-direction:column;gap:var(--s-3);padding:var(--s-3) 0 var(--s-2) 54px;border-bottom:1px solid var(--line);}
+.kv-meet-race{display:flex;flex-direction:column;gap:6px;}
+.kv-meet-rh{display:flex;align-items:center;gap:var(--s-2);}
+.kv-meet-rh small{color:var(--text-2);font-size:var(--fs-sm);}
+.kv-meet-rh .kv-x{margin-left:auto;}
+.kv-meet-who{font-size:var(--fs-sm);color:var(--text-2);}
+.kv-meet-race > .kv-link-sm{align-self:flex-start;}
+.kv-meet-add{display:flex;gap:var(--s-2);}
+.kv-meet-add .k-input{flex:1;min-width:0;height:40px;}
+.kv-meet-add button{flex:none;}
+@media (max-width:767px){ .kv-meet-panel{padding-left:0;} }
+/* Teammates to enter wrap onto more lines instead of scrolling sideways: every name stays in view. */
+.kv-meet-race .kv-chips{flex-wrap:wrap;overflow:visible;animation:none;-webkit-mask-image:none;mask-image:none;}

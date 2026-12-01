@@ -12,32 +12,20 @@
 //     pain, no illness, decent feel and no load spike; one level at a time,
 //     21 days apart, at most two levels above where the athlete started. Every change is logged.
 import { plansOf, rankOf as planRank, milesOfRank } from './plans.js';
-import { addDays, weekStartOf, planFor, plannedFor, meetDates, todayInTz, loadPerson as loadAthlete } from './coach.js';
+import { addDays, weekStartOf, planFor, meetDates, todayInTz, loadPerson as loadAthlete } from './coach.js';
+import { PlanError, PlanRefusal, normType, DAY_TYPES, baseWeek, dayOverrides, HORIZON_DAYS, renderSession, cleanSession, longestRecent, logOverrides } from './personalplan.js';
 import { BODY_PARTS } from './body.js';
 import { workoutTargets } from './workouts.js';
 import { getFitness } from './fitness.js';
 import { getDays } from './log.js';
 
-export class PlanError extends Error {}
-
-export const DAY_TYPES = ['Easy', 'Recovery', 'Workout', 'Long run', 'Race', 'Shakeout', 'Cross-train', 'Off'];
+export { PlanError, PlanRefusal, normType, DAY_TYPES };
 const HARD = new Set(['Workout', 'Race']);
 const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const round1 = (n) => Math.round(n * 10) / 10;
 const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
-export function normType(t) {
-  const s = String(t || '').trim().toLowerCase();
-  if (s === 'lr' || s.startsWith('long')) return 'Long run';
-  if (s.startsWith('work')) return 'Workout';
-  if (s.startsWith('race')) return 'Race';
-  if (s.startsWith('shake')) return 'Shakeout';
-  if (s.startsWith('cross')) return 'Cross-train';
-  if (s.startsWith('recov')) return 'Recovery';
-  if (s === 'off' || s === 'rest') return 'Off';
-  return 'Easy';
-}
 
 const rankOf = (person) => planRank(person);
 
@@ -151,22 +139,6 @@ export async function healthSummary(db, person, today) {
 
 // ------------------------------------------------------------------ plan days
 
-async function changesBetween(db, personId, from, to) {
-  const rows = await db.prepare(
-    'SELECT * FROM plan_changes WHERE person_id = ? AND date >= ? AND date <= ? AND cleared = 0 ORDER BY created_at'
-  ).bind(personId, from, to).all();
-  const byDate = new Map();
-  rows.results.forEach((r) => byDate.set(r.date, r)); // latest wins
-  return byDate;
-}
-
-function baseDay(plan, date, meets) {
-  const p = plannedFor(plan, date, meets);
-  if (!p) return null;
-  const type = normType(p.type);
-  return { type, miles: type === 'Off' ? 0 : p.miles, detail: p.detail, notes: p.notes || '', shoes: p.shoes || '', week: p.week };
-}
-
 // Which session to run on a plan workout or long-run day, from the coach's
 // menu for the plan (first workout of the week -> the Tuesday menu, the
 // second -> Thursday, long runs -> Sunday), rotating each week, with the
@@ -209,26 +181,34 @@ function autoAdjust(base, health) {
 
 // Every day of a Mon-Sun week as the runner should run it: the plan, or the
 // change Kai made, or (today/tomorrow) Kai's readiness adjustment.
+// plan_source on each day says which layer it came from: athlete_day, athlete_week, team or plan (personalplan.js).
+// source keeps what it always said (plan, kai, hawky, auto, kept, week) for the app's "changed" badge.
 export async function planWeek(db, person, weekStart, today, health, fitness) {
   const plan = planFor(person);
-  if (!plan) return null;
   const end = addDays(weekStart, 6);
-  const [meets, changes] = await Promise.all([meetDates(db, person.id, weekStart, addDays(end, 6)), changesBetween(db, person.id, weekStart, end)]);
+  const [meets, changes] = await Promise.all([meetDates(db, person.id, weekStart, addDays(end, 6)), dayOverrides(db, person.id, weekStart, end)]);
+  const base = await baseWeek(db, person, weekStart, { meets, fitness: fitness || null });
+  if (!base) return null;
   const days = [];
   for (let i = 0; i < 7; i++) {
     const date = addDays(weekStart, i);
-    days.push(effectiveDay(date, baseDay(plan, date, meets), changes.get(date), today, health));
+    days.push(effectiveDay(date, base.days[i], changes.get(date), today, health));
   }
   if (fitness !== undefined) {
     for (const d of days) {
+      // A structured session (from a personal week or day) shows its zones as paces from today's fitness.
+      if (d.structured) { d.session = renderSession(d.structured, fitness); if (d.source === 'plan') d.detail = ''; continue; }
       if ((d.type === 'Workout' || d.type === 'Long run') && !d.detail_set) d.session = suggestSession(plan, d.date, d.type, days, fitness);
       if (d.session && d.source === 'plan') d.detail = '';
     }
   }
+  for (const d of days) delete d.structured;
   return {
-    week_of: weekStart, week_type: days[0]?.base?.week || '',
+    week_of: weekStart, week_type: days[0]?.base?.week || base.week_type || '',
+    source: base.plan_source, target_miles: base.target_miles,
     planned_miles: round1(days.reduce((a, d) => a + (d.base?.miles || 0), 0)),
     miles: round1(days.reduce((a, d) => a + (d.miles || 0), 0)),
+    ...(base.notes.length ? { notes: base.notes } : {}),
     days,
   };
 }
@@ -236,10 +216,11 @@ export async function planWeek(db, person, weekStart, today, health, fitness) {
 function effectiveDay(date, base, change, today, health) {
   // The plan's mileage cell ("7 (4 WO)") is only worth showing when it says more than the miles.
   const extra = base && !/^\s*\d+(\.\d+)?\s*$/.test(base.detail || '') ? base.detail : '';
-  const day = { date, day: DOW[new Date(date + 'T12:00:00Z').getUTCDay()], base, source: 'plan', type: base?.type || 'Off', miles: base?.miles || 0, detail: extra, reason: '' };
+  const { session: baseSession, plan_source: baseSource, ...baseView } = base || {};
+  const day = { date, day: DOW[new Date(date + 'T12:00:00Z').getUTCDay()], base: base ? baseView : null, source: 'plan', plan_source: baseSource || 'plan', type: base?.type || 'Off', miles: base?.miles || 0, detail: extra, reason: '', structured: baseSession || null };
   if (change) {
     if (change.source === 'athlete') { day.source = 'kept'; return day; }
-    return { ...day, source: change.source, change_id: change.id, type: change.type, miles: change.miles ?? 0, detail: change.detail || '', detail_set: !!change.detail, reason: change.reason || '' };
+    return { ...day, source: change.source, plan_source: 'athlete_day', change_id: change.id, type: change.type, miles: change.miles ?? 0, detail: change.detail || '', detail_set: !!change.detail || !!change.session, reason: change.reason || '', structured: change.session || null };
   }
   if (health && (date === addDays(today, 1) || (date === today && !health.ran_today))) {
     const auto = autoAdjust(base, health);
@@ -249,48 +230,64 @@ function effectiveDay(date, base, change, today, health) {
   return day;
 }
 
-// A change from Kai's chat (or Kai in Claude), checked against the
-// guardrails above. Returns the saved change.
-export async function applyPlanChange(db, person, raw, source = 'kai') {
-  const today = todayInTz();
+// A change from Kai's chat (or Kai in Claude), checked against the guardrails above. Measured against the day as
+// planned now (a personal week included), so athletes without a personal plan get exactly the old rules.
+//   raw: { date, type, miles, detail?, session?, reason?, override? }; opts: { actorId, today }
+// Returns the saved change. A refusal is a PlanRefusal (rule ids: day_growth, rest_day, back_to_back_hard, week_cap,
+// single_run_cap); override: true with a reason saves it anyway and logs each rule it overrode.
+export async function applyPlanChange(db, person, raw, source = 'kai', opts = {}) {
+  const today = opts.today || todayInTz();
   const date = String(raw?.date || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today || date > addDays(today, 13)) throw new PlanError('The coach can change days from today to two weeks out.');
-  const plan = planFor(person);
-  if (!plan) throw new PlanError('No plan yet.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today || date > addDays(today, HORIZON_DAYS)) throw new PlanError('The coach can change days from today to 26 weeks out.', 'horizon');
   const type = normType(raw?.type);
-  const meets = await meetDates(db, person.id, addDays(date, -7), addDays(date, 13));
-  const base = baseDay(plan, date, meets);
-  let miles = type === 'Off' || type === 'Cross-train' ? 0 : Math.round(Number(raw?.miles) * 10) / 10;
-  if (type !== 'Off' && type !== 'Cross-train' && !(miles > 0 && miles <= 30)) throw new PlanError('Give the day a distance in miles.');
-  if (base && base.miles > 0 && miles > Math.min(base.miles * 1.2, base.miles + 2) + 0.05) {
-    throw new PlanError(`That's more than the plan allows for ${DOW[new Date(date + 'T12:00:00Z').getUTCDay()]} (${base.type} ${base.miles} mi): at most ${round1(Math.min(base.miles * 1.2, base.miles + 2))} mi.`);
-  }
-  if ((!base || base.miles === 0) && (miles > 4 || HARD.has(type) || type === 'Long run')) throw new PlanError('A rest day can only become an easy jog of 4 miles or less.');
-  if (HARD.has(type)) {
-    const ws = weekStartOf(date);
-    const wk = await planWeek(db, person, ws, today, null);
-    const next = ws === weekStartOf(addDays(date, 1)) ? null : await planWeek(db, person, weekStartOf(addDays(date, 1)), today, null);
-    const around = [...(wk?.days || []), ...(next?.days || [])].filter((d) => d.date === addDays(date, -1) || d.date === addDays(date, 1));
-    if (around.some((d) => HARD.has(d.type))) throw new PlanError('No hard days back to back: move the other workout first, or make this one easy.');
-  }
+  const session = raw?.session ? cleanSession(raw.session) : null;
+  if (session && type !== 'Workout' && type !== 'Long run' && type !== 'Race') throw new PlanError('A session goes on a Workout, Long run or Race day.');
   const ws = weekStartOf(date);
   const wk = await planWeek(db, person, ws, today, null);
-  if (wk) {
-    const total = wk.days.reduce((a, d) => a + (d.date === date ? miles : d.miles), 0);
-    const cap = wk.planned_miles * 1.1;
-    if (total > cap + 0.05) throw new PlanError(`That would put the week at ${round1(total)} mi, over the plan's limit (${round1(cap)} mi).`);
+  if (!wk) throw new PlanError('No plan yet.', 'no_plan');
+  const base = wk.days.find((d) => d.date === date)?.base || null;
+  let miles = type === 'Off' || type === 'Cross-train' ? 0 : Math.round(Number(raw?.miles) * 10) / 10;
+  if (type !== 'Off' && type !== 'Cross-train' && !(miles > 0 && miles <= 30)) throw new PlanError('Give the day a distance in miles.', 'bad_distance');
+  const refusals = [];
+  const dow = DOW[new Date(date + 'T12:00:00Z').getUTCDay()];
+  if (base && base.miles > 0 && miles > Math.min(base.miles * 1.2, base.miles + 2) + 0.05) {
+    refusals.push({ rule: 'day_growth', date, reason: `That's more than the plan allows for ${dow} (${base.type} ${base.miles} mi): at most ${round1(Math.min(base.miles * 1.2, base.miles + 2))} mi.` });
   }
-  const id = 'pc_' + crypto.randomUUID();
+  if ((!base || base.miles === 0) && (miles > 4 || HARD.has(type) || type === 'Long run')) refusals.push({ rule: 'rest_day', date, reason: 'A rest day can only become an easy jog of 4 miles or less.' });
+  if (HARD.has(type)) {
+    const next = ws === weekStartOf(addDays(date, 1)) ? null : await planWeek(db, person, weekStartOf(addDays(date, 1)), today, null);
+    const prev = ws === weekStartOf(addDays(date, -1)) ? null : await planWeek(db, person, weekStartOf(addDays(date, -1)), today, null);
+    const around = [...(prev?.days || []), ...wk.days, ...(next?.days || [])].filter((d) => d.date === addDays(date, -1) || d.date === addDays(date, 1));
+    if (around.some((d) => HARD.has(d.type))) refusals.push({ rule: 'back_to_back_hard', date, reason: 'No hard days back to back: move the other workout first, or make this one easy.' });
+  }
+  // A run longer than the plan had can't go past 110% of the longest run in the last 30 days.
+  if (miles > (base?.miles || 0)) {
+    const longest = await longestRecent(db, person.id, today);
+    if (longest && miles > longest * 1.1 + 0.05) refusals.push({ rule: 'single_run_cap', date, reason: `${miles} mi is more than 110% of the longest run in the last 30 days (${longest} mi).` });
+  }
+  const total = wk.days.reduce((a, d) => a + (d.date === date ? miles : d.miles), 0);
+  const cap = wk.planned_miles * 1.1;
+  if (total > cap + 0.05) refusals.push({ rule: 'week_cap', date, reason: `That would put the week at ${round1(total)} mi, over the plan's limit (${round1(cap)} mi).` });
+  if (refusals.length) {
+    if (!raw?.override) throw new PlanRefusal(refusals);
+    if (!String(raw?.reason || '').trim()) throw new PlanError('override needs a reason.', 'override_reason');
+    await logOverrides(db, person.id, opts.actorId || person.id, raw.reason, refusals);
+  }
+  const id = 'pd_' + crypto.randomUUID();
+  const detail = String(raw?.detail || '').slice(0, 300);
   await db.prepare(
-    'INSERT INTO plan_changes (id, person_id, date, type, miles, detail, reason, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).bind(id, person.id, date, type, miles, String(raw?.detail || '').slice(0, 300), String(raw?.reason || '').slice(0, 300), source, Date.now()).run();
-  return { id, date, type, miles, detail: raw?.detail || '', reason: raw?.reason || '' };
+    'INSERT INTO athlete_plan_days (id, athlete_id, date, type, miles, session, notes, reason, source, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(id, person.id, date, type, miles, session ? JSON.stringify(session) : null, detail, String(raw?.reason || '').slice(0, 300), source, opts.actorId || person.id, Date.now()).run();
+  return { id, date, type, miles, detail, ...(session ? { session: renderSession(session, opts.fitness || null) } : {}), reason: raw?.reason || '', ...(refusals.length ? { overridden: refusals.map((r) => r.rule) } : {}) };
 }
 
 // Undo: back to the plan. For a readiness adjustment (nothing stored), this
 // records that the runner chose to keep the plan.
 export async function resetPlanDay(db, personId, date, keepPlan) {
-  await db.prepare('UPDATE plan_changes SET cleared = 1 WHERE person_id = ? AND date = ? AND cleared = 0').bind(personId, date).run();
+  await db.batch([
+    db.prepare('UPDATE plan_changes SET cleared = 1 WHERE person_id = ? AND date = ? AND cleared = 0').bind(personId, date),
+    db.prepare('UPDATE athlete_plan_days SET cleared = 1 WHERE athlete_id = ? AND date = ? AND cleared = 0').bind(personId, date),
+  ]);
   if (keepPlan) {
     await db.prepare("INSERT INTO plan_changes (id, person_id, date, type, source, created_at) VALUES (?, ?, ?, 'Easy', 'athlete', ?)")
       .bind('pc_' + crypto.randomUUID(), personId, date, Date.now()).run();
@@ -396,9 +393,9 @@ export async function kaiState(db, personId, today = todayInTz()) {
   const level = await levelStatus(db, person, today, health);
   // What's already been run today, session by session, for the Today card.
   const ranToday = health.ran_today ? (await getDays(db, person.id, today, today))[0] : null;
-  const upcoming = await db.prepare(
-    "SELECT id, date, type, miles, detail, reason, source FROM plan_changes WHERE person_id = ? AND date >= ? AND cleared = 0 AND source != 'athlete' ORDER BY date"
-  ).bind(person.id, today).all();
+  const upcoming = { results: [...(await dayOverrides(db, person.id, today, addDays(today, 400))).values()]
+    .filter((c) => c.source !== 'athlete' && c.source !== 'week')
+    .map((c) => ({ id: c.id, date: c.date, type: c.type, miles: c.miles, detail: c.detail, reason: c.reason, source: c.source })).sort((a, b) => a.date.localeCompare(b.date)) };
   const levels = await db.prepare('SELECT from_rank, to_rank, reason, source, created_at FROM level_changes WHERE person_id = ? ORDER BY created_at DESC LIMIT 5').bind(person.id).all();
   // Team athletes see where they are, not what is next: their captain decides the next level.
   const strip = (l) => l && (l.team

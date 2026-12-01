@@ -529,10 +529,16 @@
     });
   }
   // The spot the chart points at, on whichever map is showing.
+  // The route line's length is measured once per drawn route, not on every pointer move.
+  const lineLen = new WeakMap();
   function showSpot(r, i){
     if(map2d?.getSource?.('spot')) map2d.getSource('spot').setData({ type:'Point', coordinates:[r.pts[i][1], r.pts[i][0]] });
     const dot = document.getElementById('kdDot'), svg = dot?.ownerSVGElement;
-    if(dot && svg){ const ln = svg.querySelector('.kd-line'), len = ln.getTotalLength(); const pt = ln.getPointAtLength(len * (i / (r.pts.length - 1))); dot.setAttribute('cx', pt.x); dot.setAttribute('cy', pt.y); }
+    if(dot && svg){
+      const ln = svg.querySelector('.kd-line');
+      if(!lineLen.has(ln)) lineLen.set(ln, ln.getTotalLength());
+      const pt = ln.getPointAtLength(lineLen.get(ln) * (i / (r.pts.length - 1))); dot.setAttribute('cx', pt.x); dot.setAttribute('cy', pt.y);
+    }
   }
 
   function wireMap(r){
@@ -595,11 +601,18 @@
   function wireChart(el, r){
     const plot = el.querySelector('.kd-plot'), cur = document.getElementById('kdCur'), read = document.getElementById('kdRead');
     const tot = r.ds[r.ds.length - 1];
-    const at = (ev)=>{
-      const box = plot.getBoundingClientRect(), f = Math.min(1, Math.max(0, (ev.clientX - box.left) / box.width));
-      const d = f * tot, i = Math.max(0, r.ds.findIndex((v)=> v >= d)), p = r.pts[i];
+    // Smooth scrubbing: the plot's box is measured when the pointer arrives (not on every move, which would force a
+    // layout after each readout write), points are found by binary search, and the readout updates once a frame.
+    let box = null, frame = 0, last = null;
+    const firstAtLeast = (x)=>{ let lo = 0, hi = r.ds.length; while(lo < hi){ const m = (lo + hi) >> 1; if(r.ds[m] < x) lo = m + 1; else hi = m; } return lo < r.ds.length ? lo : -1; };
+    const measure = ()=>{ box = plot.getBoundingClientRect(); };
+    const draw = ()=>{
+      frame = 0; const ev = last; if(!ev) return;
+      if(!box) measure();
+      const f = Math.min(1, Math.max(0, (ev.clientX - box.left) / box.width));
+      const d = f * tot, i = Math.max(0, firstAtLeast(d)), p = r.pts[i];
       // Pace over the tenth of a mile around the spot.
-      const j0 = r.ds.findIndex((v)=> v >= d - 80), j1 = r.ds.findIndex((v)=> v >= d + 80);
+      const j0 = firstAtLeast(d - 80), j1 = firstAtLeast(d + 80);
       const a = r.pts[Math.max(0, j0)], b = r.pts[j1 < 0 ? r.pts.length - 1 : j1];
       const dd = r.ds[j1 < 0 ? r.ds.length - 1 : j1] - r.ds[Math.max(0, j0)], dt = (b[3] ?? 0) - (a[3] ?? 0);
       cur.setAttribute('d', `M${(f * CW).toFixed(1)} 0V${CH}`);
@@ -607,8 +620,12 @@
       read.classList.add('on');
       showSpot(r, i);
     };
+    const at = (ev)=>{ last = { clientX: ev.clientX }; if(!frame) frame = requestAnimationFrame(draw); };
+    plot.addEventListener('pointerenter', measure);
+    plot.addEventListener('pointerdown', (ev)=>{ measure(); at(ev); });
     plot.addEventListener('pointermove', at);
-    plot.addEventListener('pointerdown', at);
+    window.addEventListener('resize', ()=>{ box = null; }, { passive:true });
+    window.addEventListener('scroll', ()=>{ box = null; }, { passive:true });
   }
 
   function splitsHtml(rows, title){

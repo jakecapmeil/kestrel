@@ -27,6 +27,7 @@ import { cohortReport } from './train/cohorts.js';
 import { racePredictions } from './train/racepredict.js';
 import { BODY_PARTS } from './train/body.js';
 import { kaiState, applyPlanChange, resetPlanDay, changeLevel, healthSummary, levelStatus, setRank, PlanError } from './train/kai.js';
+import { WEEK_TYPES, PHASE_KINDS, SESSION_ZONES, DAY_NAMES as PLAN_WEEKDAYS, cleanWeek, savePlanWeeks, blockWeeks, clearPlanWeek, planWeeksView, setPhase, phasesOf, phaseView } from './train/personalplan.js';
 import { sessionReportChat, ethosOf, askFood, reportSessions } from './train/gemini.js';
 import { foodChat, cleanFoodEstimate, cleanImages, FoodError } from './train/food.js';
 import { redeemCode, cleanAppearance, ACCENTS, SupportError } from './train/support.js';
@@ -37,7 +38,7 @@ import { modelList } from './train/aimodels.js';
 import { COURSE_DISTANCES, CourseError, listCourses, getCourse, coursesById, createCourse, setTracked, trackedOf, courseStats, parseCourseKey } from './train/courses.js';
 import { getTrack } from './train/tracks.js';
 import { moduleMeta } from './train/modules.js';
-import { TrackError, prefsOf, cleanPrefs, trackMeta, xtrainView, saveXtrain, deleteXtrain, foodView, saveFood, deleteFood, recentFoods, goalsView, saveGoal, deleteGoal, goalFromProfile } from './train/tracking.js';
+import { TrackError, prefsOf, cleanPrefs, trackMeta, xtrainView, saveXtrain, deleteXtrain, foodView, saveFood, deleteFood, recentFoods, goalsView, saveGoal, deleteGoal, goalFromProfile, setGoals, deleteGoalForCoach } from './train/tracking.js';
 import { shareOf, cleanShare, ShareError, exportDataset } from './train/dataset.js';
 import { getDays, rolesOf } from './train/log.js';
 import { importModel, exportToGithub, exportToHuggingface, modelFile, SOURCES } from './labsync.js';
@@ -750,11 +751,13 @@ async function teamState(db, me, teamId) {
     db.prepare('SELECT id, name, address, kind, lat, lng FROM locations WHERE team_id = ?').bind(teamId).all(),
   ]);
   const by = (rows, k1, k2, v) => { const o = {}; for (const r of rows) (o[r[k1]] ??= {})[r[k2]] = r[v]; return o; };
+  const races = await meetRaces(db, teamId);
   const eventsMap = {};
   for (const e of events.results) {
     (eventsMap[e.date] ??= []).push({
       id: e.id, date: e.date, title: e.title, time: e.time, endTime: e.end_time || '', desc: e.description, type: e.type, kind: e.kind || '',
       auto: !!e.auto, location: e.location || '', locationId: e.location_id || '', checklist: e.checklist || '', results: e.results || '', createdBy: e.created_by,
+      ...(e.type === 'meet' ? { races: races.get(e.id) || [] } : {}),
     });
   }
   return {
@@ -828,6 +831,67 @@ const eventOut = (e) => ({
   id: e.id, date: e.date, title: e.title, time: e.time || '', endTime: e.end_time || '', desc: e.description || '', type: e.type, kind: e.kind || '',
   auto: !!e.auto, location: e.location || '', locationId: e.location_id || '', checklist: e.checklist || '', results: e.results || '', createdBy: e.created_by,
 });
+// ---- What is run at a meet and who from the team is entered in what (migrations/0016).
+// Whoever added the meet, a captain or the owner sets the list of events and enters anyone; an athlete can also enter or
+// withdraw themself. Entries are names and events only, the same as the roster: no training or health.
+const MAX_MEET_EVENTS = 40;
+async function meetRaces(db, teamId, meetId = null) {
+  const [evs, ents] = await Promise.all([
+    db.prepare(`SELECT id, meet_id, name, sort FROM meet_events WHERE team_id = ?${meetId ? ' AND meet_id = ?' : ''} ORDER BY sort, created_at`).bind(...(meetId ? [teamId, meetId] : [teamId])).all(),
+    db.prepare(`SELECT x.meet_event_id, x.person_id, x.note, p.name FROM meet_entries x JOIN meet_events me ON me.id = x.meet_event_id JOIN people p ON p.id = x.person_id
+                WHERE me.team_id = ?${meetId ? ' AND me.meet_id = ?' : ''} ORDER BY p.name`).bind(...(meetId ? [teamId, meetId] : [teamId])).all(),
+  ]);
+  const byMeet = new Map();
+  for (const e of evs.results) {
+    const list = byMeet.get(e.meet_id) || [];
+    list.push({ id: e.id, name: e.name, entries: ents.results.filter((x) => x.meet_event_id === e.id).map((x) => ({ personId: x.person_id, name: x.name, note: x.note || '' })) });
+    byMeet.set(e.meet_id, list);
+  }
+  return byMeet;
+}
+async function meetIn(db, teamId, meetId) {
+  const e = await eventIn(db, teamId, meetId);
+  if (e.type !== 'meet') throw new BadRequest('That event is not a meet.');
+  return e;
+}
+// Sets the meet's list of events in order. Events that stay keep their entries; removed ones lose theirs.
+async function setMeetEvents(db, teamId, me, role, meetId, names) {
+  const e = await meetIn(db, teamId, meetId);
+  if (!canEdit(e, me, role)) throw new Forbidden('Only whoever added the meet, a captain or the team owner can change its events.');
+  if (!Array.isArray(names)) throw new BadRequest('events is a list of names, like ["1600m", "800m", "4x400 relay"].');
+  const clean = [];
+  for (const raw of names) {
+    const n = str(raw, 40);
+    if (n && !clean.some((c) => c.toLowerCase() === n.toLowerCase())) clean.push(n);
+  }
+  if (clean.length > MAX_MEET_EVENTS) throw new BadRequest(`At most ${MAX_MEET_EVENTS} events at a meet.`);
+  const { results: old } = await db.prepare('SELECT id, name FROM meet_events WHERE meet_id = ? AND team_id = ?').bind(e.id, teamId).all();
+  const stmts = [];
+  const now = Date.now();
+  for (const o of old) if (!clean.some((c) => c.toLowerCase() === o.name.toLowerCase())) stmts.push(db.prepare('DELETE FROM meet_events WHERE id = ?').bind(o.id));
+  clean.forEach((n, i) => {
+    const o = old.find((x) => x.name.toLowerCase() === n.toLowerCase());
+    if (o) stmts.push(db.prepare('UPDATE meet_events SET name = ?, sort = ? WHERE id = ?').bind(n, i, o.id));
+    else stmts.push(db.prepare('INSERT INTO meet_events (id, meet_id, team_id, name, sort, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind('me_' + crypto.randomUUID(), e.id, teamId, n, i, me.id, now));
+  });
+  if (stmts.length) await db.batch(stmts);
+  return (await meetRaces(db, teamId, e.id)).get(e.id) || [];
+}
+// Enters (entered: true) or withdraws one teammate from one event at a meet.
+async function setMeetEntry(db, teamId, me, role, meetEventId, personId, entered, note) {
+  const ev = await db.prepare('SELECT me.id, me.meet_id, e.created_by FROM meet_events me JOIN events e ON e.id = me.meet_id WHERE me.id = ? AND me.team_id = ?').bind(str(meetEventId, 100), teamId).first();
+  if (!ev) throw new NotFound('That event is not on this meet any more.');
+  const who = str(personId, 100) || me.id;
+  if (who !== me.id && !canEdit(ev, me, role)) throw new Forbidden('Only whoever added the meet, a captain or the team owner can enter someone else. You can enter or withdraw yourself.');
+  const member = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND person_id = ?').bind(teamId, who).first();
+  if (!member) throw new NotFound('That athlete is not on this team.');
+  if (entered) {
+    await db.prepare('INSERT INTO meet_entries (meet_event_id, person_id, team_id, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(meet_event_id, person_id) DO UPDATE SET note = excluded.note')
+      .bind(ev.id, who, teamId, str(note, 60), me.id, Date.now()).run();
+  } else await db.prepare('DELETE FROM meet_entries WHERE meet_event_id = ? AND person_id = ?').bind(ev.id, who).run();
+  return (await meetRaces(db, teamId, ev.meet_id)).get(ev.meet_id) || [];
+}
+
 async function createEvent(db, teamId, me, b, auto = false) {
   const date = str(b.date, 10);
   const title = str(b.title, 200);
@@ -1154,7 +1218,8 @@ async function applyCoachSaves(db, personId, out, onScreenTeam = null) {
   const person = (out?.plan_change || out?.level_change) ? await loadPerson(db, personId) : null;
   if (out?.plan_change && person) {
     try {
-      const c = await applyPlanChange(db, person, out.plan_change, 'kai');
+      // The in-app chat's change never overrides a guardrail (only an explicit override through the connector does).
+      const c = await applyPlanChange(db, person, { ...out.plan_change, override: false }, 'kai');
       const label = new Date(c.date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
       saved.push(`plan for ${label}: ${c.type}${c.miles ? ` ${c.miles} mi` : ''}`);
     } catch (err) {
@@ -1427,14 +1492,29 @@ async function icsFeed(db, token) {
 
 // ------------------------------------------------------------------ MCP (the athlete's own AI)
 
+// A structured session: zones, not paces, so the targets follow the athlete's fitness (Fitness States zones).
+const SESSION_SCHEMA = {
+  type: 'object', required: ['reps'], description: 'A structured workout, like { name: "3 x 1 mi threshold", reps: [{ count: 3, distance_m: 1609, zone: "Threshold", recovery: { type: "jog", duration_s: 90 } }], warmup_mi: 2, cooldown_mi: 2 }. Paces come from the athlete\'s current fitness when read.',
+  properties: {
+    name: { type: 'string' },
+    reps: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', required: ['zone'], properties: {
+      count: { type: 'integer', minimum: 1, maximum: 50 }, distance_m: { type: 'number', minimum: 50, maximum: 42195 }, duration_s: { type: 'number', minimum: 5, maximum: 7200 },
+      zone: { type: 'string', enum: SESSION_ZONES },
+      recovery: { type: 'object', required: ['type'], properties: { type: { type: 'string', enum: ['jog', 'walk', 'stand'] }, distance_m: { type: 'number' }, duration_s: { type: 'number' } }, additionalProperties: false },
+    }, additionalProperties: false } },
+    warmup_mi: { type: 'number', minimum: 0, maximum: 6 }, cooldown_mi: { type: 'number', minimum: 0, maximum: 6 }, library_id: { type: 'string' },
+  }, additionalProperties: false,
+};
+const ATHLETE_ARG = { type: 'string', description: "Leave out for the athlete's own plan. Owner or captain only: a teammate's name or id, if that teammate allows captains to edit their plan." };
+
 const WATCH_TOOLS = [
   { name: 'watch_status', description: "Whether this athlete's watch (Garmin/COROS via intervals.icu) is connected to Kestrel, when it last synced, and whether their history has been imported.", inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'connect_watch', description: "Connect the athlete's intervals.icu account with the athlete id (like i12345) and API key from intervals.icu Settings > Developer Settings. Kestrel stores the key encrypted and syncs the last 4 weeks.", inputSchema: { type: 'object', required: ['athlete_id', 'api_key'], properties: { athlete_id: { type: 'string' }, api_key: { type: 'string' } }, additionalProperties: false } },
   { name: 'sync_watch', description: 'Pull new runs now. With full_history: true it imports about 3 months of older history per call; keep calling until done is true.', inputSchema: { type: 'object', properties: { full_history: { type: 'boolean' } }, additionalProperties: false } },
   { name: 'get_plan_status', description: "Today's and tomorrow's session, this week day by day, readiness and health, and the plan level with whether they're ready to move up.", inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   {
-    name: 'change_plan_day', description: "Change one day of the plan (today to 13 days out). Kestrel enforces the limits (no big mileage jumps, no back-to-back hard days, week within 10% of plan) and says why if it refuses. reset: true puts the day back to the plan.",
-    inputSchema: { type: 'object', required: ['date'], properties: { date: { type: 'string' }, type: { type: 'string', enum: ['Easy', 'Recovery', 'Workout', 'Long run', 'Race', 'Shakeout', 'Cross-train', 'Off'] }, miles: { type: 'number' }, detail: { type: 'string' }, reason: { type: 'string' }, reset: { type: 'boolean' } }, additionalProperties: false },
+    name: 'change_plan_day', description: "Change one day of the athlete's own plan (today to 26 weeks out); teammates are never affected. Kestrel enforces the limits (no big mileage jumps, no back-to-back hard days, week within 10% of the plan's week, no run over 110% of the longest in 30 days) and refuses with a rule id and reason; override: true with a reason goes ahead anyway and is logged. session gives a structured workout (zones, not paces). reset: true puts the day back to the plan.",
+    inputSchema: { type: 'object', required: ['date'], properties: { date: { type: 'string' }, type: { type: 'string', enum: ['Easy', 'Recovery', 'Workout', 'Long run', 'Race', 'Shakeout', 'Cross-train', 'Off'] }, miles: { type: 'number' }, detail: { type: 'string' }, session: SESSION_SCHEMA, reason: { type: 'string' }, reset: { type: 'boolean' }, override: { type: 'boolean' }, athlete: ATHLETE_ARG }, additionalProperties: false },
   },
   { name: 'change_level', description: 'Move the athlete up a plan level (only when get_plan_status says ready; athletes on a team plan cannot be moved up, their captain decides) or down one (injury, illness, exhaustion).', inputSchema: { type: 'object', required: ['direction', 'reason'], properties: { direction: { type: 'string', enum: ['up', 'down'] }, reason: { type: 'string' } }, additionalProperties: false } },
   { name: 'get_profile', description: "The athlete's sign-up profile: height, weight, birth year, experience, weekly miles, goal (and why it matters, what has gotten in the way, a bigger goal), their week (long run day, a day they can't run), injuries, other training, fueling notes, how they like to be coached, resting and max heart rate, and PRs. Check it before asking the athlete anything you could already know.", inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
@@ -1454,6 +1534,7 @@ const WATCH_TOOLS = [
       run_time: { type: 'string', enum: ['', 'morning', 'midday', 'evening', 'varies'] }, likes: { type: 'string', description: 'Workouts they love or hate' },
       xtrain: { type: 'array', items: { type: 'string' }, description: 'Other training they do: bike, swim, strength, mobility, elliptical, pool_run, row, sport' },
       coach_tone: { type: 'string', enum: ['', 'encouraging', 'direct', 'detailed'] }, diet: { type: 'string', enum: ['', 'none', 'vegetarian', 'vegan', 'gluten_free', 'other'] }, fuel_notes: { type: 'string' },
+      allow_captain_plan_edits: { type: 'boolean', description: "Whether their team's owner and captains may change this athlete's own plan weeks and days (default false: only the athlete)" },
     }, additionalProperties: false },
   },
   { name: 'get_fitness_accuracy', description: "How Kestrel's race estimates compare with this athlete's actual PRs: each PR against the estimate made the day before the race (negative error = raced faster than estimated), whether it fell inside the 80% range, and per-event averages. Also the recent daily estimate history.", inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
@@ -1523,7 +1604,7 @@ const WHO = { person_id: { type: 'string', description: 'From get_roster' }, ath
 const noArgs = (extra = {}) => ({ type: 'object', properties: { team_id: TEAM_ID, ...extra }, additionalProperties: false });
 const SCHEDULE_TOOLS = [
   { name: 'get_my_teams', description: 'The teams this athlete is on, with their role on each (owner, captain or member) and how many are on it.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'get_events', description: "The team's calendar (practices, meets and other events) from today on, or between two dates, with who said they are coming. Each event says whether this athlete can edit it.",
+  { name: 'get_events', description: "The team's calendar (practices, meets and other events) from today on, or between two dates, with who said they are coming. Meets list their events (races) and who from the team is entered in each. Each event says whether this athlete can edit it.",
     inputSchema: noArgs({ from: { type: 'string', description: 'YYYY-MM-DD, inclusive; default today (pass an earlier date for past events)' }, to: { type: 'string', description: 'YYYY-MM-DD, inclusive' } }) },
   { name: 'get_team_state', description: "One snapshot of the team: who is on it, the calendar from two weeks ago on, the latest posts, saved places (with ids), day notes, and this athlete's own statuses and body marks.", inputSchema: noArgs() },
   { name: 'create_event', description: 'Add a practice, meet or other event to the team calendar. Any member can add one.',
@@ -1532,6 +1613,10 @@ const SCHEDULE_TOOLS = [
     inputSchema: { type: 'object', required: ['eventId'], properties: { team_id: TEAM_ID, eventId: { type: 'string', description: 'From get_events' }, ...EVENT_FIELDS, results: { type: 'string', description: 'Results or placings after a meet' } }, additionalProperties: false } },
   { name: 'delete_event', description: 'Delete an event and its RSVPs for good. Whoever added it, a captain or the owner can. Confirm with the athlete first.',
     inputSchema: { type: 'object', required: ['eventId'], properties: { team_id: TEAM_ID, eventId: { type: 'string' } }, additionalProperties: false } },
+  { name: 'set_meet_events', description: 'Set the list of events held at a meet, in order (like ["55m", "300m", "600m", "1000m", "1600m", "3200m", "4x400 relay", "High jump"]). Events kept keep their entries; events left out lose theirs. Whoever added the meet, a captain or the owner can.',
+    inputSchema: { type: 'object', required: ['eventId', 'events'], properties: { team_id: TEAM_ID, eventId: { type: 'string', description: 'The meet, from get_events' }, events: { type: 'array', maxItems: 40, items: { type: 'string' } } }, additionalProperties: false } },
+  { name: 'set_meet_entries', description: 'Enter teammates in events at a meet, or withdraw them. Each item names an event at the meet (set_meet_events lists them) and athletes by name or id. entered: false withdraws them. note is optional, like a seed time or relay leg. A captain, the owner or whoever added the meet enters anyone; an athlete can enter or withdraw only themself.',
+    inputSchema: { type: 'object', required: ['eventId', 'entries'], properties: { team_id: TEAM_ID, eventId: { type: 'string', description: 'The meet' }, entries: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', required: ['event', 'athletes'], properties: { event: { type: 'string', description: 'Event name at the meet, like 1600m' }, athletes: { type: 'array', minItems: 1, items: { type: 'string' } }, entered: { type: 'boolean', description: 'false withdraws them (default true)' }, note: { type: 'string' } }, additionalProperties: false } } }, additionalProperties: false } },
   { name: 'apply_week_template', description: "Owner or captain: fill Monday to Friday of a week with practices (easy, workout, easy, workout, easy unless kinds says otherwise). Days that already have one of these practices are skipped; events added by hand are left alone.",
     inputSchema: { type: 'object', required: ['weekStart'], properties: { ...WEEK_ARGS, time: { type: 'string', description: 'Default "4:00 PM"' }, endTime: { type: 'string' }, location: { type: 'string' },
       kinds: { type: 'array', minItems: 5, maxItems: 5, items: { type: 'string', enum: ['easy', 'workout', 'long_run', 'off'] }, description: 'Monday to Friday; off skips that day' } }, additionalProperties: false } },
@@ -1618,6 +1703,99 @@ async function callShoeTool(db, person, name, args) {
     }
   } catch (err) {
     if (err instanceof BadRequest || err instanceof NotFound) throw new McpToolError(err.message);
+    throw err;
+  }
+  throw new McpToolError(`Unknown tool: ${name}`);
+}
+
+// ------------------------------------------------------------------ the athlete's own plan, goals and phases
+
+// One athlete's own plan on top of the team plan. Nothing here touches the team plan or any teammate's plan.
+const PLAN_DAY = { type: 'object', required: ['date', 'type'], properties: { date: { type: 'string' }, type: { type: 'string', enum: PLAN_DAY_TYPES }, miles: { type: 'number', minimum: 0, maximum: 30 }, session: SESSION_SCHEMA, notes: { type: 'string' } }, additionalProperties: false };
+const QUALITY = { type: 'array', maxItems: 4, items: { type: 'object', required: ['weekday'], properties: { weekday: { type: 'string', enum: PLAN_WEEKDAYS }, session: SESSION_SCHEMA }, additionalProperties: false }, description: 'The only workout days that week (the template\'s other workout days become easy). Leave out to keep the template\'s.' };
+const OVERRIDE = { override: { type: 'boolean', description: 'Go ahead even though a guardrail refused (needs reason). The athlete themself, or a captain they allow. Logged.' }, reason: { type: 'string', description: 'Why: saved with the plan, and required for override' } };
+const GOAL_ITEM = { type: 'object', required: ['title', 'kind', 'target'], properties: {
+  id: { type: 'string', description: 'To change an existing goal (from get_coach_context goals)' }, title: { type: 'string' }, kind: { type: 'string', enum: ['race', 'mileage', 'other'] },
+  event: { type: 'string', description: 'Race goals: 800, 1600 (the mile), 3200, 5K, 10K, half, marathon, or m:<metres>' },
+  target: { type: ['string', 'number'], description: 'Race: a time like 4:37. Mileage: miles a week. Other: what it is.' }, target_date: { type: 'string', description: 'YYYY-MM-DD' },
+  main: { type: 'boolean', description: 'Exactly one goal is the main one' }, why: { type: 'string' },
+  milestones: { type: 'array', maxItems: 8, description: 'Replaces this goal\'s milestones', items: { type: 'object', required: ['target', 'by_date'], properties: { label: { type: 'string' }, target: { type: ['string', 'number'], description: 'A time (4:37), a range (4:36-4:38), or a number' }, by_date: { type: 'string', description: 'YYYY-MM-DD, or YYYY-MM for the end of that month' } }, additionalProperties: false } },
+}, additionalProperties: false };
+const PLAN_TOOLS = [
+  { name: 'get_plan_weeks', description: "The athlete's weeks from `from` to `to` (default: 2 weeks back to 8 ahead): per week the target, planned and actual miles, week_type, phase, and source (athlete_week, team or plan), with each day and where it came from (plan_source: athlete_day > athlete_week > team > plan).",
+    inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, athlete: ATHLETE_ARG }, additionalProperties: false } },
+  { name: 'set_plan_week', description: "Plan one week of the athlete's own plan (this week up to 26 weeks out) without changing the team plan or anyone else's. Without days, Kestrel builds them from the team template's week scaled to target_miles: meets the athlete races become race days, workouts keep their days (or the quality weekdays given), never two hard days in a row, and the extra miles go on the easy days and the long run. days fixes particular days exactly. Guardrails compare target_miles with what the athlete has actually run (the larger of last week and the 4-week average): up to 10% over is fine, 15% warns, more is refused; a cutback week (20-30% lighter) at least every 4 build weeks; no run over 110% of the longest in the last 30 days. Refusals give a rule id and reason; override: true with a reason goes ahead and is logged.",
+    inputSchema: { type: 'object', required: ['week_of', 'target_miles', 'week_type', 'reason'], properties: {
+      week_of: { type: 'string', description: 'The Monday the week starts (YYYY-MM-DD)' }, target_miles: { type: 'number', minimum: 0, maximum: 150 }, week_type: { type: 'string', enum: WEEK_TYPES },
+      long_run_mi: { type: 'number', minimum: 1, maximum: 30, description: 'On the long run day (Sunday unless their profile says otherwise); after a meet that day, the race plus easy miles to this total' },
+      quality: QUALITY, days: { type: 'array', maxItems: 7, items: PLAN_DAY }, phase_id: { type: 'string' }, notes: { type: 'string' }, ...OVERRIDE, athlete: ATHLETE_ARG,
+    }, additionalProperties: false } },
+  { name: 'set_plan_block', description: 'Plan several weeks in a row in one call (all saved, or none if a guardrail refuses): weeks[0] starts at start_week, each next one a week later. Same rules as set_plan_week.',
+    inputSchema: { type: 'object', required: ['start_week', 'weeks', 'reason'], properties: {
+      start_week: { type: 'string', description: 'The Monday of the first week' }, phase_id: { type: 'string' },
+      weeks: { type: 'array', minItems: 1, maxItems: 26, items: { type: 'object', required: ['target_miles', 'week_type'], properties: { target_miles: { type: 'number', minimum: 0, maximum: 150 }, week_type: { type: 'string', enum: WEEK_TYPES }, long_run_mi: { type: 'number', minimum: 1, maximum: 30 }, quality: QUALITY, days: { type: 'array', maxItems: 7, items: PLAN_DAY }, notes: { type: 'string' } }, additionalProperties: false } },
+      ...OVERRIDE, athlete: ATHLETE_ARG,
+    }, additionalProperties: false } },
+  { name: 'clear_plan_week', description: "Put a week back to the team plan: removes the athlete's own week and day changes in it.", inputSchema: { type: 'object', required: ['week_of'], properties: { week_of: { type: 'string' }, athlete: ATHLETE_ARG }, additionalProperties: false } },
+  { name: 'clear_plan_day', description: 'Put one day back to the plan (their own week if they have one, else the team plan).', inputSchema: { type: 'object', required: ['date'], properties: { date: { type: 'string' }, athlete: ATHLETE_ARG }, additionalProperties: false } },
+  { name: 'get_phases', description: "The athlete's training phases (base, threshold, sharpen, taper, off): dates, focus, cutback rhythm, and which is current with weeks left.", inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'set_phase', description: 'Add or change one of the athlete\'s own training phases (id to change one; remove: true with id deletes it). Weeks are Mondays; end_week is the last Monday in it. Phases cannot overlap. cutback_every_n_weeks sets how often the plan needs a cutback week in it (default 4). Weeks already planned inside it join it.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, kind: { type: 'string', enum: PHASE_KINDS }, start_week: { type: 'string' }, end_week: { type: 'string' }, focus: { type: 'string' }, cutback_every_n_weeks: { type: 'integer', minimum: 2, maximum: 6 }, remove: { type: 'boolean' } }, additionalProperties: false } },
+  { name: 'set_goals', description: "Add or change the athlete's goals (upsert by id). Exactly one goal is main: more than one main is refused, and so is a list that leaves none. replace: true first removes every active goal not in the list (confirm with the athlete). Each goal can carry milestones, like { label: \"Walk-on standard\", target: \"4:36-4:38\", by_date: \"2026-12-19\" }.",
+    inputSchema: { type: 'object', required: ['goals'], properties: { goals: { type: 'array', minItems: 1, maxItems: 12, items: GOAL_ITEM }, replace: { type: 'boolean' } }, additionalProperties: false } },
+  { name: 'delete_goal', description: 'Delete one goal and its milestones for good (confirm with the athlete). If it was the main goal, the one with the soonest date becomes main.', inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } }, additionalProperties: false } },
+];
+
+// Whose plan a call is about: the athlete themself, or (for an owner or captain) a teammate who allows captains to
+// edit their plan (set_profile allow_captain_plan_edits). Goals and phases are always the athlete's own.
+async function planTarget(db, person, who) {
+  if (!who || who === person.id) return { athlete: await loadPerson(db, person.id), self: true };
+  const { results } = await db.prepare(
+    `SELECT p.id, p.name, p.settings FROM team_members me JOIN team_members them ON them.team_id = me.team_id JOIN people p ON p.id = them.person_id
+     WHERE me.person_id = ? AND (me.role = 'owner' OR me.leader = 1) AND p.id != ?`
+  ).bind(person.id, person.id).all();
+  const n = String(who).trim().toLowerCase();
+  const seen = new Map(results.map((r) => [r.id, r]));
+  const all = [...seen.values()];
+  let hits = all.filter((r) => r.id === who);
+  if (!hits.length) hits = all.filter((r) => (r.name || '').toLowerCase() === n);
+  if (!hits.length) hits = all.filter((r) => (r.name || '').toLowerCase().includes(n));
+  if (!hits.length) {
+    const any = await db.prepare('SELECT 1 FROM team_members me JOIN team_members them ON them.team_id = me.team_id JOIN people p ON p.id = them.person_id WHERE me.person_id = ? AND LOWER(p.name) LIKE ?').bind(person.id, `%${n}%`).first();
+    throw new McpToolError(any ? 'Only the team owner or a captain can change a teammate\'s plan.' : `Nobody on a team you lead matches "${who}".`);
+  }
+  if (hits.length > 1) throw new McpToolError(`More than one teammate matches "${who}": ${hits.map((r) => r.name).join(', ')}.`);
+  if (settingsOf(hits[0]).plan_edit !== 'captains') throw new McpToolError(`${hits[0].name} hasn't allowed captains to change their plan. They can turn it on (Kestrel AI: set_profile allow_captain_plan_edits), or change it themselves.`);
+  return { athlete: await loadPerson(db, hits[0].id), self: false };
+}
+
+async function callPlanTool(db, person, name, args) {
+  const today = todayInTz();
+  try {
+    if (name === 'get_phases') { const ph = await phasesOf(db, person.id); return { phases: ph.map((p) => phaseView(p, today)) }; }
+    if (name === 'set_phase') return await setPhase(db, person.id, person.id, args);
+    if (name === 'set_goals') return await setGoals(db, person.id, args.goals, { replace: args.replace === true, fitness: await getFitness(db, person.id, today) });
+    if (name === 'delete_goal') return await deleteGoalForCoach(db, person.id, args.id);
+    const { athlete, self } = await planTarget(db, person, args.athlete);
+    const fitness = await getFitness(db, athlete.id, today);
+    const forWhom = self ? {} : { athlete: athlete.name };
+    if (name === 'get_plan_weeks') return { ...forWhom, ...(await planWeeksView(db, athlete, { from: args.from, to: args.to, today, fitness })) };
+    if (name === 'set_plan_week') {
+      const w = cleanWeek(args, today);
+      return { ...forWhom, ...(await savePlanWeeks(db, athlete, person.id, [w], { override: args.override === true, reason: args.reason, fitness, today })) };
+    }
+    if (name === 'set_plan_block') {
+      const weeks = blockWeeks(String(args.start_week || ''), args.weeks, args.phase_id).map((w, i) => cleanWeek(w, today, `weeks[${i}]`));
+      return { ...forWhom, ...(await savePlanWeeks(db, athlete, person.id, weeks, { override: args.override === true, reason: args.reason, fitness, today })) };
+    }
+    if (name === 'clear_plan_week') return { ...forWhom, ...(await clearPlanWeek(db, athlete.id, String(args.week_of || ''))) };
+    if (name === 'clear_plan_day') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(args.date || ''))) throw new McpToolError('date is YYYY-MM-DD.');
+      await resetPlanDay(db, athlete.id, args.date, false);
+      return { ...forWhom, reset: args.date };
+    }
+  } catch (err) {
+    if (err instanceof TrackError || err instanceof BadRequest || err instanceof NotFound) throw new McpToolError(err.message);
     throw err;
   }
   throw new McpToolError(`Unknown tool: ${name}`);
@@ -1711,6 +1889,21 @@ async function callScheduleTool(db, person, name, args, origin) {
     if (name === 'update_event') { const { team_id, ...b } = args; return { saved: await updateEvent(db, teamId, me, role, b, true) }; }
     if (name === 'delete_event') return await deleteEvent(db, teamId, me, role, args.eventId);
     if (name === 'apply_week_template') return await applyWeekTemplate(db, teamId, me, role, args);
+    if (name === 'set_meet_events') return { meet: (await meetIn(db, teamId, args.eventId)).title, events: await setMeetEvents(db, teamId, me, role, args.eventId, args.events) };
+    if (name === 'set_meet_entries') {
+      const meet = await meetIn(db, teamId, args.eventId);
+      let races = (await meetRaces(db, teamId, meet.id)).get(meet.id) || [];
+      if (!races.length) throw new McpToolError('This meet has no events listed yet. Use set_meet_events first.');
+      for (const item of args.entries) {
+        const race = races.find((r) => r.name.toLowerCase() === str(item.event, 40).toLowerCase()) || races.filter((r) => r.name.toLowerCase().includes(str(item.event, 40).toLowerCase())).reduce((a, r, _, l) => (l.length === 1 ? r : a), null);
+        if (!race) throw new McpToolError(`No event "${item.event}" at ${meet.title}. Events: ${races.map((r) => r.name).join(', ')}.`);
+        for (const a of item.athletes) {
+          const who = await teammate(db, teamId, { athlete: a, person_id: a }, me);
+          races = await setMeetEntry(db, teamId, me, role, race.id, who.id, item.entered !== false, item.note);
+        }
+      }
+      return { meet: meet.title, date: meet.date, events: races };
+    }
     if (name === 'clear_week_template') return await clearWeekTemplate(db, teamId, me, role, args);
     if (name === 'save_place') {
       if (!args.place_id) return { place: await addPlace(db, teamId, args) };
@@ -1784,10 +1977,11 @@ async function callWatchTool(env, person, name, args) {
     if (name === 'get_profile') { const me = await loadMe(env.DB, person); return { ...(await meView(env.DB, me)).user, profile: settingsOf(me).profile || {}, prs: await getPrs(env.DB, person.id), plan_level: me.plan_rank }; }
     if (name === 'set_profile') {
       const me = await loadMe(env.DB, person);
-      const { name: nm, sex, weekly_miles, ...fields } = args;
+      const { name: nm, sex, weekly_miles, allow_captain_plan_edits: captains, ...fields } = args;
       const known = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null && v !== ''));
-      if (!Object.keys(known).length && nm === undefined && sex === undefined && weekly_miles === undefined) throw new McpToolError('Nothing to save. Send at least one field.');
-      await updateMe(env.DB, me, { name: nm, sex, weekly_miles, profile: { ...(settingsOf(me).profile || {}), ...known } });
+      if (!Object.keys(known).length && nm === undefined && sex === undefined && weekly_miles === undefined && captains === undefined) throw new McpToolError('Nothing to save. Send at least one field.');
+      if (captains !== undefined) await env.DB.prepare('UPDATE people SET settings = ? WHERE id = ?').bind(JSON.stringify({ ...settingsOf(me), plan_edit: captains ? 'captains' : 'self' }), me.id).run();
+      if (Object.keys(known).length || nm !== undefined || sex !== undefined || weekly_miles !== undefined) await updateMe(env.DB, await loadMe(env.DB, person), { name: nm, sex, weekly_miles, profile: { ...(settingsOf(me).profile || {}), ...known } });
       return { saved: true, profile: settingsOf(await loadMe(env.DB, person)).profile };
     }
     if (name === 'get_fitness_accuracy') return await calibrationFor(env.DB, person.id, 90);
@@ -1800,11 +1994,15 @@ async function callWatchTool(env, person, name, args) {
     const full = await loadPerson(env.DB, person.id);
     if (name === 'change_level') return await changeLevel(env.DB, full, args.direction, args.reason, todayInTz(), await healthSummary(env.DB, full, todayInTz()));
     if (name === 'change_plan_day') {
-      if (args.reset) { await resetPlanDay(env.DB, person.id, args.date, false); return { reset: args.date }; }
-      return await applyPlanChange(env.DB, full, args, 'kai');
+      const { athlete, self } = await planTarget(env.DB, person, args.athlete);
+      if (args.reset) { await resetPlanDay(env.DB, athlete.id, args.date, false); return { reset: args.date }; }
+      const { athlete: _a, ...change } = args;
+      const saved = await applyPlanChange(env.DB, athlete, change, 'kai', { actorId: person.id, fitness: await getFitness(env.DB, athlete.id, todayInTz()) });
+      return self ? saved : { athlete: athlete.name, ...saved };
     }
   } catch (err) {
-    if (err instanceof IntervalsError || err instanceof PlanError || err instanceof BadRequest) throw new McpToolError(err.message);
+    if (err instanceof PlanError) throw err; // keeps its rule id (and refusals) for the structured reply
+    if (err instanceof IntervalsError || err instanceof BadRequest) throw new McpToolError(err.message);
     throw err;
   }
   throw new McpToolError(`Unknown tool: ${name}`);
@@ -1882,11 +2080,18 @@ async function serveMcp(request, tools, call, key = '') {
     if (limited && method === 'tools/call') return ok({ content: [{ type: 'text', text: 'Too many requests. Wait a minute and try again.' }], isError: true });
     if (method === 'initialize') {
       const asked = params?.protocolVersion;
-      return ok({ protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'kestrel', title: 'Kestrel AI', version: '1.4.0' },
+      return ok({ protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'kestrel', title: 'Kestrel AI', version: '1.5.0' },
         instructions: 'Kestrel is the athlete\'s running coach. Call get_coach_context first every time. Use get_profile before asking the athlete anything, and set_profile to save what they tell you. Plan changes are checked by fixed guardrails and may be refused with a reason; pass that reason on. '
-          + 'Team owners and captains can also change their team\'s plan: call get_team_plan first, then change_team_plan to change one day of a level or a level\'s weekly miles, or to add or remove a level (confirm before removing one), or change_team_level to put a teammate on another level. Name levels by weekly miles (for example "the 35 mi level"). Kestrel refuses anyone who is not the owner or a captain and says why; pass that on. The team schedule works the same way: get_events or get_team_state first, then create_event, update_event or delete_event for practices and meets (anyone adds; whoever added it, a captain or the owner changes it), apply_week_template for a week of practices, and create_post for the feed. '
+          + 'Team owners and captains can also change their team\'s plan: call get_team_plan first, then change_team_plan to change one day of a level or a level\'s weekly miles, or to add or remove a level (confirm before removing one), or change_team_level to put a teammate on another level. Name levels by weekly miles (for example "the 35 mi level"). Kestrel refuses anyone who is not the owner or a captain and says why; pass that on. The team schedule works the same way: get_events or get_team_state first, then create_event, update_event or delete_event for practices and meets (anyone adds; whoever added it, a captain or the owner changes it), apply_week_template for a week of practices, set_meet_events for the events held at a meet and set_meet_entries for who from the team is entered in what (athletes can enter or withdraw only themselves), and create_post for the feed. A meet counts as a race day in an athlete\'s own plan only if they are entered in something there (when the meet lists entries) and haven\'t said they can\'t come. '
           + 'RSVPs, availability, day notes, health and body marks are always the athlete\'s own. Athletes join with their own account, so to add someone use invite_athlete and send them the link. Confirm before deleting anything. Never pass one teammate\'s training or health to another. '
-          + 'Shoes: get_shoes first, then add_shoe (name, and if known the miles already on them, the day they started wearing them and which kinds of run they are for); update_shoe retires, renames or removes a pair (confirm before removing). Miles are always miles.' });
+          + 'Shoes: get_shoes first, then add_shoe (name, and if known the miles already on them, the day they started wearing them and which kinds of run they are for); update_shoe retires, renames or removes a pair (confirm before removing). Miles are always miles. '
+          + 'Personal plans: an athlete can have their own plan on top of the team plan without changing it for anyone else. Each day comes from the first of: athlete_day (change_plan_day, or days given to set_plan_week) > athlete_week (set_plan_week / set_plan_block: the team template\'s week fitted to target_miles) > team (their level of the team plan) > plan (their own or the built-in plan); plan_source on each day says which. '
+          + 'Use get_plan_weeks to see weeks with target, planned and actual miles; set_plan_week for one week, set_plan_block for several (all or nothing); clear_plan_week / clear_plan_day put weeks and days back to the team plan. change_plan_day reaches 26 weeks out and takes a structured session. '
+          + 'Sessions use zones (Recovery, Easy, Steady, Tempo, Threshold, CV, 10K, 5K, 3200, Mile, 800, 400), never paces: Kestrel turns them into per-mile and per-rep targets from the athlete\'s current fitness. '
+          + 'Guardrails compare weekly miles with what the athlete actually ran (the larger of last week and the 4-week average; for later weeks, the planned week before): up to 10% over is fine, 15% warns, more is refused; no back-to-back hard days; no run over 110% of the longest in 30 days; a cutback week 20-30% lighter at least every 4 build weeks (a phase can set its own rhythm). '
+          + 'A refusal gives rule ids and reasons: tell the athlete. Pass override: true with a reason only when the athlete (or a captain they allow) decides to go ahead; every override is logged and shown in get_coach_context plan_overrides. '
+          + 'Goals: get_coach_context goals has each with progress and milestones; set_goals upserts (exactly one main; replace: true removes the others, so confirm), delete_goal removes one. Phases: get_phases, set_phase. '
+          + 'Captains can change a teammate\'s own plan (athlete: their name) only if that athlete allowed it (set_profile allow_captain_plan_edits); goals and phases are always the athlete\'s own.' });
     }
     if (method === 'ping') return ok({});
     if (method === 'tools/list') return ok({ tools: toolList });
@@ -1905,6 +2110,11 @@ async function serveMcp(request, tools, call, key = '') {
         return ok({ content: [{ type: 'text', text: JSON.stringify(out ?? { ok: true }) }] });
       } catch (err) {
         if (!isUserError(err)) console.error('kestrel mcp', tool.name, err?.stack || String(err));
+        // A guardrail refusal is machine-readable too: the rule id(s), a reason for each, and whether override can be used.
+        if (err?.refusals || err?.rule) {
+          const refusal = { refused: true, rule: err.rule, reason: err.message, ...(err.refusals ? { refusals: err.refusals, can_override: !!err.can_override, how_to_override: 'Only if the athlete (or a captain they allow) decides to go ahead: call again with override: true and a reason. It is logged.' } : {}) };
+          return ok({ content: [{ type: 'text', text: JSON.stringify(refusal) }], structuredContent: refusal, isError: true });
+        }
         return ok({ content: [{ type: 'text', text: isUserError(err) ? err.message || 'Tool failed' : 'Kestrel hit an error on its side. Try again in a moment.' }], isError: true });
       }
     }
@@ -1963,8 +2173,9 @@ async function route(request, env, url) {
     const person = await personForToken(db, mcp[1]);
     // 404, not 401: a 401 makes connectors go looking for an OAuth sign-in service, which this link does not use.
     if (!person) return json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unknown Kestrel AI link. Make a new one in Kestrel > You > Settings.' } }, 404);
-    return await serveMcp(request, [...WATCH_TOOLS, ...COACH_TOOLS, ...TEAM_TOOLS, ...SCHEDULE_TOOLS, ...SHOE_TOOLS], (name, args) =>
+    return await serveMcp(request, [...WATCH_TOOLS, ...PLAN_TOOLS, ...COACH_TOOLS, ...TEAM_TOOLS, ...SCHEDULE_TOOLS, ...SHOE_TOOLS], (name, args) =>
       (WATCH_TOOLS.some((t) => t.name === name) ? callWatchTool(env, person, name, args)
+        : PLAN_TOOLS.some((t) => t.name === name) ? callPlanTool(db, person, name, args)
         : TEAM_TOOLS.some((t) => t.name === name) ? callTeamTool(db, person, name, args)
           : SCHEDULE_TOOLS.some((t) => t.name === name) ? callScheduleTool(db, person, name, args, url.origin)
             : SHOE_TOOLS.some((t) => t.name === name) ? callShoeTool(db, person, name, args) : callCoachTool(db, person, name, args)), mcp[1]);
@@ -2434,6 +2645,8 @@ async function route(request, env, url) {
   if (path === '/api/events') { needTeam(); return json({ event: await createEvent(db, teamId, me, b) }); }
   if (path === '/api/events/update') { needTeam(); return json({ ok: true, event: await updateEvent(db, teamId, me, role, b) }); }
   if (path === '/api/events/delete') { needTeam(); await deleteEvent(db, teamId, me, role, b.eventId); return json({ ok: true }); }
+  if (path === '/api/meets/events') { needTeam(); return json({ races: await setMeetEvents(db, teamId, me, role, b.eventId, b.events) }); }
+  if (path === '/api/meets/entry') { needTeam(); return json({ races: await setMeetEntry(db, teamId, me, role, b.meetEventId, b.personId, b.entered !== false, b.note) }); }
   if (path === '/api/schedule/week') { needTeam(); return json(b.clear ? await clearWeekTemplate(db, teamId, me, role, b) : await applyWeekTemplate(db, teamId, me, role, b)); }
   if (path === '/api/locations') {
     needTeam();
