@@ -40,7 +40,7 @@
     ${lines.filter(Boolean).map(l=> `<div class="kv-hint kv-on">${l}</div>`).join('')}
     ${btns ? `<div class="kv-btns">${btns}</div>` : ''}
   </div>`;
-  const toast = (t)=>{ const n = document.createElement('div'); n.className = 'kv-toast'; n.textContent = t; document.body.appendChild(n); setTimeout(()=> n.remove(), 1800); };
+  const toast = (t)=>{ const n = document.createElement('div'); n.className = 'kv-toast'; n.setAttribute('role', 'status'); n.textContent = t; document.body.appendChild(n); setTimeout(()=> n.classList.add('out'), 1600); setTimeout(()=> n.remove(), 1900); };
   async function getJson(u){ try{ const r = await fetch(u, { cache:'no-store' }); return r.ok ? await r.json() : null; }catch(e){ return null; } }
   async function post(u, body){ try{ const r = await fetch(u, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) }); const d = await r.json().catch(()=> ({})); return r.ok ? d : { error:d.error || 'That didn’t save. Try again.' }; }catch(e){ return { error:'Couldn’t reach Kestrel. Check your connection.' }; } }
   async function logRange(from, to){ const r = own() ? await getJson(`/api/log?personId=${encodeURIComponent(activePersonId)}&from=${from}&to=${to}`) : null; if(r && 'five_k_time' in r) window.KDay?.setFiveK(r.five_k_time); return r; }
@@ -72,6 +72,8 @@
     if(fn.selfFed && shown && opts.poll) return; // nothing it shows comes from the background refresh
     const token = V.token = {};
     const top = window.scrollY;
+    // A screen arriving (not a refresh of the one on show) plays its entrance.
+    const entering = !opts.poll && el.dataset.key !== key;
     const html = await fn(arg);
     if(V.token !== token || currentPage !== 'v') return;
     // Same shell as on show (same team, still on one): refresh what is inside it in place.
@@ -93,6 +95,23 @@
     fn.after?.(el, arg);
     window.renderNav?.();
     if(V.keepScroll) jump(top); V.keepScroll = false;
+    if(entering) enter(el);
+    V.dir = 'tab';
+  }
+  // The entrance (views.css, "Motion"): the screen's blocks rise in one after another, a page opened from a list slides
+  // in from the right and one gone back to from the left, then bars grow and lines draw. --i staggers the blocks and
+  // --j the bars in a row. The class comes off afterwards, so a later refresh of the same screen never replays it.
+  function enter(el){
+    if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const blocks = [...el.querySelectorAll('.kv-sec, .card, .kv-card')].filter((b)=> !b.parentElement.closest('.kv-sec, .card, .kv-card'));
+    blocks.forEach((b, i)=>{ b.dataset.in = ''; b.style.setProperty('--i', Math.min(i, 8)); });
+    el.querySelectorAll('.kr-bars, .kv-trendbars').forEach((row)=> [...row.children].forEach((c, j)=> c.style.setProperty('--j', Math.min(j, 24))));
+    el.classList.remove('kv-enter');
+    void el.offsetWidth; // restart the animations when one entrance follows another
+    el.dataset.dir = V.dir || 'tab';
+    el.classList.add('kv-enter');
+    clearTimeout(V.enterT);
+    V.enterT = setTimeout(()=> el.classList.remove('kv-enter'), 1400);
   }
   const redraw = (opts)=>{ V.keepScroll = true; return draw(opts); };
   // html{scroll-behavior:smooth} (motion.css) would animate these: a restore or a new screen should just be there.
@@ -101,15 +120,15 @@
   window.kvJump = jump;
   window.kvRefresh = ()=>{ if(currentPage === 'v') redraw(); };
   window.KV = {
-    show(key){ V.key = key; V.stack = []; jump(0); return draw(); },
+    show(key){ V.key = key; V.stack = []; V.dir = 'tab'; jump(0); return draw(); },
     redraw,
     key(){ return V.key; },
     spoke(){ return V.stack[V.stack.length - 1] || null; },
     title(){ return title(); },
     sub(){ return subtitle(); },
   };
-  const push = (k)=>{ V.stack.push(k); jump(0); draw(); };
-  ACT.back = ()=>{ V.stack.pop(); jump(0); draw(); };
+  const push = (k)=>{ V.stack.push(k); V.dir = 'fwd'; jump(0); draw(); };
+  ACT.back = ()=>{ V.stack.pop(); V.dir = 'back'; jump(0); draw(); };
   document.addEventListener('click', (e)=>{
     const b = e.target.closest('#pageV [data-a]'); if(!b) return;
     const f = ACT[b.dataset.a]; if(!f) return;
