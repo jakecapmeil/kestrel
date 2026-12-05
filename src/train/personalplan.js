@@ -12,7 +12,7 @@
 // 4-week average (so one missed week doesn't lock them out of their normal volume). For weeks after the first coming
 // one, the reference is the planned week before (a cutback or taper week is skipped over). Each refusal carries a rule
 // id; `override: true` with a reason goes ahead anyway and is logged in plan_override_log.
-import { addDays, weekStartOf, planFor, plannedFor, meetDates, todayInTz, weekKindOf } from './coach.js';
+import { addDays, weekStartOf, planFor, plannedFor, meetDates, todayInTz, weekKindOf, restampPlanned } from './coach.js';
 import { PLANS, rankForMiles } from './plans.js';
 
 export const WEEK_TYPES = ['build', 'cutback', 'race', 'taper', 'base'];
@@ -706,6 +706,9 @@ export async function savePlanWeeks(db, person, actorId, weeks, { override = fal
     }
   }
   await db.batch(stmts);
+  // The current week can be set after some of its runs synced: grade those against the week as it is now.
+  const firstWeek = built.map((b) => b.week_of).sort()[0];
+  if (firstWeek && firstWeek <= today) await restampPlanned(db, person, firstWeek, addDays(built.map((b) => b.week_of).sort().pop(), 6), today);
   return {
     weeks: built.map((b) => ({
       week_of: b.week_of, target_miles: b.target_miles, planned_miles: b.gen.total, week_type: b.week_type,
@@ -734,6 +737,7 @@ export async function clearPlanWeek(db, personId, weekOf) {
     db.prepare('UPDATE athlete_plan_days SET cleared = 1 WHERE athlete_id = ? AND date >= ? AND date <= ? AND cleared = 0').bind(personId, ws, end),
     db.prepare('UPDATE plan_changes SET cleared = 1 WHERE person_id = ? AND date >= ? AND date <= ? AND cleared = 0').bind(personId, ws, end),
   ]);
+  await restampPlanned(db, personId, ws, end);
   return { cleared: ws, had_week_override: !!had };
 }
 

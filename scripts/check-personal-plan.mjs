@@ -230,6 +230,18 @@ const save = (weeks, opts = {}) => savePlanWeeks(db, jake, 'jake', weeks.map((w)
   const back = await planWeek(db, jake, '2026-12-07', TODAY, null);
   ok(back.days.every((d) => d.plan_source === 'team'), 'clear_plan_week falls back to the team plan');
   eq(JSON.stringify(back.days.map((d) => [d.type, d.miles])), JSON.stringify(team.days.map((d) => [d.type, d.miles])), 'exactly the team plan again');
+  // A run that synced before today's plan changed is graded against the day as it is now, and again after a reset.
+  const monday = (await planWeek(db, jake, TODAY, TODAY, null)).days[0];
+  sql.prepare("INSERT INTO workouts (id, person_id, strava_id, date, name, sport, category, distance_mi, moving_sec, planned_type, planned_miles, plan_score, created_at, updated_at) VALUES ('wrs', 'jake', 'restamp1', ?, 'Run', 'Run', 'recovery', 2.5, 1200, ?, ?, 40, ?, ?)")
+    .run(TODAY, monday.type, monday.miles, now, now);
+  await applyPlanChange(db, jake, { date: TODAY, type: 'Shakeout', miles: 2.5, reason: 'legs heavy' }, 'kai', { today: TODAY });
+  const stamped = q("SELECT planned_type, planned_miles, plan_score FROM workouts WHERE strava_id = 'restamp1'")[0];
+  eq([stamped.planned_type, stamped.planned_miles], ['Shakeout', 2.5], 'a change to today restamps the run already synced');
+  ok(stamped.plan_score === 100, `the run now matches its plan (score ${stamped.plan_score})`);
+  await resetPlanDay(db, 'jake', TODAY, false);
+  const restored = q("SELECT planned_type, planned_miles FROM workouts WHERE strava_id = 'restamp1'")[0];
+  eq([restored.planned_type, restored.planned_miles], [monday.type, monday.miles], 'clear_plan_day restamps it back');
+  sql.prepare("DELETE FROM workouts WHERE strava_id = 'restamp1'").run();
   // get_plan_weeks
   await save([{ week_of: '2026-12-14', target_miles: 28, week_type: 'build', quality: [{ weekday: 'Thursday', session: THRESH }] }]);
   const view = await planWeeksView(db, jake, { from: '2026-11-23', to: '2026-12-21', today: TODAY, fitness: FIT });

@@ -1224,37 +1224,8 @@
     body.tl-sheet .tl-close{display:flex;align-items:center;justify-content:center;}
   }
 
-  /* ---- Record ----------------------------------------------------------- */
+  /* ---- Record: ds/shell.css ------------------------------------------------ */
   .page-tab{position:relative;}
-  .rec-dot{display:none;position:absolute;top:6px;right:calc(50% - 22px);width:9px;height:9px;border-radius:50%;background:var(--int-4);box-shadow:0 0 0 2px var(--card);}
-  body.rec-live .rec-dot{display:block;animation:pulse 1.2s ease-in-out infinite;}
-  .rec{display:flex;flex-direction:column;gap:var(--sp-4);max-width:560px;margin:0 auto;}
-  .rec-hero{text-align:center;padding:var(--sp-5) var(--sp-4);}
-  .rec-gps{display:inline-flex;align-items:center;gap:7px;font-size:var(--fs-footnote);font-weight:600;color:var(--ink-soft);margin-bottom:var(--sp-4);}
-  .rec-gps i{width:9px;height:9px;border-radius:50%;background:var(--ink-soft);}
-  .rec-gps.good i{background:var(--int-1);} .rec-gps.fair i{background:var(--int-2);} .rec-gps.bad i{background:var(--int-4);}
-  .rec-go{width:148px;height:148px;border-radius:50%;border:0;background:var(--gold);color:var(--on-fill);font:800 var(--fs-xl) var(--font-display);letter-spacing:-.02em;box-shadow:0 10px 30px color-mix(in srgb,var(--gold) 38%,transparent);transition:transform .25s var(--spring),box-shadow .25s;}
-  .rec-go:hover{transform:scale(1.04);}
-  /* The live-run readout is the one size outside the scale: read at arm's length mid-run, like a watch face. */
-  .rec-big{font:800 clamp(56px,16vw,84px)/1 var(--font-display);letter-spacing:-.05em;font-variant-numeric:tabular-nums;text-align:center;}
-  .rec-big small{font-size:.32em;letter-spacing:0;margin-left:6px;color:var(--ink-soft);font-weight:700;}
-  .rec-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--sp-2);text-align:center;}
-  .rec-stats div b{display:block;font:800 var(--fs-2xl)/1.1 var(--font-display);letter-spacing:-.03em;font-variant-numeric:tabular-nums;}
-  .rec-stats div span{font-size:var(--fs-caption);font-weight:700;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.05em;}
-  .rec-map{width:100%;height:200px;border-radius:var(--r-control);background:var(--track);display:block;}
-  .rec-map path{fill:none;stroke:var(--gold);stroke-width:4;stroke-linecap:round;stroke-linejoin:round;}
-  .rec-map circle.now{fill:var(--gold);stroke:var(--card);stroke-width:3;}
-  .rec-map circle.start{fill:var(--int-1);stroke:var(--card);stroke-width:2;}
-  .rec-actions{display:flex;gap:var(--sp-3);justify-content:center;}
-  .rec-actions button{flex:1;max-width:220px;height:56px;border-radius:var(--r-pill);font-size:var(--fs-headline);font-weight:700;}
-  .rec-actions .stop{background:var(--int-4);color:#fff;border:0;}
-  .rec-splits{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;font-variant-numeric:tabular-nums;}
-  .rec-splits li{display:flex;justify-content:space-between;padding:8px 2px;border-bottom:1px solid var(--line);font-weight:600;}
-  .rec-splits li:last-child{border-bottom:0;}
-  .rec-splits li span:first-child{color:var(--ink-soft);}
-  .rec-note{font-size:var(--fs-footnote);color:var(--ink-soft);text-align:center;line-height:1.45;}
-  .rec-form{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-3);}
-  .rec-form .full{grid-column:1/-1;}
 
   /* ---- Header sync menu ---------------------------------------------- */
   .head-right{display:flex;align-items:center;gap:var(--sp-2);}
@@ -3974,12 +3945,17 @@ function renderNav(){
     .sort((a, b)=> order ? order.indexOf(a[0]) - order.indexOf(b[0]) : 0);
   // One view left (Calendar with Team off) needs no switcher; Run keeps its bar because the gear lives there.
   $('navSegs').hidden = !segs.length || (segs.length < 2 && !custom);
+  // The view bar is rebuilt each time; its pill slides from where it was when the view changes within the same tab.
+  const segFrom = $('navSegs').dataset.tab === tab ? window.kMotion?.at($('navSegs')) : null;
+  $('navSegs').dataset.tab = tab;
   $('navSegs').innerHTML = segs.map(([v, l])=> `<button type="button" class="seg-btn ${v === view ? 'active' : ''}" role="tab" aria-selected="${v === view}" data-navv="${v}">${l}</button>`).join('')
     + (custom ? `<button type="button" class="seg-btn tk-gear" id="navCustomize" aria-label="Customize Kestrel" title="Customize Kestrel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>` : '');
   $('shareSchedBtn').onclick = ()=> window.kestrelShareSchedule();
   $('navCustomize')?.addEventListener('click', ()=> window.kMods.open());
   $('navSegs').querySelectorAll('[data-navv]').forEach(b=> b.addEventListener('click', ()=> navGo(tab, b.dataset.navv)));
   $('navSegs').querySelector('.active')?.scrollIntoView({ block:'nearest', inline:'nearest' });
+  window.kMotion?.seg($('navSegs'), segFrom);
+  window.kMotion?.tabs();
 }
 function todaySubtitle(){
   const ev = (events[todayKey()] || [])[0];
@@ -6686,6 +6662,7 @@ window.openTeamAdmin = ()=>{ showPastEvents = false; renderAdminModal(); $('admi
 <script src="/records.js"></script>
 <script src="/track.js"></script>
 <script src="/modules.js"></script>
+<script src="/motion.js"></script>
 <script src="/record.js"></script>
 <script src="/shoes.js"></script>
 <script src="/views.js"></script>

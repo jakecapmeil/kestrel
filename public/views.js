@@ -74,7 +74,11 @@
     const top = window.scrollY;
     // A screen arriving (not a refresh of the one on show) plays its entrance.
     const entering = !opts.poll && el.dataset.key !== key;
-    const html = await fn(arg);
+    // A screen that takes a moment to load dims the one it replaces, so the tap visibly did something.
+    const slow = entering && el.childElementCount ? setTimeout(()=> el.classList.add('kv-busy'), 140) : 0;
+    let html;
+    try { html = await fn(arg); }
+    finally { clearTimeout(slow); if(V.token === token) el.classList.remove('kv-busy'); }
     if(V.token !== token || currentPage !== 'v') return;
     // Same shell as on show (same team, still on one): refresh what is inside it in place.
     if(fn.selfFed && shown && html === V.shownHtml){
@@ -110,6 +114,7 @@
     void el.offsetWidth; // restart the animations when one entrance follows another
     el.dataset.dir = V.dir || 'tab';
     el.classList.add('kv-enter');
+    window.kMotion?.count(el);
     clearTimeout(V.enterT);
     V.enterT = setTimeout(()=> el.classList.remove('kv-enter'), 1400);
   }

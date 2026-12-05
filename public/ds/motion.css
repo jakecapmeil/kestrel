@@ -19,10 +19,10 @@ html{scroll-behavior:smooth;-webkit-tap-highlight-color:transparent;}
 #youProfileView,#youRecordsView,#youBodyView,#youSettingsView,
 #lab.lab-enter>*{animation:k-enter var(--t-enter) var(--ease-out) backwards;}
 /* Cards inside a freshly shown view arrive one after another. */
-:is(#pageSchedule,#pageTraining,#pageTeam,#pageYou,#pageRecord) .card{animation:k-enter var(--t-enter) var(--ease-out) backwards;}
-:is(#pageSchedule,#pageTraining,#pageTeam,#pageYou,#pageRecord) .card:nth-of-type(2){animation-delay:50ms;}
-:is(#pageSchedule,#pageTraining,#pageTeam,#pageYou,#pageRecord) .card:nth-of-type(3){animation-delay:100ms;}
-:is(#pageSchedule,#pageTraining,#pageTeam,#pageYou,#pageRecord) .card:nth-of-type(n+4){animation-delay:140ms;}
+:is(#pageSchedule,#pageTraining,#pageTeam,#pageYou) .card{animation:k-enter var(--t-enter) var(--ease-out) backwards;}
+:is(#pageSchedule,#pageTraining,#pageTeam,#pageYou) .card:nth-of-type(2){animation-delay:50ms;}
+:is(#pageSchedule,#pageTraining,#pageTeam,#pageYou) .card:nth-of-type(3){animation-delay:100ms;}
+:is(#pageSchedule,#pageTraining,#pageTeam,#pageYou) .card:nth-of-type(n+4){animation-delay:140ms;}
 .lab-enter .lab-grid>*{animation:k-enter var(--t-enter) var(--ease-out) backwards;}
 .lab-enter .lab-grid>:nth-child(2){animation-delay:40ms;}.lab-enter .lab-grid>:nth-child(3){animation-delay:80ms;}.lab-enter .lab-grid>:nth-child(4){animation-delay:120ms;}
 .lab-enter .lab-grid>:nth-child(n+5){animation-delay:150ms;}
@@ -64,3 +64,19 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{box-shadow:0 0 0
 .kv-enter :is(.kv-mchart .ln,.kv-mchart .area,.kv-spark,.kd-plot svg){animation:kv-wipe 900ms var(--ease-out) 180ms backwards;}
 .kv-enter .kv-mchart .pt{animation:kv-fade 320ms var(--ease-out) 760ms backwards;}
 .kv-enter .kv-ring circle + circle{animation:kv-ring 900ms var(--ease-out) 180ms backwards;}
+
+/* ---------- Sliding pills (motion.js). The view bar's and the tab bar's black pill is one element that glides to the
+   button picked; the buttons themselves go transparent over it and their text turns light a beat later. */
+.k-ind,.k-tab-ind{position:absolute;left:0;top:0;z-index:0;pointer-events:none;background:var(--inverse);border-radius:var(--r-pill);
+  transition:transform 440ms cubic-bezier(.3,1.22,.48,1),width 440ms cubic-bezier(.3,1.22,.48,1),height 440ms cubic-bezier(.3,1.22,.48,1),opacity 200ms var(--ease-out);will-change:transform;}
+.k-ind-now{transition:none !important;}
+.seg.k-has-ind{position:relative;}
+.seg.k-has-ind > .seg-btn{position:relative;z-index:1;transition:color 200ms var(--ease-out) 70ms;}
+.seg.k-has-ind > .seg-btn.active{background:transparent;box-shadow:none;border-color:transparent;}
+body .wrap > .page-tabs.k-has-ind .page-tab{z-index:1;}
+body .wrap > .page-tabs.k-has-ind .page-tab.active svg{background:transparent;transform:none;}
+@media (min-width:1024px){ body .wrap > .page-tabs.k-has-ind .page-tab.active{background:transparent;} }
+/* A screen still loading dims the one it replaces (views.js). */
+#pageV{transition:opacity 220ms var(--ease-out);}
+#pageV.kv-busy{opacity:.45;pointer-events:none;}
+.k-counting{font-variant-numeric:tabular-nums;}
