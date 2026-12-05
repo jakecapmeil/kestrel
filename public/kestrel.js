@@ -75,6 +75,51 @@ function openApp() {
   $('kApp').hidden = false;
 }
 
+// Google sign-in returns to the site root. Keep the pending approval in this tab only.
+const OPENAI_REQUEST_KEY = 'kestrel.openai.request';
+let openaiRequest = null;
+if (window.top === window && location.pathname === '/') {
+  const incoming = location.hash.match(/^#kestrel-connect=([A-Za-z0-9_-]{43})$/)?.[1];
+  try {
+    if (incoming) sessionStorage.setItem(OPENAI_REQUEST_KEY, JSON.stringify({ id: incoming, started: Date.now() }));
+    const saved = JSON.parse(sessionStorage.getItem(OPENAI_REQUEST_KEY));
+    if (saved && Date.now() - saved.started < 15 * 60_000) openaiRequest = saved.id;
+  } catch { /* private mode */ }
+  if (incoming) {
+    openaiRequest = incoming;
+    history.replaceState(null, '', '/');
+  }
+}
+
+function renderOpenaiConsent() {
+  const { user } = K.me;
+  gate(html`<div class="k-landing"><div class="k-auth">
+    <h2>Connect Kestrel AI</h2>
+    <p class="k-small">Signed in as <b>${user.email}</b></p>
+    <p>Allow the OpenAI plugin to read your Kestrel profile, training log, fitness and health notes, and team information you can access. It can also update your training and make team changes you have permission to make.</p>
+    <p class="k-small">Information used in a chat is sent to OpenAI. You can revoke this access in Kestrel under You → Integrate.</p>
+    <form id="kOpenaiConsent" class="k-row">
+      <button class="k-btn" type="submit" value="deny">Cancel</button>
+      <button class="k-btn primary" type="submit" value="allow">Allow access</button>
+    </form>
+  </div></div>`);
+  $('kOpenaiConsent').onsubmit = (event) => {
+    event.preventDefault();
+    const buttons = [...event.currentTarget.querySelectorAll('button')];
+    const decision = event.submitter?.value;
+    if (!decision) return;
+    for (const button of buttons) button.disabled = true;
+    attempt(async () => {
+      const result = await api('/api/coach/openai/consent', {
+        method: 'POST', body: JSON.stringify({ id: openaiRequest, decision }),
+      });
+      try { sessionStorage.removeItem(OPENAI_REQUEST_KEY); } catch {}
+      openaiRequest = null;
+      location.replace(result.redirect);
+    }).finally(() => { for (const button of buttons) button.disabled = false; });
+  };
+}
+
 const HAWK_PATH = 'M5 17c4-1 7-4 9-8 1 3 3 5 6 5l7-3c-2 4-5 6-9 7l-3 6-2-5c-3 0-6-1-8-2z';
 
 function hero() {
@@ -193,7 +238,7 @@ function renderLanding(mode, message = '') {
   gate(html`<header class="k-top"><a class="k-brand" href="/"><img src="/kestrel.svg" alt="" width="44" height="44"><span class="k-top-word">kestrel</span></a><a class="k-btn small ghost" href="/lab">Kestrel Lab</a></header><div class="k-landing">${hero()}
   <div class="k-auth">
     <span class="k-chip accent k-auth-chip">free &amp; open source</span>
-    <h2>${signup ? 'Create your account' : 'Sign in'}</h2>
+    <h2>${signup ? 'Create your account' : openaiRequest ? 'Sign in to connect Kestrel' : 'Sign in'}</h2>
     <button class="k-btn wide" id="kGoogle" type="button">${GOOGLE_ICON}Continue with Google</button>
     <div class="k-or">or with email</div>
     <form id="kEmailForm">
@@ -478,6 +523,7 @@ function renderOnboarding(step = 0, d = K.ob || (K.ob = { units: 'mi', age: fals
       const watch = d.watch;
       K.ob = null;
       await api('/api/me/goal-from-profile', { method: 'POST', body: '{}' }).catch(() => null);
+      if (openaiRequest) { renderOpenaiConsent(); return; }
       if (watch && watch !== 'none') { renderWatchSetup(watch, false); return; }
       await finishSetup();
     }, e.submitter);
@@ -641,6 +687,7 @@ function afterSignIn() {
     K.me = me;
     syncAi();
     if (!me.user.age_ok) { renderOnboarding(); return; }
+    if (openaiRequest) { renderOpenaiConsent(); return; }
     await finishSetup();
   })().finally(() => { signingIn = null; });
   return signingIn;

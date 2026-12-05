@@ -57,6 +57,12 @@ Running apps charge for adaptive training plans and AI coaching. Kestrel makes t
 | `models/` | The built-in open-weight models and their cards. |
 | `scripts/` | `check-models.mjs` (the engine matches the original KestrelPredict code and rejects bad files) and `auth-stub.mjs` (a local stand-in for Supabase sign-in). |
 
+## Kestrel AI in ChatGPT
+
+The [Kestrel AI plugin package](plugins/kestrel-running) uses the same coaching tools as the Claude connector. In [ChatGPT Plugins](https://chatgpt.com/plugins), add a custom MCP server at `https://kestrelrunning.com/mcp/openai` with OAuth, then sign in to Kestrel and approve access. Try asking about your latest run or this week's plan. Set up your watch, or revoke the OpenAI connection, in **You → Integrate** in Kestrel.
+
+For a self-hosted Kestrel, apply the D1 migrations before deploying and replace the domain in the plugin's `mcp.json` with your HTTPS domain. Run `node --no-warnings scripts/check-openai.mjs` to check OAuth and tool calls against a local test database.
+
 ## Run your own
 
 1. Make a Supabase project. Turn on Email (with "Confirm email") and Google under Authentication → Providers. Set the Site URL to your Kestrel address.

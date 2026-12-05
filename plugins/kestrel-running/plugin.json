@@ -1,0 +1,32 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "kestrel-running",
+  "version": "0.1.0",
+  "description": "Review your runs, fitness, training plan and team schedule with Kestrel AI.",
+  "author": { "name": "Kestrel" },
+  "homepage": "https://kestrelrunning.com/",
+  "repository": "https://github.com/jakecapmeil/kestrel",
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Kestrel AI",
+        "shortDescription": "Your Kestrel running coach",
+        "longDescription": "Review logged runs, see workouts and pace targets, and update your training plan or team schedule with your Kestrel account.",
+        "developerName": "Kestrel",
+        "category": "Other",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://kestrelrunning.com/",
+        "privacyPolicyURL": "https://kestrelrunning.com/legal#privacy",
+        "termsOfServiceURL": "https://kestrelrunning.com/legal#terms",
+        "logo": "./assets/kestrel.png",
+        "composerIcon": "./assets/kestrel.png",
+        "defaultPrompt": [
+          "Coach me through my latest run.",
+          "What's on my Kestrel plan this week?",
+          "When is my next team meet?"
+        ]
+      }
+    }
+  }
+}

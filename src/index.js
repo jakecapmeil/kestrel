@@ -8,6 +8,7 @@
 //   - teammates see each other's name, colour, availability and RSVPs, never training, health or contact details.
 
 import { authUser, AuthError } from './auth.js';
+import { OPENAI_MCP, OPENAI_SCOPE, openaiOAuth, openaiConsent, openaiChallenge, openaiPerson, openaiConnections, disconnectOpenai, expireOpenai, readBoundedBody } from './openai-connector.js';
 import { EVENT, EVENTS, parseTime } from './events.js';
 import { BUILTIN, DEFAULTS, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, courseSlot, PLATFORM_NAME, predictEvent, marathonPredict, tandaPredict, toCourse, validateModel, ModelError, MAX_MODEL_BYTES } from './models.js';
 import { PLANS, plansOf, rankOf, milesOfRank, rankForMiles, libraryRank, validateTeamPlans, expandPlanSpec, PlanFormatError, levelByMiles, scaleLevel, setPlanCell, addLevel, removeLevel } from './train/plans.js';
@@ -1984,7 +1985,7 @@ async function callWatchTool(env, person, name, args) {
   throw new McpToolError(`Unknown tool: ${name}`);
 }
 
-const MCP_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+const MCP_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const MCP_MAX_BODY = 512 * 1024;
 const MCP_MAX_CALLS_PER_MIN = 90;
 const mcpCalls = new Map(); // per-isolate, best effort: slows a runaway client, not a determined one
@@ -2028,22 +2029,24 @@ const isUserError = (err) => err instanceof McpToolError || err instanceof BadRe
 
 const readOnlyTool = (name) => /^(get_|find_|watch_status)/.test(name);
 
-async function serveMcp(request, tools, call, key = '') {
+async function serveMcp(request, tools, call, key, authChallenge) {
   const reply = (status, body) => json(body, status);
   const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
   if (Number(request.headers.get('content-length')) > MCP_MAX_BODY) return reply(413, rpcError(null, -32600, 'Request too large'));
-  let raw;
-  try { raw = await request.text(); } catch { return reply(400, rpcError(null, -32700, 'Parse error')); }
-  if (raw.length > MCP_MAX_BODY) return reply(413, rpcError(null, -32600, 'Request too large'));
+  const raw = await readBoundedBody(request, MCP_MAX_BODY);
+  if (raw === null) return reply(413, rpcError(null, -32600, 'Request body missing or too large'));
   let rpc;
   try { rpc = JSON.parse(raw); } catch { return reply(400, rpcError(null, -32700, 'Parse error')); }
 
-  const now = Date.now();
-  const recent = (mcpCalls.get(key) || []).filter((t) => now - t < 60000);
-  recent.push(now);
-  mcpCalls.set(key, recent);
-  if (mcpCalls.size > 500) for (const [k, v] of mcpCalls) if (!v.some((t) => now - t < 60000)) mcpCalls.delete(k);
-  const limited = recent.length > MCP_MAX_CALLS_PER_MIN;
+  let limited = false;
+  if (key) {
+    const now = Date.now();
+    const recent = (mcpCalls.get(key) || []).filter((t) => now - t < 60000);
+    limited = recent.length >= MCP_MAX_CALLS_PER_MIN;
+    if (!limited) recent.push(now);
+    mcpCalls.set(key, recent);
+    if (mcpCalls.size > 500) for (const [k, v] of mcpCalls) if (!v.some((t) => now - t < 60000)) mcpCalls.delete(k);
+  }
 
   const toolList = tools.map((t) => ({ ...t, annotations: { title: t.name.replace(/_/g, ' '), readOnlyHint: readOnlyTool(t.name), openWorldHint: false, ...(t.annotations || {}) } }));
 
@@ -2056,7 +2059,7 @@ async function serveMcp(request, tools, call, key = '') {
     if (limited && method === 'tools/call') return ok({ content: [{ type: 'text', text: 'Too many requests. Wait a minute and try again.' }], isError: true });
     if (method === 'initialize') {
       const asked = params?.protocolVersion;
-      return ok({ protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'kestrel', title: 'Kestrel AI', version: '1.5.0' },
+      return ok({ protocolVersion: MCP_VERSIONS.includes(asked) ? asked : '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'kestrel', title: 'Kestrel AI', version: '1.5.0' },
         instructions: 'Kestrel is the athlete\'s running coach. Call get_coach_context first every time. Use get_profile before asking the athlete anything, and set_profile to save what they tell you. Plan changes are checked by fixed guardrails and may be refused with a reason; pass that reason on. '
           + 'Team owners and captains can also change their team\'s plan: call get_team_plan first, then change_team_plan to change one day of a level or a level\'s weekly miles, or to add or remove a level (confirm before removing one), or change_team_level to put a teammate on another level. Name levels by weekly miles (for example "the 35 mi level"). Kestrel refuses anyone who is not the owner or a captain and says why; pass that on. The team schedule works the same way: get_events or get_team_state first, then create_event, update_event or delete_event for practices and meets (anyone adds; whoever added it, a captain or the owner changes it), apply_week_template for a week of practices, set_meet_events for the events held at a meet and set_meet_entries for who from the team is entered in what (athletes can enter or withdraw only themselves), and create_post for the feed. A meet counts as a race day in an athlete\'s own plan only if they are entered in something there (when the meet lists entries) and haven\'t said they can\'t come. '
           + 'RSVPs, availability, day notes, health and body marks are always the athlete\'s own. Athletes join with their own account, so to add someone use invite_athlete and send them the link. Confirm before deleting anything. Never pass one teammate\'s training or health to another. '
@@ -2076,8 +2079,13 @@ async function serveMcp(request, tools, call, key = '') {
     if (method === 'resources/templates/list') return ok({ resourceTemplates: [] });
     if (method === 'logging/setLevel') return ok({});
     if (method === 'tools/call') {
+      if (note) return null;
+      if (!call) return ok({
+        isError: true, content: [{ type: 'text', text: 'Connect your Kestrel account to continue.' }],
+        _meta: { 'mcp/www_authenticate': [authChallenge] },
+      });
       const tool = tools.find((t) => t.name === params?.name);
-      if (!tool) return note ? null : rpcError(id, -32602, `Unknown tool: ${params?.name}`);
+      if (!tool) return rpcError(id, -32602, `Unknown tool: ${params?.name}`);
       const args = params?.arguments ?? {};
       const bad = checkArgs(tool.inputSchema, args);
       if (bad) return ok({ content: [{ type: 'text', text: `Invalid arguments: ${bad}.` }], isError: true });
@@ -2105,6 +2113,34 @@ async function serveMcp(request, tools, call, key = '') {
   }
   const out = await one(rpc);
   return out ? json(out, out.error?.code === -32600 ? 400 : 200) : new Response(null, { status: 202 });
+}
+
+const KESTREL_TOOLS = [...WATCH_TOOLS, ...PLAN_TOOLS, ...COACH_TOOLS, ...TEAM_TOOLS, ...SCHEDULE_TOOLS, ...SHOE_TOOLS];
+const OPENAI_TOOLS = KESTREL_TOOLS.filter((tool) => tool.name !== 'connect_watch').map((tool) => {
+  const securitySchemes = [{ type: 'oauth2', scopes: [OPENAI_SCOPE] }];
+  return {
+    ...tool,
+    securitySchemes,
+    _meta: { ...tool._meta, securitySchemes },
+    annotations: {
+      ...tool.annotations,
+      destructiveHint: !readOnlyTool(tool.name) && !/^(add_shoe|create_event|create_post|invite_athlete|sync_watch)$/.test(tool.name),
+      openWorldHint: tool.name === 'sync_watch',
+    },
+  };
+});
+
+function coachCaller(env, person, origin) {
+  if (!person) return null;
+  const db = env.DB;
+  return (name, args) => {
+    if (WATCH_TOOLS.some((t) => t.name === name)) return callWatchTool(env, person, name, args);
+    if (PLAN_TOOLS.some((t) => t.name === name)) return callPlanTool(db, person, name, args);
+    if (TEAM_TOOLS.some((t) => t.name === name)) return callTeamTool(db, person, name, args);
+    if (SCHEDULE_TOOLS.some((t) => t.name === name)) return callScheduleTool(db, person, name, args, origin);
+    if (SHOE_TOOLS.some((t) => t.name === name)) return callShoeTool(db, person, name, args);
+    return callCoachTool(db, person, name, args);
+  };
 }
 
 // ------------------------------------------------------------------ router
@@ -2142,6 +2178,18 @@ async function route(request, env, url) {
     const { results } = await db.prepare('SELECT date, title, time, end_time, description, type, kind, location FROM events WHERE team_id = ? AND date >= ? ORDER BY date, time').bind(team.id, addDays(todayInTz(), -120)).all();
     return json({ team: { name: team.name, school: team.school }, today: todayInTz(), events: results.map((e) => ({ date: e.date, title: e.title, time: e.time || '', endTime: e.end_time || '', desc: e.description || '', type: e.type, kind: e.kind || '', location: e.location || '' })) }, 200, { 'X-Robots-Tag': 'noindex', 'Cache-Control': 'no-store' });
   }
+  if (path === OPENAI_MCP) {
+    const allow = { Allow: 'POST, OPTIONS' };
+    if (method === 'OPTIONS') return new Response(null, { status: 204, headers: allow });
+    const authorization = request.headers.get('Authorization');
+    const personId = await openaiPerson(db, url, authorization);
+    if (!personId && (authorization || method === 'GET')) {
+      return json({ error: 'Connect your Kestrel account to continue.' }, 401, { 'WWW-Authenticate': openaiChallenge(url, !!authorization) });
+    }
+    if (method !== 'POST') return new Response(null, { status: 405, headers: allow });
+    const person = personId ? await loadPerson(db, personId) : null;
+    return serveMcp(request, OPENAI_TOOLS, coachCaller(env, person, url.origin), person ? `openai:${person.id}` : undefined, openaiChallenge(url, true));
+  }
   const mcp = path.match(/^\/mcp\/coach\/([a-f0-9]{20,64})$/);
   if (mcp) {
     if (method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...CORS, 'Access-Control-Allow-Headers': 'Content-Type, Mcp-Protocol-Version, Mcp-Session-Id' } });
@@ -2149,12 +2197,7 @@ async function route(request, env, url) {
     const person = await personForToken(db, mcp[1]);
     // 404, not 401: a 401 makes connectors go looking for an OAuth sign-in service, which this link does not use.
     if (!person) return json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unknown Kestrel AI link. Make a new one in Kestrel > You > Settings.' } }, 404);
-    return await serveMcp(request, [...WATCH_TOOLS, ...PLAN_TOOLS, ...COACH_TOOLS, ...TEAM_TOOLS, ...SCHEDULE_TOOLS, ...SHOE_TOOLS], (name, args) =>
-      (WATCH_TOOLS.some((t) => t.name === name) ? callWatchTool(env, person, name, args)
-        : PLAN_TOOLS.some((t) => t.name === name) ? callPlanTool(db, person, name, args)
-        : TEAM_TOOLS.some((t) => t.name === name) ? callTeamTool(db, person, name, args)
-          : SCHEDULE_TOOLS.some((t) => t.name === name) ? callScheduleTool(db, person, name, args, url.origin)
-            : SHOE_TOOLS.some((t) => t.name === name) ? callShoeTool(db, person, name, args) : callCoachTool(db, person, name, args)), mcp[1]);
+    return await serveMcp(request, KESTREL_TOOLS, coachCaller(env, person, url.origin), mcp[1]);
   }
 
   // ---- Kestrel Lab: public reads, downloads and the developer API
@@ -2233,6 +2276,17 @@ async function route(request, env, url) {
     return json({ fields: out });
   }
   if (!me.age_ok) throw new Forbidden('Finish setting up your profile first.');
+
+  if (path === '/api/coach/openai/consent' && method === 'POST') {
+    return openaiConsent(db, url, me.id, (await readJson(request)) || {});
+  }
+  if (path === '/api/coach/openai') {
+    if (method === 'GET') return json({ connected: !!(await openaiConnections(db, me.id)) });
+    if (method === 'DELETE') {
+      await disconnectOpenai(db, me.id);
+      return json({ connected: false });
+    }
+  }
 
   // A training plan built with Kestrel AI for yourself (used when you have no team plan, or instead of it).
   if (path === '/api/me/plan') {
@@ -2929,17 +2983,19 @@ export default {
       ctx.waitUntil(syncDue(env).catch((err) => console.error('intervals sync failed', err)));
       // A daily Fitness State snapshot for athletes who have not opened the app (see calibration.js).
       ctx.waitUntil(snapshotDue(env, todayInTz(), recomputeFitness).catch((err) => console.error('fitness snapshot failed', err)));
+      ctx.waitUntil(expireOpenai(env.DB).catch((err) => console.error('connector cleanup failed', err)));
     }
   },
 
   async fetch(request, env) {
     const url = new URL(request.url);
-    // The Kestrel AI link is the login: there is no OAuth. Say so plainly when a connector probes for it.
-    if (url.pathname.startsWith('/.well-known/')) return json({ error: 'Kestrel AI uses a private link, not OAuth.' }, 404);
-    if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/mcp/')) return env.ASSETS.fetch(request);
+    if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/mcp/') && !url.pathname.startsWith('/.well-known/')) return env.ASSETS.fetch(request);
     // Strava sends the runner's browser back here with no sign-in header; the state it carries says who it is.
     if (url.pathname === '/api/strava/callback') return stravaCallback(env, url);
     try {
+      const oauth = openaiOAuth(request, env, url);
+      if (oauth) return await oauth;
+      if (url.pathname.startsWith('/.well-known/')) return json({ error: 'Not found.' }, 404);
       return await route(request, env, url);
     } catch (err) {
       const cors = url.pathname.startsWith('/api/v1/') ? CORS : {};
