@@ -28,7 +28,7 @@
   const $id = (id)=> document.getElementById(id);
   const esc = (s)=> escapeHtml(String(s ?? ''));
   // A tap you can feel where the phone allows it (Android; iOS browsers have no vibration API).
-  const buzz = (p)=>{ try{ navigator.vibrate?.(p); }catch(e){} };
+  const buzz = (p)=>{ try{ window.kMotion?.haptic ? window.kMotion.haptic(p) : navigator.vibrate?.(p); }catch(e){} };
   const live = ()=> R.state === 'recording' || R.state === 'paused';
 
   // ---------- persistence (a refresh or crash shouldn't lose a run)
@@ -303,8 +303,8 @@
         <div class="rec-read"><div class="rec-eb">${sm.date.toLocaleDateString(undefined, { weekday:'long', month:'short', day:'numeric' })} · Run</div>
           <div class="rec-big">${miles(sm.dist)}</div><span class="rec-unit">miles</span>
           <div class="rec-stats"><div><b>${clock(sm.sec)}</b><span>Time</span></div><div><b>${pace(sm.dist, sm.sec)}</b><span>Pace /mi</span></div><div><b>${sm.splits.length}</b><span>Splits</span></div></div></div>
-        <div class="card rec-card">${mapSvg(true)}${splitsHtml(sm.splits)}</div>
-        <div class="card rec-card"><h3 class="rec-h rec-h0">How hard was it?</h3>
+        <div class="card rec-card rec-mapcard">${mapSvg(true)}${splitsHtml(sm.splits)}</div>
+        <div class="card rec-card rec-effortcard"><h3 class="rec-h rec-h0">How hard was it?</h3>
           <div class="rec-effort" role="group" aria-label="Effort, 1 to 10">${Array.from({ length:10 }, (_, i)=> `<button type="button" data-e="${i + 1}" aria-pressed="${R.effort === i + 1}">${i + 1}</button>`).join('')}</div>
           <label class="rec-field"><span>Notes</span><textarea id="recNote" rows="2" maxlength="500" placeholder="How it went, the route, the weather"></textarea></label></div>
         <div class="rec-actions"><button type="button" class="neutral" id="recDiscard">Discard</button><button type="button" class="neutral" id="recGpx">GPX</button><button type="button" class="pri" id="recSave">Save run</button></div></div>`;
@@ -323,7 +323,7 @@
       <p class="rec-help" id="recGpsHelp" hidden></p>
       <div class="rec-read" aria-live="off"><div class="rec-big" id="recDist">0.00</div><span class="rec-unit">miles</span>
         <div class="rec-stats"><div><b id="recTime">0:00</b><span>Time</span></div><div><b id="recPace">–:––</b><span>Pace /mi</span></div><div><b id="recAvg">–:––</b><span>Avg /mi</span></div></div></div>
-      <div class="card rec-card">${mapSvg(false)}${splitsHtml(R.splits)}</div>
+      <div class="card rec-card rec-mapcard">${mapSvg(false)}${splitsHtml(R.splits)}</div>
       <p class="rec-note">${paused ? 'Paused. The clock and distance are stopped.' : 'Keep this screen open: locking the phone can stop GPS in the browser.'}</p>
       <div class="rec-actions">${paused ? '<button type="button" class="inv" id="recResume">Resume</button>' : '<button type="button" class="neutral" id="recPause">Pause</button>'}<button type="button" class="pri rec-hold" id="recFinish" aria-label="Finish the run (press and hold)"><span>Hold to finish</span></button></div></div>`;
     if($id('recPause')) $id('recPause').onclick = pause;

@@ -612,6 +612,15 @@ export async function restampPlanned(db, person, from, to = from, today = todayI
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
   return stmts.length;
 }
+// Many athletes at once (a team plan edit reaches everyone on it). One athlete's failure doesn't stop the rest: a stale
+// verdict is not worth failing the save that caused it.
+export async function restampMany(db, ids, from, to = from, today = todayInTz()) {
+  let n = 0;
+  for (const id of ids) {
+    try { n += await restampPlanned(db, id, from, to, today); } catch (e) { console.error('restamp', id, e?.message || e); }
+  }
+  return n;
+}
 
 // Runs labeled before the pace check (every lapped run used to come out a "workout"): run the check again on
 // everything the runner hasn't tagged, rescore what changes, and clear the "intervals"/"threshold" day types the

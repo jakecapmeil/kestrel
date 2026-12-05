@@ -87,5 +87,38 @@
     });
   }
 
-  window.kMotion = { at, seg, tabs, count };
+  // A buzz for the big moments (start, pause, finish, a mile split, a switch flipped). Android has navigator.vibrate.
+  // Safari on iPhone has none, but iOS 18 ticks the Taptic Engine when a native switch (<input type=checkbox switch>) is
+  // toggled through its label, so a hidden one stands in: one tick per pulse of the pattern. The first tick happens
+  // inside the tap that asked for it (iOS only answers those); later pulses are best effort.
+  const iOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let hx = null;
+  function tick(){
+    if(!hx){
+      hx = document.createElement('label');
+      hx.setAttribute('aria-hidden', 'true');
+      hx.style.cssText = 'position:fixed;left:-200px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;';
+      const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1;
+      // Its clicks and change stay here: an open menu's outside-click handler must not see them.
+      for(const el of [hx, i]) for(const ev of ['click', 'change', 'input']) el.addEventListener(ev, (e)=> e.stopPropagation());
+      hx.append(i); document.body.append(hx);
+    }
+    const f = document.activeElement;
+    hx.click();
+    if(f && f !== document.activeElement) f.focus?.({ preventScroll:true });
+  }
+  function haptic(p = 10){
+    // Browsers refuse (and log) a buzz before the person has touched the page at all.
+    if(navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+    if(typeof navigator.vibrate === 'function'){ try { navigator.vibrate(p); } catch {} return; }
+    if(!iOS || !document.body) return;
+    const seq = Array.isArray(p) ? p : [p];
+    tick();
+    let t = 0;
+    for(let k = 2; k < seq.length; k += 2){ t += (seq[k - 2] || 0) + (seq[k - 1] || 0); setTimeout(tick, t); }
+  }
+  // Switches answer with a tick when flipped by hand.
+  document.addEventListener('change', (e)=>{ if(e.isTrusted && e.target?.matches?.('input.k-sw')) haptic(8); });
+
+  window.kMotion = { at, seg, tabs, count, haptic };
 })();

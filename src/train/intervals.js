@@ -20,6 +20,7 @@ import { VC_RE } from './conditions.js';
 import { courseAt } from './courses.js';
 import { vo2rFor, withPlans } from './coach.js';
 import { splitsFromFile } from './fitlaps.js';
+import { refreshDayLine } from './dayline.js';
 import { pushRecent } from '../strava.js';
 import { looksLikeTrack, snap100, trackMilesFromMeters, TRACK_MILE_M } from './workouts.js';
 
@@ -474,6 +475,10 @@ async function importRange(env, person, key, { oldest, newest, ai: useAi, lapBud
     metrics: metricsOf(r.a),
     summary: reportById.get(String(r.a.id)) || '',
   }));
+  // Days that already had runs before this sync: their line has to cover those runs too (below).
+  const freshDates = [...new Set(runs.map((r) => r.date))].sort();
+  const hadRuns = new Set(freshDates.length ? (await db.prepare(`SELECT DISTINCT date FROM workouts WHERE person_id = ? AND date IN (${freshDates.map(() => '?').join(',')})`)
+    .bind(person.id, ...freshDates).all()).results.map((r) => r.date) : []);
   let imported = 0;
   const finalCat = new Map(); // after logWorkouts' pace check
   for (let i = 0; i < rows.length; i += 60) {
@@ -511,6 +516,12 @@ async function importRange(env, person, key, { oldest, newest, ai: useAi, lapBud
   }
   for (const d of ai?.days || []) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(d?.date || '') && d.line) await saveDay(db, person.id, d.date, { day_line: d.line });
+  }
+  // The lines above (and any written before) only saw this sync's runs. A day that also has runs from an earlier sync
+  // gets its line again from every run on it, so the warm-up synced this morning isn't the whole story of the workout
+  // that came in tonight. Never fails the sync.
+  for (const date of freshDates.filter((d) => hadRuns.has(d))) {
+    try { await refreshDayLine(db, person.id, date); } catch (err) { console.error('day line', person.id, date, String(err)); }
   }
   return { imported, checked: usable.length, total: all.length, skipped_strava: skippedStrava, ai: !!ai, ai_note: aiNote || undefined, summaries: counts || undefined };
 }

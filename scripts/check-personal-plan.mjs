@@ -4,8 +4,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { PLANS } from '../src/train/plans.js';
-import { loadPerson, addDays } from '../src/train/coach.js';
-import { planWeek, applyPlanChange, resetPlanDay } from '../src/train/kai.js';
+import { loadPerson, addDays, restampMany } from '../src/train/coach.js';
+import { planWeek, applyPlanChange, resetPlanDay, setRank } from '../src/train/kai.js';
 import {
   generateWeek, renderSession, cleanSession, sessionMiles, savePlanWeeks, cleanWeek, blockWeeks, clearPlanWeek, planWeeksView,
   setPhase, phasesOf, phaseView, phaseAt, actualReference, PlanRefusal, PlanError, racingDays,
@@ -318,6 +318,37 @@ const save = (weeks, opts = {}) => savePlanWeeks(db, jake, 'jake', weeks.map((w)
   eq(q('SELECT data FROM team_plans')[0].data, teamPlanBefore, 'the team plan is untouched');
   eq(q("SELECT COUNT(*) AS n FROM athlete_plan_weeks WHERE athlete_id != 'jake'")[0].n, 0, 'no week overrides for anyone else');
   eq(q("SELECT COUNT(*) AS n FROM athlete_plan_days WHERE athlete_id != 'jake'")[0].n, 0, 'no day overrides for anyone else');
+}
+
+// ---- 10. a team plan edit or a level change re-grades the runs it affects, and only those
+{
+  const stampOf = (id) => q('SELECT planned_type, planned_miles FROM workouts WHERE strava_id = ?', id)[0];
+  const miaNow = await loadPerson(db, 'mia');
+  const day = (await planWeek(db, miaNow, TODAY, TODAY, null)).days[0];
+  const yday = addDays(TODAY, -1);
+  for (const [id, date] of [['tp_today', TODAY], ['tp_before', yday]]) {
+    sql.prepare("INSERT INTO workouts (id, person_id, strava_id, date, name, sport, category, distance_mi, moving_sec, planned_type, planned_miles, plan_score, created_at, updated_at) VALUES (?, 'mia', ?, ?, 'Run', 'Run', 'easy', 4, 2000, ?, ?, 50, ?, ?)")
+      .run(id, id, date, date === TODAY ? day.type : 'Long', date === TODAY ? day.miles : 8, now, now);
+  }
+  const edited = JSON.parse(teamPlanBefore);
+  edited[rank40].days.find((d) => d.day === 'Monday').cells.forEach((c) => { c.type = 'Easy'; c.miles = '4'; });
+  sql.prepare("UPDATE team_plans SET data = ? WHERE team_id = 't1'").run(JSON.stringify(edited));
+  await restampMany(db, ['mia'], TODAY, TODAY, TODAY);
+  eq([stampOf('tp_today').planned_type, stampOf('tp_today').planned_miles], ['Easy', 4], "a team plan edit re-grades this week's run");
+  eq(q("SELECT plan_score FROM workouts WHERE strava_id = 'tp_today'")[0].plan_score, 100, 'and it now matches');
+  sql.prepare("UPDATE team_plans SET data = ? WHERE team_id = 't1'").run(teamPlanBefore);
+  await restampMany(db, ['mia'], TODAY, TODAY, TODAY);
+  eq([stampOf('tp_today').planned_type, stampOf('tp_today').planned_miles], [day.type, day.miles], 'putting the plan back restores it');
+  // A level change starts today: today's run follows the new level; yesterday's keeps the old stamp.
+  const lighter = Number(Object.keys(PLANS).find((r) => PLANS[r].weeks[0].miles < 40 && PLANS[r].days[0].cells[0].miles !== PLANS[rank40].days[0].cells[0].miles) || rank40 - 1);
+  await setRank(db, await loadPerson(db, 'mia'), lighter, 'test', 'captain', TODAY);
+  const want = (await planWeek(db, await loadPerson(db, 'mia'), TODAY, TODAY, null)).days[0];
+  eq([stampOf('tp_today').planned_type, stampOf('tp_today').planned_miles], [want.type, want.miles], "a level change re-grades today's run");
+  eq([stampOf('tp_before').planned_type, stampOf('tp_before').planned_miles], ['Long', 8], "yesterday's run keeps its stamp");
+  ok(want.miles !== day.miles || want.type !== day.type, `the lighter level differs today (${day.type} ${day.miles} -> ${want.type} ${want.miles})`);
+  sql.prepare("UPDATE people SET plan_rank = ? WHERE id = 'mia'").run(rank40);
+  sql.prepare("DELETE FROM workouts WHERE strava_id IN ('tp_today', 'tp_before')").run();
+  sql.prepare("DELETE FROM level_changes WHERE person_id = 'mia'").run();
 }
 
 console.log(failed ? `personal plan: ${failed} failed, ${passed} passed` : `personal plan: ${passed} checks passed`);
