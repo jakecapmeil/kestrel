@@ -2,7 +2,7 @@
 // (train/gemini.js). Real SQL on an in-memory SQLite, a scripted fetch for the providers. Run: node scripts/check-ai.mjs
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { accountAi, setChoice, saveProvider, removeProvider, modelFor, decryptKey, AiConfigError } from '../src/train/aiconfig.js';
+import { accountAi, setChoice, setChatModel, saveProvider, removeProvider, modelFor, decryptKey, AiConfigError } from '../src/train/aiconfig.js';
 import { askCoach, reportSessions, askFood, testOwn, AiError } from '../src/train/gemini.js';
 import { modelList, CURATED } from '../src/train/aimodels.js';
 
@@ -36,6 +36,8 @@ globalThis.fetch = async (url, init = {}) => {
   const body = init.body ? JSON.parse(init.body) : null;
   calls.push({ url: String(url), headers: init.headers || {}, body });
   const r = script(String(url), body, init) || { status: 500, body: {} };
+  // A provider that never answers: only the call's own time limit ends it.
+  if (r.hang) return await new Promise((_, no) => { init.signal?.addEventListener('abort', () => no(init.signal.reason)); });
   return new Response(JSON.stringify(r.body), { status: r.status ?? 200, headers: { 'Content-Type': 'application/json' } });
 };
 const geminiOk = (obj) => ({ status: 200, body: { candidates: [{ content: { parts: [{ text: typeof obj === 'string' ? obj : JSON.stringify(obj) }] }, finishReason: 'STOP' }] } });
@@ -162,7 +164,8 @@ ok(usage(person.id) === before + 1, 'that answer costs one free call');
 // nothing works: the error says so, and costs nothing
 const before2 = usage(person.id);
 script = () => ({ status: 403, body: {} });
-const msg2 = await rejects(() => ask(person, { ...env, AI: { run: async () => { throw new Error('down'); } } }), /The AI request failed \(/, 'a total failure names what failed');
+const msg2 = await rejects(() => ask(person, { ...env, AI: { run: async () => { throw new Error('down'); } } }), /Kestrel AI couldn’t answer/, 'a total failure says Kestrel AI couldn’t answer');
+ok(!/gemini|llama|workers/i.test(msg2), `a failure never names the model behind Kestrel (${msg2})`);
 ok(usage(person.id) === before2, 'a failed call is not charged');
 
 // the daily cap: counted per person, on success only, AI_DAILY_LIMIT honoured
@@ -182,7 +185,7 @@ ok(await reportSessions({ ...capEnv, GEMINI_API_KEY: '', AI: undefined }, db, { 
 
 // ---- model lists: a reviewed list with no key, the provider's live list with one
 ok((await modelList(env, 'anthropic')).models.map((m) => m.id).join() === CURATED.anthropic.map((m) => m.id).join(), 'no key: the reviewed Anthropic list');
-ok(CURATED.openai.some((m) => m.id === 'gpt-6-luna') && !JSON.stringify(CURATED).includes('gpt-4o'), 'the reviewed OpenAI list has no retiring gpt-4o models');
+ok(['gpt-6.2-sol', 'gpt-5.6-terra'].every((id) => CURATED.openai.some((m) => m.id === id)) && !JSON.stringify(CURATED).includes('gpt-4o'), 'the reviewed OpenAI list has GPT-6.2 Sol and GPT-5.6 Terra, and no retiring gpt-4o models');
 script = (url) => {
   if (url.startsWith('http://anthropic.test/v1/models')) return { status: 200, body: { data: [
     { id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', created_at: '2026-09-21T00:00:00Z', lifecycle: 'active', capabilities: { image_input: { supported: true } } },
@@ -202,7 +205,7 @@ script = (url) => {
 let ml = await modelList(env, 'anthropic', 'k1');
 ok(ml.live && ml.models.map((m) => m.id).join() === 'claude-sonnet-5-5,claude-opus-5-5,claude-sonnet-5', 'Anthropic: reviewed models the key can use first, retired ones dropped, newer extras after');
 ml = await modelList(env, 'openai', 'k1');
-ok(ml.models.map((m) => m.id).join() === 'gpt-6.1-terra,gpt-6-luna,gpt-5.6-sol', `OpenAI: chat models only, dated snapshots folded into their name (${ml.models.map((m) => m.id)})`);
+ok(ml.models.map((m) => m.id).join() === 'gpt-6.1-terra,gpt-5.6-sol,gpt-6-luna', `OpenAI: chat models only, dated snapshots folded into their name (${ml.models.map((m) => m.id)})`);
 ml = await modelList(env, 'gemini', 'k1');
 ok(ml.models.map((m) => m.id).join() === 'gemini-3.8-flash,gemini-3-flash-preview', `Gemini: generateContent chat models only (${ml.models.map((m) => m.id)})`);
 script = () => ({ status: 401, body: { error: { message: 'bad key' } } });
@@ -211,5 +214,36 @@ script = () => ({ status: 500, body: {} });
 ml = await modelList(env, 'anthropic', 'k1');
 ok(!ml.live && ml.models.length === CURATED.anthropic.length && ml.error, 'a provider outage falls back to the reviewed list');
 
+// ---- a provider that never answers: the job gives up at its time limit with a message, instead of waiting forever
+script = () => ({ hang: true });
+// AbortSignal.timeout's timer doesn't keep Node running; this does, until the checks finish.
+const keepAlive = setInterval(() => {}, 1000);
+let t0 = Date.now();
+const slow = await rejects(() => ask({ id: 'p_slow', settings: '{}' }, { ...env, AI_JOB_MS: '600', AI: undefined }), /took too long|couldn’t answer/, 'a hanging free model ends with a message');
+ok(Date.now() - t0 < 5000, `the hanging free model gave up in ${Date.now() - t0} ms`);
+await saveProvider(env, db, 'p_slow2', 'anthropic', { key: KEY });
+await setChoice(db, 'p_slow2', { provider: 'anthropic' });
+t0 = Date.now();
+await rejects(() => ask({ id: 'p_slow2', settings: '{}' }, { ...env, AI_JOB_MS: '600' }), /took too long/, 'a hanging own model ends with "took too long"');
+ok(Date.now() - t0 < 5000, `the hanging own model gave up in ${Date.now() - t0} ms`);
+
+// ---- the chat's own model per provider: the chat runs on it, summaries keep the provider's saved model
+await saveProvider(env, db, 'p_chat', 'openai', { model: 'gpt-6.1-terra', key: 'sk-openai-test-123456' });
+await setChoice(db, 'p_chat', { provider: 'openai' });
+await setChatModel(db, 'p_chat', 'openai', 'gpt-6.2-sol');
+let a2 = await accountAi(db, 'p_chat');
+ok(a2.chatModels.openai === 'gpt-6.2-sol' && a2.provider === 'openai', 'the chat model is saved on the account');
+ok((await modelFor(env, db, 'p_chat', 'chat')).model === 'gpt-6.2-sol', 'the chat runs on the model picked for it');
+ok((await modelFor(env, db, 'p_chat', 'summary')).model === 'gpt-6.1-terra', 'summaries keep the provider’s own model');
+await setChoice(db, 'p_chat', { provider: 'openai', tasks: { summary: 'kestrel' } });
+ok((await accountAi(db, 'p_chat')).chatModels.openai === 'gpt-6.2-sol', 'changing the job choice keeps the chat model');
+await setChatModel(db, 'p_chat', 'openai', 'gpt-6.1-terra');
+ok(!(await accountAi(db, 'p_chat')).chatModels.openai, 'picking the provider’s own model clears the chat pick');
+await setChatModel(db, 'p_chat', 'openai', 'gpt-5.6-terra');
+await rejects(() => setChatModel(db, 'p_chat', 'anthropic', 'claude-opus-5-5'), /API key first/, 'a provider without a key can’t be picked');
+await removeProvider(db, 'p_chat', 'openai');
+ok(!(await accountAi(db, 'p_chat')).chatModels.openai, 'removing a provider forgets its chat model');
+
+clearInterval(keepAlive);
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('AI checks passed');

@@ -1641,7 +1641,7 @@ function openPlanBuilder({ team, current, onSaved, replacesEdits }) {
   const d = dialog();
   d.classList.add('k-wide');
   d.innerHTML = html`<h2>${team ? 'Build the team training plan' : 'Build your training plan'}</h2>
-    <p class="k-small">${team ? 'Describe the season and refine it with Kestrel AI. The plan scales to every runner on the roster, so each athlete lands on the level that fits their fitness.' : 'Describe your goals and your week. Kestrel AI drafts a plan, you refine it, and your coach adapts it to how you feel.'} Powered by ${AI.describe(AI.forTask(K.ai, 'chat'))}. <a href="/?ai=add">Change</a></p>
+    <p class="k-small">${team ? 'Describe the season and refine it with Kestrel AI. The plan scales to every runner on the roster, so each athlete lands on the level that fits their fitness.' : 'Describe your goals and your week. Kestrel AI drafts a plan, you refine it, and your coach adapts it to how you feel.'}</p>
     <div class="k-builder">
       <div class="k-chat" id="kPbChat" aria-live="polite"></div>
       <div class="k-pbpreview" id="kPbPreview"></div>
@@ -1982,6 +1982,150 @@ window.kestrelScheduleAi = ({ places = [] } = {}) => {
   };
 };
 
+// ---------- A meet's events: paste the order of events or attach the meet file, check the list, save it in order.
+// A plain list ("10:30 AM Girls 1600m", one per line) is read right here; a file or a messy heat sheet goes to
+// Kestrel AI. Nothing is saved until the list is checked.
+const MEET_TIME_RE = /(\d{1,2}:\d{2}\s*(?:[ap]\.?\s?m\.?)?|\d{1,2}\s*[ap]\.?\s?m\.?)/i;
+function parseMeetList(text) {
+  const out = [];
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    let line = raw.replace(/\t+/g, '  ').trim();
+    if (!line) continue;
+    // Event numbers: "Event 3:", "#3", "3.", "3)", "3 -", "3," and a bare "3 " before a word.
+    // The first rule that fits is the only one applied, so the hour of a time ("9:00") is never taken for a number.
+    for (const re of [/^(?:event|evt|ev)\s*#?\s*\d+[a-z]?\b\s*(?:[.),\-]|:(?!\d))?\s*/i, /^#\s*\d+[a-z]?\s*(?:[.),\-]|:(?!\d))?\s*/, /^\d{1,3}[a-z]?\s*(?:[.),\-]|:(?!\d))\s*/i, /^\d{1,3}\s+(?=[a-z])/i]) {
+      if (re.test(line)) { line = line.replace(re, ''); break; }
+    }
+    let time = '';
+    let m = line.match(new RegExp(`^${MEET_TIME_RE.source}\\s*[-–—|,:]?\\s*`, 'i'));
+    if (m && m[0].length < line.length) { time = m[1]; line = line.slice(m[0].length); }
+    else {
+      m = line.match(new RegExp(`\\s*[-–—|,@]?\\s*${MEET_TIME_RE.source}$`, 'i'));
+      if (m && m.index > 0) { time = m[1]; line = line.slice(0, m.index); }
+    }
+    const name = line.replace(/^[-–—|,:.\s]+|[-–—|,:.\s]+$/g, '').replace(/\s+/g, ' ').slice(0, 60);
+    if (!name || /^(time|times|event|events|order of events|schedule|running order)$/i.test(name)) continue;
+    if (!out.some((x) => x.name.toLowerCase() === name.toLowerCase())) out.push({ name, time: time.trim() });
+  }
+  return out;
+}
+async function meetEventsAsk(meetId, text, documents) {
+  const body = JSON.stringify({ eventId: meetId, text, documents });
+  const ai = AI.forTask(K.ai, 'chat');
+  if (AI.onServer(ai)) return await api('/api/meets/read', { method: 'POST', body });
+  const chat = await api('/api/meets/read/prompt', { method: 'POST', body });
+  const system = `${chat.system}\n\nReply with ONLY a JSON object (no prose around it) matching this JSON Schema.\n${JSON.stringify(chat.schema)}`;
+  const obj = parseLoose(await AI.complete(ai, system, [{ role: 'user', content: chat.prompt }])) || {};
+  return { answer: typeof obj.answer === 'string' ? obj.answer : '', events: (Array.isArray(obj.events) ? obj.events : []).map((x) => ({ name: String(x?.name || '').trim().slice(0, 60), time: String(x?.time || '').trim().slice(0, 20) })).filter((x) => x.name) };
+}
+window.kestrelMeetParse = parseMeetList;
+window.kestrelMeetUpload = ({ meet, onSaved }) => {
+  const had = meet.races || [];
+  const st = { docs: [], rows: null, busy: false, mode: had.length ? 'replace' : 'add', note: '' };
+  const d = dialog();
+  d.classList.add('k-wide');
+  d.innerHTML = html`<h2>Events at ${meet.title}</h2>
+    <p class="k-small">Paste the meet’s order of events, one per line, with start times if you have them (like “10:30 AM Girls 1600m”). Or attach the meet’s info packet, time schedule or heat sheet (PDF, Word, Excel, CSV or text) and Kestrel AI reads it. You check the list before it’s saved.</p>
+    <textarea class="k-input" id="kMeText" rows="6" maxlength="6000" placeholder="9:00 AM  Boys 4x800 relay&#10;9:20 AM  Girls 4x800 relay&#10;9:40 AM  Girls 100m hurdles&#10;…"></textarea>
+    <div class="k-drop" id="kMeDrop"><input type="file" id="kMeFile" multiple hidden accept=".txt,.md,.csv,.tsv,.pdf,.docx,.xlsx,.xls">
+      <button class="k-btn small" type="button" id="kMeAttach">Attach the meet file</button><span class="k-small" id="kMeDocs">No file attached.</span></div>
+    <div class="k-row"><button class="k-btn primary" type="button" id="kMeRead">Read the events</button><button class="k-btn" type="button" id="kMeAi">Read with Kestrel AI</button><button class="k-btn" type="button" id="kMeClose">Close</button></div>
+    <p class="k-small" id="kMeMsg" role="status" aria-live="polite"></p>
+    <div id="kMeFound"></div>`.s;
+  d.showModal();
+  $('kMeClose').onclick = () => d.close();
+  const msg = (t) => { $('kMeMsg').textContent = t; };
+  const lostEntries = () => {
+    if (st.mode !== 'replace' || !st.rows) return [];
+    const keep = new Set(st.rows.map((r) => r.name.trim().toLowerCase()));
+    return had.filter((r) => r.entries.length && !keep.has(r.name.toLowerCase()));
+  };
+  const paint = () => {
+    $('kMeDocs').textContent = st.docs.length ? st.docs.map((x) => x.name + (x.truncated ? ' (first part only)' : '')).join(', ') : 'No file attached.';
+    $('kMeRead').disabled = $('kMeAi').disabled = st.busy;
+    const box = $('kMeFound');
+    if (!st.rows) { box.innerHTML = ''; return; }
+    const n = st.rows.length, lost = lostEntries();
+    box.innerHTML = html`<h3>${n} event${n === 1 ? '' : 's'}, in order</h3>
+      ${st.note ? html`<p class="k-small">${st.note}</p>` : ''}
+      <p class="k-small">Fix any name or time, move events into running order, and take out anything that isn’t an event.</p>
+      <div class="k-meetrows">${st.rows.map((r, i) => html`<div class="k-meetrow">
+        <span class="n">${i + 1}</span>
+        <input class="k-input t" data-t="${i}" value="${r.time}" placeholder="Time" maxlength="20" aria-label="Start time of event ${i + 1}">
+        <input class="k-input nm" data-n="${i}" value="${r.name}" maxlength="60" aria-label="Event ${i + 1}">
+        <button type="button" data-up="${i}" aria-label="Move earlier" ${i === 0 ? 'disabled' : ''}>↑</button>
+        <button type="button" data-dn="${i}" aria-label="Move later" ${i === n - 1 ? 'disabled' : ''}>↓</button>
+        <button type="button" data-rm="${i}" aria-label="Take out">×</button></div>`)}</div>
+      <button class="k-btn small" type="button" id="kMeRow">Add a line</button>
+      ${had.length ? html`<div class="k-share" role="radiogroup" aria-label="What to do with the events already listed">
+        <label class="k-shareopt ${st.mode === 'replace' ? 'on' : ''}"><input type="radio" name="kMeMode" value="replace" ${st.mode === 'replace' ? 'checked' : ''}><span><b>Replace the ${had.length} listed now</b><small>Events with the same name keep who’s entered.</small></span></label>
+        <label class="k-shareopt ${st.mode === 'add' ? 'on' : ''}"><input type="radio" name="kMeMode" value="add" ${st.mode === 'add' ? 'checked' : ''}><span><b>Add after them</b><small>Names already listed are skipped.</small></span></label></div>` : ''}
+      ${lost.length ? html`<p class="k-small"><b>Heads up:</b> ${lost.map((r) => r.name).join(', ')} ${lost.length === 1 ? 'isn’t' : 'aren’t'} in the new list, so ${lost.reduce((a, r) => a + r.entries.length, 0)} entr${lost.reduce((a, r) => a + r.entries.length, 0) === 1 ? 'y goes' : 'ies go'} with ${lost.length === 1 ? 'it' : 'them'}.</p>` : ''}
+      <div class="k-row"><button class="k-btn primary" type="button" id="kMeSave" ${n ? '' : 'disabled'}>Save ${n} event${n === 1 ? '' : 's'}</button></div>`.s;
+    box.querySelectorAll('[data-t]').forEach((x) => { x.oninput = () => { st.rows[+x.dataset.t].time = x.value; }; });
+    box.querySelectorAll('[data-n]').forEach((x) => { x.oninput = () => { st.rows[+x.dataset.n].name = x.value; }; });
+    const swap = (i, j) => { [st.rows[i], st.rows[j]] = [st.rows[j], st.rows[i]]; paint(); };
+    box.querySelectorAll('[data-up]').forEach((b) => { b.onclick = () => swap(+b.dataset.up, +b.dataset.up - 1); });
+    box.querySelectorAll('[data-dn]').forEach((b) => { b.onclick = () => swap(+b.dataset.dn, +b.dataset.dn + 1); });
+    box.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => { st.rows.splice(+b.dataset.rm, 1); paint(); }; });
+    $('kMeRow').onclick = () => { st.rows.push({ name: '', time: '' }); paint(); box.querySelector(`[data-n="${st.rows.length - 1}"]`)?.focus(); };
+    box.querySelectorAll('input[name=kMeMode]').forEach((r) => { r.onchange = () => { st.mode = r.value; paint(); }; });
+    $('kMeSave').onclick = (e) => attempt(async () => {
+      const rows = st.rows.map((r) => ({ name: r.name.trim(), time: r.time.trim() })).filter((r) => r.name);
+      // An event already listed keeps its id (and its entries), whichever way the list is saved.
+      const byName = new Map(had.map((r) => [r.name.toLowerCase(), r]));
+      const fresh = rows.map((r) => { const o = byName.get(r.name.toLowerCase()); return o ? { id: o.id, name: r.name, time: r.time || o.time || '' } : r; });
+      const items = st.mode === 'add'
+        ? [...had.map((r) => ({ id: r.id, name: r.name, time: r.time || '' })), ...fresh.filter((r) => !r.id)]
+        : fresh;
+      const out = await api('/api/meets/events', { method: 'POST', body: JSON.stringify({ eventId: meet.id, events: items }) });
+      d.close();
+      toast(`Saved ${out.races.length} event${out.races.length === 1 ? '' : 's'} for ${meet.title}.`);
+      onSaved?.(out.races);
+    }, e.currentTarget);
+  };
+  paint();
+  const addFiles = async (files) => {
+    for (const f of files) {
+      if (st.docs.length >= 5) { msg('Up to 5 files at a time.'); break; }
+      if (f.size > 15 * 1024 * 1024) { msg(`${f.name} is over 15 MB.`); continue; }
+      msg(`Reading ${f.name}…`);
+      try {
+        const text = (await extractText(f)).replace(/\u0000/g, '').trim();
+        if (!text) throw new Error('no readable text (a scanned page or photo can’t be read yet; paste the list instead)');
+        st.docs.push({ name: f.name, text: text.slice(0, 30000), truncated: text.length > 30000 });
+        msg('');
+      } catch (err) { msg(`Could not read ${f.name}: ${err.message}`); }
+    }
+    paint();
+  };
+  $('kMeAttach').onclick = () => $('kMeFile').click();
+  $('kMeFile').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
+  const drop = $('kMeDrop');
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles([...e.dataTransfer.files]); };
+  const withAi = async () => {
+    const text = $('kMeText').value.trim();
+    if (!text && !st.docs.length) { msg('Paste the order of events or attach the meet file first.'); return; }
+    st.busy = true; msg('Kestrel AI is reading the events…'); paint();
+    try {
+      const out = await meetEventsAsk(meet.id, text, st.docs.map(({ name, text: t }) => ({ name, text: t })));
+      st.rows = out.events; st.note = out.answer || '';
+      msg(out.events.length ? '' : 'Kestrel AI found no events in that. Paste the list as lines instead.');
+    } catch (err) { msg(err.message); }
+    st.busy = false; paint();
+  };
+  $('kMeAi').onclick = withAi;
+  // A typed or pasted list is read here, at once. With a file attached, Kestrel AI reads it.
+  $('kMeRead').onclick = () => {
+    if (st.docs.length) return withAi();
+    const rows = parseMeetList($('kMeText').value);
+    if (!rows.length) { msg('Paste the order of events first, one event per line.'); return; }
+    st.rows = rows; st.note = ''; msg(''); paint();
+  };
+};
+
 function dialog() {
   let d = $('kDialog');
   if (!d) { d = document.createElement('dialog'); d.id = 'kDialog'; d.className = 'k-dialog'; document.body.appendChild(d); }
@@ -2062,7 +2206,8 @@ window.kestrelAiTask = (task) => {
   const here = !server && AI.usable(K.ai).includes(a.provider);
   return { provider: a.provider, own: here, serverOwn: !server && !here, label: free ? freeName() : AI.describe(a), vision: free ? !!K.cfg?.freeVision : server ? !!AI.PROVIDERS[a.provider].vision : true };
 };
-function freeName() { return `Kestrel free (${K.cfg?.freeModel || 'free model'})`; }
+// The free default is just Kestrel: what runs underneath it is never named to the athlete.
+function freeName() { return 'Kestrel'; }
 // Run summaries: the choice is kept on the account, so the server's sync writes them on the same model.
 async function putAi(path, method, body) {
   const acct = await api(path, { method, body: JSON.stringify(body) });
@@ -2110,7 +2255,7 @@ async function modelsFor(id, key = '') {
   if (!key) modelCache[id] = out;
   return out;
 }
-const shortName = (id) => (id === 'kestrel' ? 'Kestrel free' : AI.PROVIDERS[id].label.replace(/ \(.*\)$/, ''));
+const shortName = (id) => (id === 'kestrel' ? 'Kestrel' : AI.PROVIDERS[id].label.replace(/ \(.*\)$/, ''));
 // "Claude Sonnet 5.5" when the model is known, else "Anthropic · claude-x".
 function modelName(id) {
   if (id === 'kestrel') return freeName();
@@ -2156,7 +2301,7 @@ function renderAiCard(el) {
   el.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => openAddModel(b.dataset.edit); });
   el.querySelectorAll('[data-remove]').forEach((b) => { b.onclick = () => attempt(async () => {
     const id = b.dataset.remove;
-    if (!confirm(`Remove ${modelName(id)}?${AI.PROVIDERS[id].server ? ' Its saved key is deleted.' : ''} Anything using it goes back to Kestrel free.`)) return;
+    if (!confirm(`Remove ${modelName(id)}?${AI.PROVIDERS[id].server ? ' Its saved key is deleted.' : ''} Anything using it goes back to Kestrel.`)) return;
     if (AI.PROVIDERS[id].server) await putAi(`/api/me/ai/provider/${id}`, 'DELETE');
     else {
       const configs = { ...K.ai.configs };
@@ -2357,23 +2502,51 @@ window.kestrelRenderSettings = async () => {
   }
 };
 
-// The model picker above the chat: any model that can run, as one list. Picking one makes it the chat job's model.
-window.kestrelChatModel = () => modelName(AI.forTask(K.ai, 'chat').provider);
+// The model picker above the chat, the one place the app names the model behind Kestrel AI. One menu: Kestrel, then
+// each provider with a key saved, listing its models (Anthropic: Claude Opus, Sonnet…; OpenAI: GPT-6.2 Sol, GPT-5.6
+// Terra…), then local models. Picking one makes it the chat's model; summaries and food keep their own.
+const chatModelLabel = (id, model) => modelCache[id]?.models?.find((x) => x.id === model)?.label || model;
+window.kestrelChatModel = () => {
+  const id = AI.forTask(K.ai, 'chat').provider;
+  if (id === 'kestrel') return 'Kestrel';
+  if (!AI.PROVIDERS[id].server) return modelName(id);
+  return chatModelLabel(id, AI.chatModelOf(K.ai, id)) || shortName(id);
+};
 window.kestrelRenderPower = async (el) => {
   if (!el) return;
   const cur = AI.forTask(K.ai, 'chat').provider;
   const ids = AI.usable(K.ai);
-  el.innerHTML = html`<select class="k-input k-sm" id="kChatProv" aria-label="Model for Kestrel AI chat">${ids.map((id) => html`<option value="${id}" ${id === cur ? 'selected' : ''}>${id === 'kestrel' ? 'Kestrel free' : modelName(id)}</option>`)}</select>
+  const curModel = AI.PROVIDERS[cur]?.server ? AI.chatModelOf(K.ai, cur) : '';
+  const group = (id) => {
+    const picked = AI.chatModelOf(K.ai, id);
+    const list = [...(modelCache[id]?.models || [])];
+    // The model in use stays in the list even when the provider's list doesn't have it (or hasn't loaded yet).
+    if (picked && !list.some((m) => m.id === picked)) list.unshift({ id: picked, label: picked });
+    return html`<optgroup label="${shortName(id)}">${list.map((m) => html`<option value="${id}|${m.id}" ${id === cur && m.id === curModel ? 'selected' : ''}>${m.label}${m.note ? ` · ${m.note}` : ''}</option>`)}</optgroup>`;
+  };
+  const local = ids.filter((id) => id !== 'kestrel' && !AI.PROVIDERS[id].server);
+  el.innerHTML = html`<label class="k-small" for="kChatProv">Model</label><select class="k-input k-sm" id="kChatProv" aria-label="Model for Kestrel AI chat">
+      <option value="kestrel" ${cur === 'kestrel' ? 'selected' : ''}>Kestrel</option>
+      ${ids.filter((id) => AI.PROVIDERS[id].server).map(group)}
+      ${local.length ? html`<optgroup label="On this computer">${local.map((id) => html`<option value="${id}" ${id === cur ? 'selected' : ''}>${modelName(id)}</option>`)}</optgroup>` : ''}
+    </select>
     <button type="button" class="k-link" id="kChatAdd">Add model</button>
     ${AI.legacyKeys(K.ai).length ? html`<button class="k-link" type="button" data-movekeys>Move saved key to account</button>` : ''}`.s;
   wireMoveKeys(el, redrawAi);
   $('kChatAdd').onclick = () => openAddModel();
   $('kChatProv').onchange = (e) => attempt(async () => {
+    const [id, model] = e.target.value.split('|');
+    if (model) {
+      const acct = await api('/api/me/ai/chat-model', { method: 'PUT', body: JSON.stringify({ provider: id, model }) });
+      if (K.me) K.me.ai = acct;
+      syncAi();
+    }
     const tasks = { ...(K.ai.tasks || {}) };
-    if (e.target.value === K.ai.provider) delete tasks.chat; else tasks.chat = e.target.value;
+    if (id === K.ai.provider) delete tasks.chat; else tasks.chat = id;
     await chooseAi({ tasks });
     redrawAi();
-  });
+    toast(`Chat now uses ${window.kestrelChatModel()}.`);
+  }, e.target);
   ids.filter((id) => AI.PROVIDERS[id].server && !modelCache[id]).forEach((id) => modelsFor(id).then(() => { if (el.isConnected) window.kestrelRenderPower(el); }).catch(() => {}));
 };
 

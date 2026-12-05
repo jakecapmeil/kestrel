@@ -216,7 +216,7 @@
       <div class="k-notif-top"><img class="k-notif-app" src="/favicon.svg" alt="" width="22" height="22"><span class="k-notif-src">Kestrel AI</span><span class="k-notif-when">now</span>
         <button type="button" class="k-notif-x" data-r="no" aria-label="Not now">×</button></div>
       <b class="k-notif-t" id="kdReassessT">${r.splits ? 'Splits changed' : 'Run changed'}</b>
-      <p class="k-notif-b" id="kdReassessMsg" aria-live="polite">Have Kestrel AI reassess ${what} with your new ${r.splits ? 'splits' : 'numbers'}? It rewrites the report${n > 1 ? 's' : ''} using ${esc(r.label)}.</p>
+      <p class="k-notif-b" id="kdReassessMsg" aria-live="polite">Have Kestrel AI reassess ${what} with your new ${r.splits ? 'splits' : 'numbers'}? It rewrites the report${n > 1 ? 's' : ''} from the new numbers.</p>
       <div class="k-notif-btns"><button type="button" class="pri" data-r="go">Reassess</button><button type="button" data-r="no">Not now</button></div>`;
   }
   function popAway(el){
@@ -238,25 +238,50 @@
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   }
   function reassessNo(){ if(V.reassess?.busy) return; V.reassess = null; reassessPop(); }
+  // Reassessing shows its progress in the banner, then says it is done (or what went wrong) right there before the
+  // banner goes. Each session gets at most REASSESS_MS: past that the button comes back as Try again.
+  const REASSESS_MS = 90000;
   async function reassessGo(){
     const r = V.reassess, box = document.getElementById('kdReassess');
     if(!r || !box || r.busy) return;
     r.busy = true;
-    box.querySelectorAll('button').forEach((b)=> b.disabled = true);
-    box.querySelector('.pri').textContent = 'Reassessing…';
-    try{ for(const k of r.keys) await window.kestrelReassess(k); }
-    catch(e){
+    const btns = ()=> [...(document.getElementById('kdReassess')?.querySelectorAll('button') || [])];
+    const say = (t)=>{ const m = document.getElementById('kdReassessMsg'); if(m) m.textContent = t; };
+    const pri = ()=> document.getElementById('kdReassess')?.querySelector('.pri');
+    btns().forEach((b)=> b.disabled = true);
+    box.classList.add('busy');
+    let done = 0;
+    try{
+      for(const k of r.keys){
+        if(pri()) pri().textContent = r.keys.length > 1 ? `Reassessing ${done + 1} of ${r.keys.length}…` : 'Reassessing…';
+        let timer;
+        await Promise.race([
+          window.kestrelReassess(k),
+          new Promise((_, no)=>{ timer = setTimeout(()=> no(new Error('Kestrel AI is taking too long. Try again in a minute.')), REASSESS_MS); }),
+        ]).finally(()=> clearTimeout(timer));
+        done++;
+      }
+    }catch(e){
       r.busy = false;
-      box.querySelectorAll('button').forEach((b)=> b.disabled = false);
-      box.querySelector('.pri').textContent = 'Try again';
-      document.getElementById('kdReassessMsg').textContent = e.message || 'Kestrel AI couldn’t reassess it. Try again in a minute.';
+      box.classList.remove('busy');
+      // Sessions already redone stay redone; Try again does the rest.
+      if(done){ r.keys = r.keys.slice(done); delete V.cache['day:' + r.date]; }
+      btns().forEach((b)=> b.disabled = false);
+      if(pri()) pri().textContent = 'Try again';
+      say(e.message || 'Kestrel AI couldn’t reassess it. Try again in a minute.');
       return;
     }
-    V.reassess = null; delete V.cache['day:' + r.date];
-    reassessPop();
-    toast(r.keys.length > 1 ? 'Kestrel AI reassessed your sessions' : 'Kestrel AI reassessed your session');
-    // Only the page showing that day needs drawing again.
+    delete V.cache['day:' + r.date];
+    // Done: the banner says so, with the new report a tap away, then slides off by itself.
+    box.classList.remove('busy');
+    box.classList.add('done');
+    const t = document.getElementById('kdReassessT'); if(t) t.textContent = 'Reassessed';
+    say(r.keys.length > 1 ? `Kestrel AI rewrote the reports on these ${r.keys.length} sessions.` : 'Kestrel AI rewrote the report on this session.');
+    const row = box.querySelector('.k-notif-btns');
+    if(row) row.innerHTML = '<button type="button" class="pri" data-r="ok">Done</button>';
+    r.busy = false; r.done = true;
     if(topDate() === r.date) redraw();
+    setTimeout(()=>{ if(V.reassess === r){ V.reassess = null; reassessPop(); } }, 4000);
   }
   // Which session the page shows beside (or under) the day.
   const shownSession = (x)=> V.sessSel || (wide() || (x?.sessions || []).length === 1 ? document.querySelector('#pageV .ks')?.dataset.key : null);
@@ -461,7 +486,7 @@
   const mealNow = ()=>{ const h = new Date().getHours() + new Date().getMinutes() / 60; return h < 10.5 ? 'breakfast' : h < 14.5 ? 'lunch' : h >= 17 && h < 21.5 ? 'dinner' : 'snack'; };
   const snap = ()=> V.snap || (V.snap = { images:[], text:'', out:null, busy:false, err:'', meal: mealNow() });
   function snapHtml(d){
-    const st = snap(), ai = window.kestrelAiTask?.('food') || { label:'Kestrel free', vision:false };
+    const st = snap(), ai = window.kestrelAiTask?.('food') || { label:'Kestrel AI', vision:false };
     const meals = (d.meals || []).map(m=> `<option value="${m.key}" ${st.meal === m.key ? 'selected' : ''}>${esc(m.label)}</option>`).join('');
     const out = st.out ? snapResult(st.out) : '';
     return `<div class="kv-snap">
@@ -476,7 +501,7 @@
       <div class="kv-btns"><button type="button" class="pri" data-a="snapGo" ${st.busy ? 'disabled' : ''}>${st.busy ? 'Estimating…' : 'Estimate with Kestrel AI'}</button>${st.images.length || st.text || st.out ? '<button type="button" data-a="snapClear">Clear</button>' : ''}</div>
       ${st.err ? `<div class="kv-note">${esc(st.err)}</div>` : ''}
       ${out}
-      <p class="kv-hint kv-snap-foot">Runs on ${esc(ai.label)}. Estimates are rough, often 20-30% off: check them before adding.</p></div>`;
+      <p class="kv-hint kv-snap-foot">Kestrel AI’s estimates are rough, often 20-30% off: check them before adding.</p></div>`;
   }
   function snapResult(o){
     if(!o.items.length) return `<div class="kv-note">${esc(o.note || 'Nothing to add.')}</div>`;
@@ -665,37 +690,85 @@
   function meetSummary(e){
     const races = e.races || [];
     if(!races.length) return '';
-    const mine = races.filter(r=> r.entries.some(x=> x.personId === activePersonId)).map(r=> r.name);
-    const line = races.map(r=> `${esc(r.name)}${r.entries.length ? ': ' + r.entries.map(x=> esc(firstName(x.name))).join(', ') : ''}`).join(' · ');
+    const mine = races.filter(r=> r.entries.some(x=> x.personId === activePersonId)).map(r=> r.name + (r.time ? ` (${r.time})` : ''));
+    const entered = races.filter(r=> r.entries.length);
+    const line = entered.length
+      ? entered.map(r=> `${esc(r.name)}: ${r.entries.map(x=> esc(firstName(x.name))).join(', ')}`).join(' · ')
+      : `${races.length} event${races.length === 1 ? '' : 's'} listed${races[0].time ? `, first at ${esc(races[0].time)}` : ''}. Nobody entered yet.`;
     return `${mine.length ? `<span class="kv-meet-mine">You’re in: ${esc(mine.join(', '))}</span>` : ''}<span class="kv-meet-line">${line}</span>`;
   }
+  // The meet's order of events: number, start time, event and who from the team is in it. Editors upload the list,
+  // move events up and down, type start times and tap names to enter teammates. "By athlete" turns it around: each
+  // teammate's events, in the order they run.
   function meetPanel(e){
     const races = e.races || [], edit = canEditEv(e), team = (people || []).filter(p=> p.id && !String(p.id).startsWith('demo'));
-    const raceRow = (r)=>{
+    const view = V.meetView === 'people' && races.length ? 'people' : 'order';
+    const tabs = races.length ? `<div class="kv-chips kv-meet-tabs" role="group" aria-label="Show">${[['order', 'Order of events'], ['people', 'By athlete']].map(([v, l])=> `<button type="button" class="kv-chip ${view === v ? 'on' : ''}" aria-pressed="${view === v}" data-a="meetView" data-v="${v}">${l}</button>`).join('')}<button type="button" class="kv-link-sm" data-a="meetCopy" data-v="${e.id}">Copy list</button></div>` : '';
+    const tools = edit ? `<div class="kv-btns kv-meet-tools"><button type="button" class="pri" data-a="meetUpload" data-v="${e.id}">${races.length ? 'Upload a new list' : 'Upload the events'}</button></div>` : '';
+    const raceRow = (r, i)=>{
       const inIt = (id)=> r.entries.some(x=> x.personId === id);
+      const time = edit
+        ? `<input class="kv-meet-time" data-meet-time="${e.id}|${r.id}" value="${esc(r.time || '')}" placeholder="Time" maxlength="20" autocomplete="off" aria-label="Start time of ${esc(r.name)}">`
+        : r.time ? `<span class="kv-meet-t">${esc(r.time)}</span>` : '';
+      const move = edit ? `<span class="kv-meet-move"><button type="button" class="kv-x" data-a="meetMove" data-v="${e.id}|${r.id}|-1" aria-label="Move ${esc(r.name)} earlier" ${i === 0 ? 'disabled' : ''}>↑</button><button type="button" class="kv-x" data-a="meetMove" data-v="${e.id}|${r.id}|1" aria-label="Move ${esc(r.name)} later" ${i === races.length - 1 ? 'disabled' : ''}>↓</button><button type="button" class="kv-x" data-a="meetRmEv" data-v="${e.id}|${r.id}" aria-label="Remove ${esc(r.name)}">×</button></span>` : '';
       const who = edit
         ? `<div class="kv-chips" role="group" aria-label="Entered in ${esc(r.name)}">${team.map(p=> `<button type="button" class="kv-chip ${inIt(p.id) ? 'on' : ''}" aria-pressed="${inIt(p.id)}" data-a="meetEnter" data-v="${e.id}|${r.id}|${p.id}|${inIt(p.id) ? 0 : 1}">${esc(firstName(p.name))}</button>`).join('')}</div>`
         : `<div class="kv-meet-who">${r.entries.map(x=> esc(x.name)).join(', ') || '<span class="kv-hint">Nobody entered yet</span>'}</div>${own() ? `<button type="button" class="kv-link-sm" data-a="meetEnter" data-v="${e.id}|${r.id}|${activePersonId}|${inIt(activePersonId) ? 0 : 1}">${inIt(activePersonId) ? 'Withdraw me' : 'Enter me'}</button>` : ''}`;
-      return `<div class="kv-meet-race"><div class="kv-meet-rh"><b>${esc(r.name)}</b><small>${r.entries.length || 'none'} entered</small>${edit ? `<button type="button" class="kv-x" data-a="meetRmEv" data-v="${e.id}|${r.id}" aria-label="Remove ${esc(r.name)}">×</button>` : ''}</div>${who}</div>`;
+      return `<div class="kv-meet-race"><div class="kv-meet-rh"><span class="kv-meet-n" aria-label="Event ${i + 1}">${i + 1}</span>${time}<span class="kv-meet-nm"><b>${esc(r.name)}</b><small>${r.entries.length || 'none'} entered</small></span>${move}</div>${who}</div>`;
+    };
+    const byAthlete = ()=>{
+      const by = new Map();
+      races.forEach((r, i)=> r.entries.forEach((x)=>{
+        const p = by.get(x.personId) || { name:x.name, list:[] };
+        p.list.push(`${i + 1}. ${esc(r.name)}${r.time ? ` <small>${esc(r.time)}</small>` : ''}`);
+        by.set(x.personId, p);
+      }));
+      const rows = [...by.entries()].sort((a, b)=> a[1].name.localeCompare(b[1].name)).map(([pid, p])=> `<div class="kv-meet-race ${pid === activePersonId ? 'mine' : ''}"><div class="kv-meet-rh"><b>${esc(p.name)}</b><small>${p.list.length} event${p.list.length === 1 ? '' : 's'}</small></div><div class="kv-meet-who">${p.list.join(' · ')}</div></div>`);
+      const out = team.filter(p=> !by.has(p.id)).map(p=> esc(p.name));
+      return (rows.join('') || '<div class="kv-hint">Nobody is entered in anything yet.</div>') + (out.length ? `<div class="kv-meet-who"><b>Not entered:</b> ${out.join(', ')}</div>` : '');
     };
     const have = new Set(races.map(r=> r.name.toLowerCase()));
-    const add = edit ? `<form class="kv-meet-add" data-f="meetAddEv" data-v="${e.id}"><input class="k-input" name="names" placeholder="Add events, like 1600m, 800m" aria-label="Add events" autocomplete="off"><button type="submit" class="pri">Add</button></form>
+    const add = edit && view === 'order' ? `<form class="kv-meet-add" data-f="meetAddEv" data-v="${e.id}"><input class="k-input" name="names" placeholder="Add one event, like Girls 1600m" aria-label="Add an event" autocomplete="off"><button type="submit" class="pri">Add</button></form>
       <div class="kv-chips" role="group" aria-label="Common events">${MEET_SUGGEST.filter(n=> !have.has(n.toLowerCase())).map(n=> `<button type="button" class="kv-chip" data-a="meetSug" data-v="${e.id}|${esc(n)}">+ ${esc(n)}</button>`).join('')}</div>` : '';
-    return `<div class="kv-meet-panel">${races.length ? races.map(raceRow).join('') : `<div class="kv-hint">${edit ? 'No events listed yet. Add what is run at this meet, then tap names to enter teammates.' : 'The events at this meet aren’t listed yet. Whoever added it, a captain or the owner can add them.'}</div>`}${add}</div>`;
+    const empty = `<div class="kv-hint">${edit ? 'No events listed yet. Upload the meet’s order of events (paste it or attach the meet file), or add them one at a time. Then tap names to enter teammates.' : 'The events at this meet aren’t listed yet. Whoever added it, a captain or the owner can add them.'}</div>`;
+    const body = !races.length ? empty : view === 'people' ? byAthlete() : `<div class="kv-meet-list">${races.map(raceRow).join('')}</div>`;
+    return `<div class="kv-meet-panel">${tools}${tabs}${body}${add}</div>`;
   }
   const meetById = (id)=> Object.values(events).flat().find(x=> x.id === id);
-  async function setMeetEvents(id, names){
-    const r = await post('/api/meets/events', { eventId:id, events:names });
-    if(r.error) return toast(r.error);
+  // Every event as { id, name, time }: the server keeps an event (and its entries) by its id, renamed or moved.
+  const raceItems = (m)=> (m?.races || []).map(r=> ({ id:r.id, name:r.name, time:r.time || '' }));
+  async function setMeetEvents(id, items){
+    const r = await post('/api/meets/events', { eventId:id, events:items });
+    if(r.error){ toast(r.error); return redraw(); }
     const m = meetById(id); if(m) m.races = r.races;
     redraw();
   }
   ACT.meetOpen = (id)=>{ V.meetOpen = V.meetOpen === id ? null : id; redraw(); };
-  ACT.meetAddEv = (id, f)=>{ const m = meetById(id); const add = String(f.elements.names.value || '').split(/[,;\n]/).map(x=> x.trim()).filter(Boolean); if(add.length) setMeetEvents(id, [...(m?.races || []).map(r=> r.name), ...add]); };
-  ACT.meetSug = (v)=>{ const [id, name] = v.split('|'); const m = meetById(id); setMeetEvents(id, [...(m?.races || []).map(r=> r.name), name]); };
+  ACT.meetView = (v)=>{ V.meetView = v; redraw(); };
+  ACT.meetAddEv = (id, f)=>{ const m = meetById(id); const add = String(f.elements.names.value || '').split(/[,;\n]/).map(x=> x.trim()).filter(Boolean).map(name=> ({ name })); if(add.length) setMeetEvents(id, [...raceItems(m), ...add]); };
+  ACT.meetSug = (v)=>{ const [id, name] = v.split('|'); const m = meetById(id); setMeetEvents(id, [...raceItems(m), { name }]); };
   ACT.meetRmEv = (v)=>{ const [id, rid] = v.split('|'); const m = meetById(id); const r = m?.races?.find(x=> x.id === rid);
     if(r?.entries.length && !confirm(`Remove ${r.name}? ${r.entries.length} entered will be taken off it.`)) return;
-    setMeetEvents(id, (m?.races || []).filter(x=> x.id !== rid).map(x=> x.name)); };
+    setMeetEvents(id, raceItems(m).filter(x=> x.id !== rid)); };
+  ACT.meetMove = (v)=>{ const [id, rid, d] = v.split('|'); const m = meetById(id); const list = raceItems(m);
+    const i = list.findIndex(x=> x.id === rid), j = i + Number(d);
+    if(i < 0 || j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    // Move it on screen right away; the save follows.
+    const rs = m.races; [rs[i], rs[j]] = [rs[j], rs[i]]; redraw();
+    setMeetEvents(id, list); };
+  ACT.meetUpload = (id)=>{ const m = meetById(id); if(!m) return;
+    window.kestrelMeetUpload?.({ meet:m, onSaved:(races)=>{ m.races = races; V.meetOpen = id; V.meetView = 'order'; redraw(); } }); };
+  ACT.meetCopy = async (id)=>{ const m = meetById(id); if(!m) return;
+    const text = `${m.title} · ${nice(m.date)}\n` + (m.races || []).map((r, i)=> `${i + 1}. ${r.time ? r.time + '  ' : ''}${r.name}${r.entries.length ? ' — ' + r.entries.map(x=> x.name).join(', ') : ''}`).join('\n');
+    try{ await navigator.clipboard.writeText(text); toast('Order of events copied'); }catch(err){ toast('Couldn’t copy. Select the list and copy it instead.'); } };
+  // A start time typed beside an event saves when the field is left.
+  document.addEventListener('change', (ev)=>{
+    const inp = ev.target.closest?.('#pageV [data-meet-time]'); if(!inp) return;
+    const [id, rid] = inp.dataset.meetTime.split('|'); const m = meetById(id); if(!m) return;
+    setMeetEvents(id, raceItems(m).map(x=> x.id === rid ? { ...x, time:inp.value.trim() } : x));
+  });
+  document.addEventListener('keydown', (ev)=>{ if(ev.key === 'Enter' && ev.target.closest?.('#pageV [data-meet-time]')){ ev.preventDefault(); ev.target.blur(); } });
   ACT.meetEnter = async (v)=>{ const [id, rid, pid, on] = v.split('|');
     const r = await post('/api/meets/entry', { meetEventId:rid, personId:pid, entered:on === '1' });
     if(r.error) return toast(r.error);
