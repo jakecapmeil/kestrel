@@ -30,6 +30,8 @@
   // An empty screen gets the hawk, not a grey sentence. Same outline as kestrel.js's HAWK_PATH (that file is a module).
   const HAWK = 'M5 17c4-1 7-4 9-8 1 3 3 5 6 5l7-3c-2 4-5 6-9 7l-3 6-2-5c-3 0-6-1-8-2z';
   const empty = ({ title, text, btns = '' })=> `<div class="card kv-card kv-empty"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="${HAWK}" fill="none" stroke="currentColor" stroke-width=".9" stroke-linejoin="round"/><circle cx="20.5" cy="12.6" r=".9" fill="var(--hawk-eye)"/></svg><div class="kv-ct">${title}</div>${text ? `<div class="kv-hint">${text}</div>` : ''}${btns ? `<div class="kv-btns">${btns}</div>` : ''}</div>`;
+  // Grey card shapes while a screen loads (draw): a title, then three cards of different heights.
+  const SKELETON = '<div class="kv-skel" role="status" aria-label="Loading"><i class="h"></i><i class="s"></i><i class="c1"></i><i class="c2"></i><i class="c3"></i></div>';
   const noTeam = (what)=> empty({ title:'You’re training solo', text:`Join with a code from a teammate, or start your school’s team, to see ${what}.`, btns:'<button type="button" class="pri" data-a="teamStart">Join or start a team</button>' });
   // The screen's one subject, in an inverse block (Today's run card is the original): an eyebrow, a big figure with its
   // unit, an optional progress bar, a line or two, and its buttons (one red .pri at most). Every main screen opens with one.
@@ -74,11 +76,20 @@
     const top = window.scrollY;
     // A screen arriving (not a refresh of the one on show) plays its entrance.
     const entering = !opts.poll && el.dataset.key !== key;
-    // A screen that takes a moment to load dims the one it replaces, so the tap visibly did something.
-    // One timer for the whole view: whichever draw runs last owns it, so an older draw can never leave the page dimmed.
+    // A screen that takes a moment to load shows that the tap did something: another view of the same tab dims the one
+    // it replaces; a different tab (or a first screen) gets grey placeholders in the shape of cards. One timer for the
+    // whole view: whichever draw runs last owns it, so an older draw can never leave the page dimmed.
     clearTimeout(V.busyT); V.busyT = 0;
     if(!opts.poll) el.classList.remove('kv-busy');
-    if(entering && el.childElementCount) V.busyT = setTimeout(()=> el.classList.add('kv-busy'), 140);
+    const sameTab = String(el.dataset.key || '').split('/')[0] === key.split('/')[0];
+    if(entering) V.busyT = setTimeout(()=>{
+      if(V.token !== token) return;
+      if(sameTab && el.childElementCount && !el.querySelector('.kv-skel')){ el.classList.add('kv-busy'); return; }
+      // The placeholder isn't the screen: forget which one is on show, so the real one always replaces it.
+      el.dataset.key = ''; V.shownHtml = '';
+      el.className = 'kv';
+      el.innerHTML = SKELETON;
+    }, 140);
     let html;
     try { html = await fn(arg); }
     finally { if(V.token === token){ clearTimeout(V.busyT); V.busyT = 0; el.classList.remove('kv-busy'); } }
@@ -96,10 +107,13 @@
     window.KV.park?.();
     el.className = 'kv kvs-' + name;
     el.dataset.key = key;
+    // A toggle on the screen (Team / You) is rebuilt with it: its pill slides from where it was on this same screen.
+    const segFrom = !entering ? [...el.querySelectorAll('.seg')].map((b)=> window.kMotion?.at(b)) : [];
     el.innerHTML = html;
     // Every Run view ends with the way to choose which Run views show (the phone's view bar has no room for it).
     if(!V.stack.length && V.key.startsWith('run/') && V.key !== 'run/plan') el.insertAdjacentHTML('beforeend', `<div class="kv-runviews">${runViewsBtn()}</div>`);
     fn.after?.(el, arg);
+    el.querySelectorAll('.seg').forEach((b, i)=> window.kMotion?.seg(b, segFrom[i] || null));
     window.renderNav?.();
     if(V.keepScroll) jump(top); V.keepScroll = false;
     if(entering) enter(el);
