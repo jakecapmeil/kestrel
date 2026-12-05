@@ -250,15 +250,17 @@
     const pri = ()=> document.getElementById('kdReassess')?.querySelector('.pri');
     btns().forEach((b)=> b.disabled = true);
     box.classList.add('busy');
-    let done = 0;
+    let done = 0, plain = 0, why = '';
     try{
       for(const k of r.keys){
         if(pri()) pri().textContent = r.keys.length > 1 ? `Reassessing ${done + 1} of ${r.keys.length}…` : 'Reassessing…';
         let timer;
-        await Promise.race([
+        const res = await Promise.race([
           window.kestrelReassess(k),
           new Promise((_, no)=>{ timer = setTimeout(()=> no(new Error('Kestrel AI is taking too long. Try again in a minute.')), REASSESS_MS); }),
         ]).finally(()=> clearTimeout(timer));
+        // The model didn't answer: the server wrote the plain report from the new numbers instead.
+        if(res?.wrote){ plain++; why = why || res.note || ''; }
         done++;
       }
     }catch(e){
@@ -275,13 +277,15 @@
     // Done: the banner says so, with the new report a tap away, then slides off by itself.
     box.classList.remove('busy');
     box.classList.add('done');
-    const t = document.getElementById('kdReassessT'); if(t) t.textContent = 'Reassessed';
-    say(r.keys.length > 1 ? `Kestrel AI rewrote the reports on these ${r.keys.length} sessions.` : 'Kestrel AI rewrote the report on this session.');
+    const t = document.getElementById('kdReassessT'); if(t) t.textContent = plain ? 'Updated' : 'Reassessed';
+    const n = r.keys.length;
+    say(!plain ? (n > 1 ? `Kestrel AI rewrote the reports on these ${n} sessions.` : 'Kestrel AI rewrote the report on this session.')
+      : `${why ? why.replace(/\s*Try again[^.]*\.?\s*$/i, '') + ' ' : 'Kestrel AI didn’t answer. '}${plain === n ? (n > 1 ? 'The reports now show' : 'The report now shows') : `${plain} of ${n} reports now show`} your new numbers without Kestrel AI’s notes.`);
     const row = box.querySelector('.k-notif-btns');
     if(row) row.innerHTML = '<button type="button" class="pri" data-r="ok">Done</button>';
     r.busy = false; r.done = true;
     if(topDate() === r.date) redraw();
-    setTimeout(()=>{ if(V.reassess === r){ V.reassess = null; reassessPop(); } }, 4000);
+    setTimeout(()=>{ if(V.reassess === r){ V.reassess = null; reassessPop(); } }, plain ? 9000 : 4000);
   }
   // Which session the page shows beside (or under) the day.
   const shownSession = (x)=> V.sessSel || (wide() || (x?.sessions || []).length === 1 ? document.querySelector('#pageV .ks')?.dataset.key : null);
@@ -737,11 +741,17 @@
   const meetById = (id)=> Object.values(events).flat().find(x=> x.id === id);
   // Every event as { id, name, time }: the server keeps an event (and its entries) by its id, renamed or moved.
   const raceItems = (m)=> (m?.races || []).map(r=> ({ id:r.id, name:r.name, time:r.time || '' }));
-  async function setMeetEvents(id, items){
-    const r = await post('/api/meets/events', { eventId:id, events:items });
-    if(r.error){ toast(r.error); return redraw(); }
-    const m = meetById(id); if(m) m.races = r.races;
-    redraw();
+  // Saves go one after another, so a quick time edit then a move can't land out of order; the screen takes only the last answer.
+  let meetSave = Promise.resolve(), meetSeq = 0;
+  function setMeetEvents(id, items){
+    const seq = ++meetSeq;
+    meetSave = meetSave.then(async ()=>{
+      const r = await post('/api/meets/events', { eventId:id, events:items });
+      if(r.error){ toast(r.error); return redraw(); }
+      const m = meetById(id); if(m && seq === meetSeq) m.races = r.races;
+      if(seq === meetSeq) redraw();
+    }).catch(()=>{});
+    return meetSave;
   }
   ACT.meetOpen = (id)=>{ V.meetOpen = V.meetOpen === id ? null : id; redraw(); };
   ACT.meetView = (v)=>{ V.meetView = v; redraw(); };
@@ -766,7 +776,9 @@
   document.addEventListener('change', (ev)=>{
     const inp = ev.target.closest?.('#pageV [data-meet-time]'); if(!inp) return;
     const [id, rid] = inp.dataset.meetTime.split('|'); const m = meetById(id); if(!m) return;
-    setMeetEvents(id, raceItems(m).map(x=> x.id === rid ? { ...x, time:inp.value.trim() } : x));
+    // Keep the typed time on the event now, so a move made before the save answers sends it too.
+    const race = m.races?.find(x=> x.id === rid); if(race) race.time = inp.value.trim();
+    setMeetEvents(id, raceItems(m));
   });
   document.addEventListener('keydown', (ev)=>{ if(ev.key === 'Enter' && ev.target.closest?.('#pageV [data-meet-time]')){ ev.preventDefault(); ev.target.blur(); } });
   ACT.meetEnter = async (v)=>{ const [id, rid, pid, on] = v.split('|');
