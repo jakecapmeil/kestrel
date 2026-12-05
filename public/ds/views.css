@@ -30,7 +30,9 @@
 .kv-btns button.pri,.kv-ch-r button.pri{background:var(--accent);color:var(--on-accent);}
 .kv-ch-r button svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;margin-right:6px;vertical-align:-2px;}
 .kv-link{display:flex;justify-content:space-between;align-items:center;gap:var(--s-2);white-space:normal;width:100%;margin-top:12px;padding:12px 0 0;border:0;border-radius:0;border-top:1px solid var(--line);background:none;color:var(--text);text-align:left;height:auto;}
-.kv-link i{font-style:normal;color:var(--text-2);font-size:var(--fs-lg);line-height:1;flex:none;}
+.kv-link i{font-style:normal;color:var(--text-2);font-size:var(--fs-lg);line-height:1;flex:none;transition:transform 220ms var(--ease-out),color 220ms var(--ease-out);}
+@media (hover:hover){ .kv-link:hover i,.kv-ethos-link:hover > i{transform:translateX(3px);color:var(--text);} }
+.kv-link:active i,.kv-ethos-link:active > i{transform:translateX(5px);}
 .kv-link > span{min-width:0;}
 .kv-link-sm{font:600 var(--fs-sm) var(--font-ui);color:var(--accent-ink);text-decoration:none;flex:none;}
 .kv-back{border:0;background:none;padding:0;margin:0 0 12px;color:var(--text-2);font:600 var(--fs-md) var(--font-ui);height:auto;}
@@ -108,7 +110,9 @@
 .kv-run .kv-eb{color:inherit;opacity:.6;}
 .kv-runh{display:block;min-height:var(--tap);border:0;background:none;color:inherit;padding:0;text-align:left;font:800 var(--fs-display)/1.05 var(--font-display) !important;letter-spacing:-.025em;margin:2px 0 6px;height:auto;}
 .kv-runh span{font:600 var(--fs-2xl) var(--font-mono);letter-spacing:0;}
-.kv-runh i{font-style:normal;opacity:.4;font-weight:600;font-size:var(--fs-2xl);margin-left:6px;}
+.kv-runh i{display:inline-block;font-style:normal;opacity:.6;font-weight:600;font-size:var(--fs-2xl);margin-left:6px;transition:transform 220ms var(--ease-out),opacity 220ms var(--ease-out);}
+@media (hover:hover){ button.kv-runh:hover i{opacity:1;transform:translateX(4px);} }
+button.kv-runh:active i{transform:translateX(6px);opacity:1;}
 .kv-run .kv-on{color:inherit;opacity:.72;}
 .kv-run .kv-next{margin-top:10px;}
 .kv-run .kv-btns button:not(.pri){background:color-mix(in srgb,var(--on-inverse) 14%,transparent);color:inherit;}

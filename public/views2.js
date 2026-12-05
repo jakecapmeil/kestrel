@@ -617,7 +617,7 @@
       + `<div class="kv-board">${rows.map((r, i)=> `<div class="kv-lb ${r.id === activePersonId ? 'me' : ''}"><span class="rk">${wOf(r) > 0 ? i + 1 : '–'}</span><span class="nm" title="${esc(r.name)}"><i style="background:${r.color}"></i>${esc(r.name)}</span><span class="kv-bar"><i style="width:${wOf(r) / top * 100}%"></i></span><b>${wOf(r) || '–'}</b></div>`).join('') || '<div class="kv-hint">Nobody shares their weekly miles yet.</div>'}</div>`, nav);
     const sorted = [...posts].sort((a, b)=> b.createdAt - a.createdAt);
     const feed = `<form class="card kv-card kv-compose" data-f="post"><input name="text" placeholder="Post to the team" autocomplete="off" maxlength="2000"><button type="submit" class="pri">Post</button></form>
-      <div class="card kv-card kv-posts" id="kvPosts">${sorted.length ? sorted.slice(0, 6).map(renderPostItem).join('') : '<div class="kv-hint">No posts yet.</div>'}</div>
+      ${sorted.length ? `<div class="card kv-card kv-posts" id="kvPosts">${sorted.slice(0, 6).map(renderPostItem).join('')}</div>` : empty({ title:'No posts yet', text:'Share a workout, a race result or a plan for Saturday. Everyone on the team sees it here.' })}
       <div id="kvActivities"></div>`;
     const today = todayKey(), ev = (events[today] || [])[0];
     // Nothing today: name the next thing on the calendar within a week, so the block still answers "when do we meet?".

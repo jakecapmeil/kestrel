@@ -12,7 +12,7 @@
 //     pain, no illness, decent feel and no load spike; one level at a time,
 //     21 days apart, at most two levels above where the athlete started. Every change is logged.
 import { plansOf, rankOf as planRank, milesOfRank } from './plans.js';
-import { addDays, weekStartOf, planFor, meetDates, todayInTz, loadPerson as loadAthlete } from './coach.js';
+import { addDays, weekStartOf, planFor, meetDates, todayInTz, loadPerson as loadAthlete, restampPlanned } from './coach.js';
 import { PlanError, PlanRefusal, normType, DAY_TYPES, baseWeek, dayOverrides, HORIZON_DAYS, renderSession, cleanSession, longestRecent, logOverrides } from './personalplan.js';
 import { BODY_PARTS } from './body.js';
 import { workoutTargets } from './workouts.js';
@@ -278,6 +278,8 @@ export async function applyPlanChange(db, person, raw, source = 'kai', opts = {}
   await db.prepare(
     'INSERT INTO athlete_plan_days (id, athlete_id, date, type, miles, session, notes, reason, source, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).bind(id, person.id, date, type, miles, session ? JSON.stringify(session) : null, detail, String(raw?.reason || '').slice(0, 300), source, opts.actorId || person.id, Date.now()).run();
+  // A change to today after today's run synced: the run is graded against the day as it is now.
+  if (date === today) await restampPlanned(db, person, date, date, today);
   return { id, date, type, miles, detail, ...(session ? { session: renderSession(session, opts.fitness || null) } : {}), reason: raw?.reason || '', ...(refusals.length ? { overridden: refusals.map((r) => r.rule) } : {}) };
 }
 
@@ -292,6 +294,7 @@ export async function resetPlanDay(db, personId, date, keepPlan) {
     await db.prepare("INSERT INTO plan_changes (id, person_id, date, type, source, created_at) VALUES (?, ?, ?, 'Easy', 'athlete', ?)")
       .bind('pc_' + crypto.randomUUID(), personId, date, Date.now()).run();
   }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(date)) && date <= todayInTz()) await restampPlanned(db, personId, date);
 }
 
 // ------------------------------------------------------------------ levels

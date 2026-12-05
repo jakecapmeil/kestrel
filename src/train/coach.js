@@ -586,6 +586,33 @@ export async function deleteHandRun(db, personId, id) {
   return { date: row.date };
 }
 
+// What each run was planned as is stamped on it when it syncs, so a plan change made after that (a day changed or reset,
+// a week set or cleared) would leave the day graded against the old plan ("Off plan, short by 1.5 mi" on a day that
+// became a 2.5 mi shakeout). Stamp past days' runs again from the plan as it stands now, with their plan score.
+// person: a full person (loadPerson) or an id. Returns how many runs changed.
+export async function restampPlanned(db, person, from, to = from, today = todayInTz()) {
+  if (!from || from > today) return 0;
+  if (!to || to > today) to = today;
+  if (typeof person === 'string') person = await loadPerson(db, person);
+  if (!person) return 0;
+  const rows = (await db.prepare(
+    'SELECT strava_id, date, category, distance_mi, effort, hr_effort, planned_type, planned_miles, plan_score FROM workouts WHERE person_id = ? AND date >= ? AND date <= ?'
+  ).bind(person.id, from, to).all()).results;
+  if (!rows.length) return 0;
+  const planned = await plannedDays(db, person, from, to);
+  const stmts = [];
+  for (const w of rows) {
+    const p = planned.get(w.date) || null;
+    const type = p?.type ?? '', miles = p?.miles ?? null;
+    const plan_score = planScoreOf(w, w.hr_effort ?? w.effort ?? 0, p);
+    if (type === (w.planned_type || '') && miles === w.planned_miles && plan_score === w.plan_score) continue;
+    stmts.push(db.prepare('UPDATE workouts SET planned_type = ?, planned_miles = ?, plan_score = ?, rating = ?, updated_at = ? WHERE person_id = ? AND strava_id = ?')
+      .bind(type, miles, plan_score, gradeOf(plan_score), Date.now(), person.id, w.strava_id));
+  }
+  for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+  return stmts.length;
+}
+
 // Runs labeled before the pace check (every lapped run used to come out a "workout"): run the check again on
 // everything the runner hasn't tagged, rescore what changes, and clear the "intervals"/"threshold" day types the
 // sync wrote for those days when no hard run is left on them. Safe to repeat; returns the runs it relabeled.
