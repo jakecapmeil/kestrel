@@ -46,7 +46,8 @@ function toast(msg, bad = false) {
   t.className = 'k-toast' + (bad ? ' bad' : '');
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 6000 : 3000);
+  // It sinks away (motion.css) before it is hidden, instead of vanishing.
+  toastTimer = setTimeout(() => { t.classList.add('out'); toastTimer = setTimeout(() => { t.hidden = true; }, 240); }, bad ? 6000 : 3000);
 }
 
 async function api(path, opts = {}) {

@@ -353,7 +353,8 @@ body.kv-spoke #navSegs{display:none;}
   #kvPersonalPlan > .card{margin:0;}
 }
 @media (min-width:1024px){
-  #kvActivities .k-acts{max-height:calc(100dvh - 580px);}
+  /* At least one whole card (and its splits table) fits; on a short laptop screen the page scrolls a little instead. */
+  #kvActivities .k-acts{max-height:max(380px, calc(100dvh - 580px));}
   #kvBodyMount svg{max-height:min(440px,calc(100dvh - 470px)) !important;}
 }
 
@@ -566,6 +567,10 @@ body.kv-spoke #navSegs{display:none;}
 .ks-part .m{color:var(--text-2);font-size:var(--fs-sm);}
 .ks-part > span:nth-child(3),.ks-part > span:nth-child(4),.ks-part > span:nth-child(5){text-align:right;}
 @media (max-width:420px){ .ks-part{grid-template-columns:minmax(0,1fr) 58px 66px;} .ks-part > span:first-child,.ks-part > span:last-child{display:none;} }
+/* The same compact row whenever the card itself is narrow (a laptop's two-column session page), not only on a phone:
+   five fixed columns left the run's name 4px wide. */
+.ks-parts{container-type:inline-size;}
+@container (max-width:440px){ .ks-parts:not(.kde-parts) .ks-part{grid-template-columns:minmax(0,1fr) 58px 66px;} .ks-parts:not(.kde-parts) .ks-part > span:first-child,.ks-parts:not(.kde-parts) .ks-part > span:last-child{display:none;} }
 .kd-split.kr-row{grid-template-columns:36px 70px minmax(0,1fr) 52px 40px;}
 .kr-sethd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:14px 0 4px;font-size:var(--fs-sm);}
 .kr-sethd:first-of-type{margin-top:4px;}

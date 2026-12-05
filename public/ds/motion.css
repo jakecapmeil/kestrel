@@ -29,7 +29,10 @@ html{scroll-behavior:smooth;-webkit-tap-highlight-color:transparent;}
 
 /* Things that open in place. */
 #splitBody:not([hidden]),#daySplitsBody:not([hidden]),.session-splits:not(:empty),#tlDayCard,#tlEmpty,.sync-menu,.split-row,.rec-splits li{animation:k-reveal 260ms var(--ease-out) backwards;}
-.k-toast{animation:k-pop 300ms var(--spring) backwards;}
+/* Toasts are centred with translateX(-50%), so their own keyframes keep it (k-pop would push them off-centre while it ran). */
+@keyframes k-toast-in{from{opacity:0;transform:translate3d(-50%,10px,0) scale(.96);}to{opacity:1;transform:translate3d(-50%,0,0);}}
+.k-toast,.kv-toast{animation:k-toast-in 300ms var(--spring) backwards;transition:opacity 220ms var(--ease-out),transform 220ms var(--ease-out);}
+.k-toast.out,.kv-toast.out{opacity:0;transform:translate3d(-50%,8px,0);}
 
 /* Every control answers a press, and hovers/focus settle on one curve. */
 button,.k-btn,.page-tab,.seg-btn,.navbtn,.day,.tl-cell,.lab-card,.lab-card-repo{transition-timing-function:var(--ease-out);}
@@ -40,3 +43,24 @@ button,.k-btn{transition-property:transform,background-color,color,border-color,
 .page-tab.active svg{transform:translateY(-1px) scale(1.06);}
 input,select,textarea{transition:border-color 160ms var(--ease-out),box-shadow 200ms var(--ease-out),background-color 160ms;}
 input:focus-visible,select:focus-visible,textarea:focus-visible{box-shadow:0 0 0 3px color-mix(in srgb,var(--gold,var(--accent)) 28%,transparent);}
+
+/* ---------- The redesigned screens (#pageV). views.js puts .kv-enter on a screen as it arrives (not on a refresh), marks
+   its top-level blocks [data-in] with --i (their order) and bar rows' children with --j, and takes the class off after.
+   data-dir: tab (rise), fwd (a page opened from a list: from the right), back (from the left). */
+@keyframes kv-in{from{opacity:0;transform:translate3d(0,14px,0);}}
+@keyframes kv-in-fwd{from{opacity:0;transform:translate3d(32px,0,0);}}
+@keyframes kv-in-back{from{opacity:0;transform:translate3d(-32px,0,0);}}
+@keyframes kv-grow-x{from{transform:scaleX(0);}}
+@keyframes kv-grow-y{from{transform:scaleY(0);}}
+@keyframes kv-wipe{from{clip-path:inset(0 100% 0 0);}to{clip-path:inset(0 0 0 0);}}
+@keyframes kv-fade{from{opacity:0;}}
+@keyframes kv-ring{from{stroke-dasharray:0 400;}}
+.kv-enter [data-in]{animation:kv-in var(--t-enter) var(--ease-out) backwards;animation-delay:calc(var(--i,0) * 45ms);}
+.kv-enter[data-dir="fwd"] [data-in]{animation-name:kv-in-fwd;}
+.kv-enter[data-dir="back"] [data-in]{animation-name:kv-in-back;}
+/* Progress bars fill, bar charts grow from their base (one after another along the row), lines draw left to right. */
+.kv-enter :is(.kv-bar,.kv-hbar) i{transform-origin:left center;animation:kv-grow-x 720ms var(--ease-out) 160ms backwards;}
+.kv-enter .kv-trendbars .tb i,.kv-enter .kr-bar i{transform-origin:center bottom;animation:kv-grow-y 560ms var(--ease-out) backwards;animation-delay:calc(160ms + var(--j,0) * 28ms);}
+.kv-enter :is(.kv-mchart .ln,.kv-mchart .area,.kv-spark,.kd-plot svg){animation:kv-wipe 900ms var(--ease-out) 180ms backwards;}
+.kv-enter .kv-mchart .pt{animation:kv-fade 320ms var(--ease-out) 760ms backwards;}
+.kv-enter .kv-ring circle + circle{animation:kv-ring 900ms var(--ease-out) 180ms backwards;}
