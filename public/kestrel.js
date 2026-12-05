@@ -2230,8 +2230,9 @@ window.kestrelWriteReport = async (key) => {
 };
 // Reassess a session after its splits were edited: on the server for Kestrel free or a saved key, in this browser for a local model.
 window.kestrelReassess = async (key) => {
-  if (!AI.onServer(AI.forTask(K.ai, 'summary'))) return await window.kestrelWriteReport(key);
-  return (await api('/api/ai/session/reassess', { method: 'POST', body: JSON.stringify({ key }) })).report;
+// Returns { report, wrote, note }: wrote is true when the model didn't answer and the plain written report stands in.
+  if (!AI.onServer(AI.forTask(K.ai, 'summary'))) return { report: await window.kestrelWriteReport(key), wrote: false };
+  return await api('/api/ai/session/reassess', { method: 'POST', body: JSON.stringify({ key }) });
 };
 window.kestrelFoodEstimate = async ({ images = [], text = '', meal = '' }) => {
   const ai = AI.forTask(K.ai, 'food');
