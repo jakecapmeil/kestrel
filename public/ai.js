@@ -6,8 +6,8 @@
 // address stays in this browser (localStorage) and the browser calls them itself; the account remembers that one was chosen.
 
 export const PROVIDERS = {
-  kestrel: { label: 'Kestrel (free default)', kind: 'kestrel', needsKey: false },
-  openai: { label: 'OpenAI', kind: 'openai', server: true, model: 'gpt-6.1-terra', needsKey: true, vision: true, keyUrl: 'https://platform.openai.com/api-keys' },
+  kestrel: { label: 'Kestrel', kind: 'kestrel', needsKey: false },
+  openai: { label: 'OpenAI', kind: 'openai', server: true, model: 'gpt-6.2-sol', needsKey: true, vision: true, keyUrl: 'https://platform.openai.com/api-keys' },
   anthropic: { label: 'Anthropic (Claude)', kind: 'anthropic', server: true, model: 'claude-sonnet-5-5', needsKey: true, vision: true, keyUrl: 'https://console.anthropic.com/settings/keys' },
   gemini: { label: 'Google Gemini', kind: 'gemini', server: true, model: 'gemini-flash-latest', needsKey: true, vision: true, keyUrl: 'https://aistudio.google.com/apikey' },
   openrouter: { label: 'OpenRouter (hundreds of models)', kind: 'openai', server: true, model: 'openrouter/auto', needsKey: true, vision: true, keyUrl: 'https://openrouter.ai/keys' },
@@ -54,7 +54,9 @@ export function withAccount(local, acct) {
   for (const [id, c] of Object.entries(acct?.providers || {})) configs[id] = { model: c.model || '', key: '', has_key: !!c.has_key, last4: c.last4 || '' };
   const tasks = {};
   for (const t of Object.keys(TASKS)) if (acct?.tasks?.[t] && PROVIDERS[acct.tasks[t]]) tasks[t] = acct.tasks[t];
-  return { provider: PROVIDERS[acct?.provider] ? acct.provider : 'kestrel', tasks, configs, legacy: local.legacy || {} };
+  const chatModels = {};
+  for (const [id, m] of Object.entries(acct?.chatModels || {})) if (isServer(id) && typeof m === 'string') chatModels[id] = m;
+  return { provider: PROVIDERS[acct?.provider] ? acct.provider : 'kestrel', tasks, chatModels, configs, legacy: local.legacy || {} };
 }
 
 export function loadAi() { return withAccount(readLocal(), null); }
@@ -120,9 +122,14 @@ export function configFor(state, id) {
   return { base: c.base ?? p.base ?? '', model: c.model ?? p.model ?? '', key: c.key ?? '', has_key: !!c.has_key, last4: c.last4 || '' };
 }
 
+// The model the chat runs on for one provider: the one picked above the chat, else the provider's saved model.
+export function chatModelOf(state, id) {
+  return state.chatModels?.[id] || configFor(state, id).model;
+}
+
 export function describe(state) {
   const id = state.provider;
-  if (id === 'kestrel') return 'Kestrel free';
+  if (id === 'kestrel') return 'Kestrel';
   const c = configFor(state, id);
   return `${PROVIDERS[id].label.replace(/ \(.*\)$/, '')}${c.model ? ' · ' + c.model : ''}`;
 }

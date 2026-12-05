@@ -1,6 +1,6 @@
 // Which models a runner can pick for each provider. A reviewed list (CURATED) is always offered first; with a key the
 // provider's own model list is read live, so a model the key can't use is dropped and a new one shows up on its own.
-// Reviewed 2026-11-17 against the providers' model pages:
+// Reviewed 2026-11-17 against the providers' model pages; OpenAI's list again 2026-12-04 (each id from its model page):
 //   Anthropic: platform.claude.com/docs/en/about-claude/models/overview
 //   OpenAI: developers.openai.com/api/docs/models and /deprecations (gpt-4o, gpt-4.1 and gpt-5 families shut down Dec 2026 - Jan 2027)
 //   Google: aistudio.google.com/docs/models
@@ -15,10 +15,12 @@ export const CURATED = {
     { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', note: 'Top reasoning', vision: true },
   ],
   openai: [
-    { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', note: 'Recommended', vision: true },
-    { id: 'gpt-6-luna', label: 'GPT-6 Luna', note: 'Cheapest', vision: true },
-    { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', note: 'Strong', vision: true },
-    { id: 'gpt-6-astra', label: 'GPT-6 Astra', note: 'Most capable', vision: true },
+    { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', note: 'Recommended', vision: true },
+    { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra', note: 'Most capable', vision: true },
+    { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', note: 'Fast', vision: true },
+    { id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol', note: 'Strong', vision: true },
+    { id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra', note: 'Balanced', vision: true },
+    { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna', note: 'Cheapest', vision: true },
   ],
   gemini: [
     { id: 'gemini-flash-latest', label: 'Gemini Flash (latest)', note: 'Recommended', vision: true },

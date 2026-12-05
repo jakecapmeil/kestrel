@@ -7,6 +7,7 @@ outside `migrations/` because Wrangler applies every `.sql` file in that folder.
 |---|---|---|
 | `migrations/0015_personal_plan.sql` | `0015_personal_plan.down.sql` | athlete_plan_weeks, athlete_plan_days, athlete_phases, plan_override_log, goal_milestones |
 | `migrations/0016_meet_entries.sql` | `0016_meet_entries.down.sql` | meet_events, meet_entries |
+| `migrations/0017_meet_event_times.sql` | `0017_meet_event_times.down.sql` | the meet_events.start_time column |
 
 ```bash
 node migrations_AI/rollback.mjs 0016            # local: undo 0016

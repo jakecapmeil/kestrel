@@ -32,8 +32,8 @@ import { sessionReportChat, ethosOf, askFood, reportSessions } from './train/gem
 import { foodChat, cleanFoodEstimate, cleanImages, FoodError } from './train/food.js';
 import { redeemCode, cleanAppearance, ACCENTS, SupportError } from './train/support.js';
 import { SECTIONS as ETHOS_SECTIONS, ETHOS_VERSION, cleanEthos } from './train/ethos.js';
-import { aiEnabled, askCoach, coachChat, askPlan, planChat, parseProfileText, askSchedule, scheduleChat, testOwn, AiError } from './train/gemini.js';
-import { accountAi, setChoice, saveProvider, removeProvider, removeAll as removeAiAccount, keyFor as aiKeyFor, AiConfigError } from './train/aiconfig.js';
+import { aiEnabled, askCoach, coachChat, askPlan, planChat, parseProfileText, askSchedule, scheduleChat, askMeetEvents, meetEventsChat, testOwn, AiError } from './train/gemini.js';
+import { accountAi, setChoice, setChatModel, saveProvider, removeProvider, removeAll as removeAiAccount, keyFor as aiKeyFor, AiConfigError } from './train/aiconfig.js';
 import { modelList } from './train/aimodels.js';
 import { COURSE_DISTANCES, CourseError, listCourses, getCourse, coursesById, createCourse, setTracked, trackedOf, courseStats, parseCourseKey } from './train/courses.js';
 import { getTrack } from './train/tracks.js';
@@ -845,17 +845,31 @@ const eventOut = (e) => ({
 // ---- What is run at a meet and who from the team is entered in what (migrations/0016).
 // Whoever added the meet, a captain or the owner sets the list of events and enters anyone; an athlete can also enter or
 // withdraw themself. Entries are names and events only, the same as the roster: no training or health.
-const MAX_MEET_EVENTS = 40;
+// A full invitational (boys and girls, several divisions, field events) runs well past 40 events.
+const MAX_MEET_EVENTS = 120;
+// "9:30", "9:30 am", "10:05 PM" -> "9:30 AM" style; anything else (like "after the 1600m") is kept as typed, short.
+function meetTime(v) {
+  const t = str(v, 20).trim();
+  const m = t.match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m?\.?$/i) || t.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return t;
+  const h = Number(m[1]), mm = m[2] || '00';
+  if (h > 23 || Number(mm) > 59) return t;
+  if (m[3]) return `${h === 0 ? 12 : h > 12 ? h - 12 : h}:${mm} ${m[3].toUpperCase()}M`;
+  // 24-hour or bare times: 13:00 and later are afternoon; 7-11 morning; 12 noon; 1-6 a meet's afternoon.
+  if (h >= 13) return `${h - 12}:${mm} PM`;
+  if (h === 0) return `12:${mm} AM`;
+  return `${h}:${mm} ${h === 12 || h <= 6 ? 'PM' : 'AM'}`;
+}
 async function meetRaces(db, teamId, meetId = null) {
   const [evs, ents] = await Promise.all([
-    db.prepare(`SELECT id, meet_id, name, sort FROM meet_events WHERE team_id = ?${meetId ? ' AND meet_id = ?' : ''} ORDER BY sort, created_at`).bind(...(meetId ? [teamId, meetId] : [teamId])).all(),
+    db.prepare(`SELECT id, meet_id, name, sort, start_time FROM meet_events WHERE team_id = ?${meetId ? ' AND meet_id = ?' : ''} ORDER BY sort, created_at`).bind(...(meetId ? [teamId, meetId] : [teamId])).all(),
     db.prepare(`SELECT x.meet_event_id, x.person_id, x.note, p.name FROM meet_entries x JOIN meet_events me ON me.id = x.meet_event_id JOIN people p ON p.id = x.person_id
                 WHERE me.team_id = ?${meetId ? ' AND me.meet_id = ?' : ''} ORDER BY p.name`).bind(...(meetId ? [teamId, meetId] : [teamId])).all(),
   ]);
   const byMeet = new Map();
   for (const e of evs.results) {
     const list = byMeet.get(e.meet_id) || [];
-    list.push({ id: e.id, name: e.name, entries: ents.results.filter((x) => x.meet_event_id === e.id).map((x) => ({ personId: x.person_id, name: x.name, note: x.note || '' })) });
+    list.push({ id: e.id, name: e.name, time: e.start_time || '', order: list.length + 1, entries: ents.results.filter((x) => x.meet_event_id === e.id).map((x) => ({ personId: x.person_id, name: x.name, note: x.note || '' })) });
     byMeet.set(e.meet_id, list);
   }
   return byMeet;
@@ -865,25 +879,32 @@ async function meetIn(db, teamId, meetId) {
   if (e.type !== 'meet') throw new BadRequest('That event is not a meet.');
   return e;
 }
-// Sets the meet's list of events in order. Events that stay keep their entries; removed ones lose theirs.
-async function setMeetEvents(db, teamId, me, role, meetId, names) {
+// Sets the meet's whole list of events, in running order. Each item is a name ("1600m") or { id, name, time }:
+// an id keeps that event (and its entries) even when it is renamed; a name alone matches an event already there by
+// name. Events left out are removed with their entries.
+async function setMeetEvents(db, teamId, me, role, meetId, items) {
   const e = await meetIn(db, teamId, meetId);
   if (!canEdit(e, me, role)) throw new Forbidden('Only whoever added the meet, a captain or the team owner can change its events.');
-  if (!Array.isArray(names)) throw new BadRequest('events is a list of names, like ["1600m", "800m", "4x400 relay"].');
+  if (!Array.isArray(items)) throw new BadRequest('events is a list of names, like ["1600m", "800m", "4x400 relay"].');
+  const { results: old } = await db.prepare('SELECT id, name, start_time FROM meet_events WHERE meet_id = ? AND team_id = ?').bind(e.id, teamId).all();
   const clean = [];
-  for (const raw of names) {
-    const n = str(raw, 40);
-    if (n && !clean.some((c) => c.toLowerCase() === n.toLowerCase())) clean.push(n);
+  const used = new Set();
+  for (const raw of items) {
+    const o = raw && typeof raw === 'object' ? raw : { name: raw };
+    const name = str(o.name, 60).replace(/\s+/g, ' ');
+    if (!name || clean.some((c) => c.name.toLowerCase() === name.toLowerCase())) continue;
+    const id = str(o.id, 100);
+    const had = (id && old.find((x) => x.id === id && !used.has(x.id))) || old.find((x) => !used.has(x.id) && x.name.toLowerCase() === name.toLowerCase());
+    if (had) used.add(had.id);
+    clean.push({ name, had, time: o.time === undefined ? (had?.start_time || '') : meetTime(o.time) });
   }
   if (clean.length > MAX_MEET_EVENTS) throw new BadRequest(`At most ${MAX_MEET_EVENTS} events at a meet.`);
-  const { results: old } = await db.prepare('SELECT id, name FROM meet_events WHERE meet_id = ? AND team_id = ?').bind(e.id, teamId).all();
   const stmts = [];
   const now = Date.now();
-  for (const o of old) if (!clean.some((c) => c.toLowerCase() === o.name.toLowerCase())) stmts.push(db.prepare('DELETE FROM meet_events WHERE id = ?').bind(o.id));
-  clean.forEach((n, i) => {
-    const o = old.find((x) => x.name.toLowerCase() === n.toLowerCase());
-    if (o) stmts.push(db.prepare('UPDATE meet_events SET name = ?, sort = ? WHERE id = ?').bind(n, i, o.id));
-    else stmts.push(db.prepare('INSERT INTO meet_events (id, meet_id, team_id, name, sort, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind('me_' + crypto.randomUUID(), e.id, teamId, n, i, me.id, now));
+  for (const o of old) if (!used.has(o.id)) stmts.push(db.prepare('DELETE FROM meet_events WHERE id = ?').bind(o.id));
+  clean.forEach((c, i) => {
+    if (c.had) stmts.push(db.prepare('UPDATE meet_events SET name = ?, sort = ?, start_time = ? WHERE id = ?').bind(c.name, i, c.time, c.had.id));
+    else stmts.push(db.prepare('INSERT INTO meet_events (id, meet_id, team_id, name, sort, start_time, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind('me_' + crypto.randomUUID(), e.id, teamId, c.name, i, c.time, me.id, now));
   });
   if (stmts.length) await db.batch(stmts);
   return (await meetRaces(db, teamId, e.id)).get(e.id) || [];
@@ -1568,8 +1589,8 @@ const SCHEDULE_TOOLS = [
     inputSchema: { type: 'object', required: ['eventId'], properties: { team_id: TEAM_ID, eventId: { type: 'string', description: 'From get_events' }, ...EVENT_FIELDS, results: { type: 'string', description: 'Results or placings after a meet' } }, additionalProperties: false } },
   { name: 'delete_event', description: 'Delete an event and its RSVPs for good. Whoever added it, a captain or the owner can. Confirm with the athlete first.',
     inputSchema: { type: 'object', required: ['eventId'], properties: { team_id: TEAM_ID, eventId: { type: 'string' } }, additionalProperties: false } },
-  { name: 'set_meet_events', description: 'Set the list of events held at a meet, in order (like ["55m", "300m", "600m", "1000m", "1600m", "3200m", "4x400 relay", "High jump"]). Events kept keep their entries; events left out lose theirs. Whoever added the meet, a captain or the owner can.',
-    inputSchema: { type: 'object', required: ['eventId', 'events'], properties: { team_id: TEAM_ID, eventId: { type: 'string', description: 'The meet, from get_events' }, events: { type: 'array', maxItems: 40, items: { type: 'string' } } }, additionalProperties: false } },
+  { name: 'set_meet_events', description: 'Set the whole list of events held at a meet, in running order (the meet\'s order of events), like ["55m", "300m", "1600m", "4x400 relay"] or with start times [{ "name": "1600m", "time": "10:30 AM" }]. Pass every event each time: events kept keep their entries (an item with the id from get_events keeps its entries even when renamed); events left out lose theirs. Whoever added the meet, a captain or the owner can.',
+    inputSchema: { type: 'object', required: ['eventId', 'events'], properties: { team_id: TEAM_ID, eventId: { type: 'string', description: 'The meet, from get_events' }, events: { type: 'array', maxItems: 120, items: { anyOf: [{ type: 'string' }, { type: 'object', required: ['name'], properties: { id: { type: 'string', description: 'An event already at the meet, from get_events' }, name: { type: 'string' }, time: { type: 'string', description: 'Start time, like 10:30 AM' } }, additionalProperties: false }] } } }, additionalProperties: false } },
   { name: 'set_meet_entries', description: 'Enter teammates in events at a meet, or withdraw them. Each item names an event at the meet (set_meet_events lists them) and athletes by name or id. entered: false withdraws them. note is optional, like a seed time or relay leg. A captain, the owner or whoever added the meet enters anyone; an athlete can enter or withdraw only themself.',
     inputSchema: { type: 'object', required: ['eventId', 'entries'], properties: { team_id: TEAM_ID, eventId: { type: 'string', description: 'The meet' }, entries: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', required: ['event', 'athletes'], properties: { event: { type: 'string', description: 'Event name at the meet, like 1600m' }, athletes: { type: 'array', minItems: 1, items: { type: 'string' } }, entered: { type: 'boolean', description: 'false withdraws them (default true)' }, note: { type: 'string' } }, additionalProperties: false } } }, additionalProperties: false } },
   { name: 'apply_week_template', description: "Owner or captain: fill Monday to Friday of a week with practices (easy, workout, easy, workout, easy unless kinds says otherwise). Days that already have one of these practices are skipped; events added by hand are left alone.",
@@ -2099,8 +2120,8 @@ async function route(request, env, url) {
   // ---- public
   if (path === '/api/config') {
     return json({ supabaseUrl: env.SUPABASE_URL || '', supabaseKey: env.SUPABASE_KEY || '', platform: PLATFORM_NAME, purposes: PURPOSES, slotEvents: SLOT_EVENTS, tasks: TASKS, kinds: KINDS, defaults: DEFAULTS, labEvents: EVENTS, freeAi: aiEnabled(env), bodyParts: BODY_PARTS, levels: [],
-      // What the free default runs on here: Gemini (which can read photos) when its key is set, else open-weight models.
-      freeModel: env.GEMINI_API_KEY ? 'Gemini' : 'open-weight Llama', freeVision: !!env.GEMINI_API_KEY,
+      // Whether the free default can read photos here. Which model it runs on is never sent to the app.
+      freeVision: !!env.GEMINI_API_KEY,
       // Where donations go (Support Kestrel). Unset links are hidden. See docs/funding.md.
       donate: { main: env.DONATE_URL || '', alt: env.DONATE_ALT_URL || '', campaign: env.CAMPAIGN_URL || '' }, accents: ACCENTS });
   }
@@ -2278,6 +2299,12 @@ async function route(request, env, url) {
     return json(await accountAi(db, me.id));
   }
   if (aiProv && method === 'DELETE') { await removeProvider(db, me.id, aiProv[1]); return json(await accountAi(db, me.id)); }
+  // The model the chat uses on one provider, picked from the menu above the chat.
+  if (path === '/api/me/ai/chat-model' && method === 'PUT') {
+    const b = await readJson(request);
+    await setChatModel(db, me.id, str(b.provider, 20), b.model);
+    return json(await accountAi(db, me.id));
+  }
   if (path === '/api/me/ai/choice' && method === 'PUT') {
     const b = await readJson(request);
     await setChoice(db, me.id, { provider: b.provider, tasks: b.tasks });
@@ -2606,6 +2633,21 @@ async function route(request, env, url) {
   if (path === '/api/events/update') { needTeam(); return json({ ok: true, event: await updateEvent(db, teamId, me, role, b) }); }
   if (path === '/api/events/delete') { needTeam(); await deleteEvent(db, teamId, me, role, b.eventId); return json({ ok: true }); }
   if (path === '/api/meets/events') { needTeam(); return json({ races: await setMeetEvents(db, teamId, me, role, b.eventId, b.events) }); }
+  // Kestrel AI reads a meet's order of events from pasted text or an attached file, into a list the person checks
+  // before anything is saved. The server's model answers here; a model in the browser gets the prompt (/prompt).
+  if (path === '/api/meets/read' || path === '/api/meets/read/prompt') {
+    needTeam();
+    const meet = await meetIn(db, teamId, b.eventId);
+    const documents = (Array.isArray(b.documents) ? b.documents : []).slice(0, 5)
+      .map((d) => ({ name: str(d?.name, 80), text: String(d?.text || '').slice(0, 30000) })).filter((d) => d.text.trim());
+    const input = { text: String(b.text || '').slice(0, 6000), documents };
+    const team = await db.prepare('SELECT name FROM teams WHERE id = ?').bind(teamId).first();
+    const scope = { team: team?.name, meet: `${meet.title} on ${meet.date}` };
+    if (path.endsWith('/prompt')) return json(meetEventsChat(input, scope));
+    const out = await askMeetEvents(env, db, me, input, scope, today);
+    const events = (Array.isArray(out?.events) ? out.events : []).map((x) => ({ name: str(x?.name, 60), time: meetTime(x?.time) })).filter((x) => x.name).slice(0, MAX_MEET_EVENTS);
+    return json({ answer: str(out?.answer, 400), events });
+  }
   if (path === '/api/meets/entry') { needTeam(); return json({ races: await setMeetEntry(db, teamId, me, role, b.meetEventId, b.personId, b.entered !== false, b.note) }); }
   if (path === '/api/schedule/week') { needTeam(); return json(b.clear ? await clearWeekTemplate(db, teamId, me, role, b) : await applyWeekTemplate(db, teamId, me, role, b)); }
   if (path === '/api/locations') {

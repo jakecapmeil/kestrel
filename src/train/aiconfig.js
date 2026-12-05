@@ -14,7 +14,7 @@ export class AiConfigError extends Error {}
 // Providers the server calls itself. Fixed addresses: a stored key is only ever sent to the provider's own host.
 export const SERVER_PROVIDERS = {
   anthropic: { label: 'Anthropic (Claude)', kind: 'anthropic', base: 'https://api.anthropic.com/v1', model: 'claude-sonnet-5-5', vision: true },
-  openai: { label: 'OpenAI', kind: 'openai', base: 'https://api.openai.com/v1', model: 'gpt-6.1-terra', vision: true },
+  openai: { label: 'OpenAI', kind: 'openai', base: 'https://api.openai.com/v1', model: 'gpt-6.2-sol', vision: true },
   gemini: { label: 'Google Gemini', kind: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-flash-latest', vision: true },
   openrouter: { label: 'OpenRouter', kind: 'openai', base: 'https://openrouter.ai/api/v1', model: 'openrouter/auto', vision: true },
   groq: { label: 'Groq', kind: 'openai', base: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', vision: false },
@@ -77,15 +77,43 @@ function cleanKey(v) {
   return k;
 }
 
-// -> { provider, tasks, providers: { id: { model, has_key, last4 } } }. Safe to send to the browser.
+// The model picked in the chat for each provider ({ anthropic: 'claude-opus-5-5' }), kept in ai_choice.tasks under
+// CHAT_MODELS beside the per-job providers. It applies to the chat (and the plan and schedule readers that share its
+// job) only; summaries and food keep the provider's own saved model.
+const CHAT_MODELS = '_chat_models';
+function chatModelsOf(raw) {
+  const out = {};
+  const m = raw?.[CHAT_MODELS];
+  if (m && typeof m === 'object') for (const [id, v] of Object.entries(m)) if (SERVER_PROVIDERS[id] && typeof v === 'string' && /^[\w.:/@+-]{1,120}$/.test(v)) out[id] = v;
+  return out;
+}
+
+// -> { provider, tasks, chatModels, providers: { id: { model, has_key, last4 } } }. Safe to send to the browser.
 export async function accountAi(db, personId) {
   const choice = await db.prepare('SELECT provider, tasks FROM ai_choice WHERE person_id = ?').bind(personId).first();
   const { results } = await db.prepare('SELECT provider, model, last4, key_enc FROM ai_keys WHERE person_id = ?').bind(personId).all();
   const providers = {};
   for (const r of results || []) if (SERVER_PROVIDERS[r.provider]) providers[r.provider] = { model: r.model, has_key: !!r.key_enc, last4: r.last4 };
+  const raw = parse(choice?.tasks);
   const tasks = {};
-  for (const [t, id] of Object.entries(parse(choice?.tasks))) if (TASK_IDS.includes(t) && CHOICES.includes(id)) tasks[t] = id;
-  return { provider: CHOICES.includes(choice?.provider) ? choice.provider : 'kestrel', tasks, providers, saved: !!choice };
+  for (const [t, id] of Object.entries(raw)) if (TASK_IDS.includes(t) && CHOICES.includes(id)) tasks[t] = id;
+  return { provider: CHOICES.includes(choice?.provider) ? choice.provider : 'kestrel', tasks, chatModels: chatModelsOf(raw), providers, saved: !!choice };
+}
+const tasksJson = (tasks, chatModels) => JSON.stringify({ ...tasks, ...(Object.keys(chatModels || {}).length ? { [CHAT_MODELS]: chatModels } : {}) });
+
+// Pick the model the chat uses on one provider (with a key saved), without changing the provider's model for other jobs.
+// Picking the provider's own saved model clears the chat's pick.
+export async function setChatModel(db, personId, id, model) {
+  const acct = await accountAi(db, personId);
+  if (!SERVER_PROVIDERS[id]) throw new AiConfigError('Pick a model from a provider whose key is saved on your account.');
+  if (!acct.providers[id]?.has_key) throw new AiConfigError(`Add your ${SERVER_PROVIDERS[id].label} API key first.`);
+  const mdl = cleanModel(model);
+  const chatModels = { ...acct.chatModels };
+  if (!mdl || mdl === (acct.providers[id].model || SERVER_PROVIDERS[id].model)) delete chatModels[id]; else chatModels[id] = mdl;
+  await db.prepare(
+    `INSERT INTO ai_choice (person_id, provider, tasks, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(person_id) DO UPDATE SET tasks = excluded.tasks, updated_at = excluded.updated_at`
+  ).bind(personId, acct.provider, tasksJson(acct.tasks, chatModels), Date.now()).run();
 }
 
 // Set the main provider and the per-job overrides. A provider with no key can't be chosen (browser providers excepted).
@@ -105,7 +133,7 @@ export async function setChoice(db, personId, { provider, tasks }) {
   await db.prepare(
     `INSERT INTO ai_choice (person_id, provider, tasks, updated_at) VALUES (?, ?, ?, ?)
      ON CONFLICT(person_id) DO UPDATE SET provider = excluded.provider, tasks = excluded.tasks, updated_at = excluded.updated_at`
-  ).bind(personId, main, JSON.stringify(per), Date.now()).run();
+  ).bind(personId, main, tasksJson(per, acct.chatModels), Date.now()).run();
 }
 
 // Save a provider's model and/or key. No key in the call keeps the saved one; a first save needs one.
@@ -132,8 +160,10 @@ export async function removeProvider(db, personId, id) {
   const acct = await accountAi(db, personId);
   if (!acct.saved) return;
   const tasks = Object.fromEntries(Object.entries(acct.tasks).filter(([, v]) => v !== id));
+  const chatModels = { ...acct.chatModels };
+  delete chatModels[id];
   await db.prepare('UPDATE ai_choice SET provider = ?, tasks = ?, updated_at = ? WHERE person_id = ?')
-    .bind(acct.provider === id ? 'kestrel' : acct.provider, JSON.stringify(tasks), Date.now(), personId).run();
+    .bind(acct.provider === id ? 'kestrel' : acct.provider, tasksJson(tasks, chatModels), Date.now(), personId).run();
 }
 
 export async function removeAll(db, personId) {
@@ -153,7 +183,8 @@ export async function modelFor(env, db, personId, task, only = '') {
   const p = SERVER_PROVIDERS[id];
   const row = await db.prepare('SELECT key_enc, model FROM ai_keys WHERE person_id = ? AND provider = ?').bind(personId, id).first();
   if (!row?.key_enc) return { mode: 'missing', id, label: p.label };
-  return { mode: 'own', id, kind: p.kind, base: baseOf(env, id), model: row.model || p.model, key: await decryptKey(env, row.key_enc, personId), label: p.label, vision: p.vision };
+  const model = (task === 'chat' && acct.chatModels[id]) || row.model || p.model;
+  return { mode: 'own', id, kind: p.kind, base: baseOf(env, id), model, key: await decryptKey(env, row.key_enc, personId), label: p.label, vision: p.vision };
 }
 
 // The key of one provider, for listing its models from the settings page.

@@ -865,6 +865,11 @@ button.kv-link-sm{background:none;border:0;box-shadow:none;height:auto;padding:4
 /* Not red: the pop-up sits over screens that already have their one red action. */
 .k-notif-btns button.pri{background:var(--inverse);color:var(--on-inverse);}
 .k-notif-btns button:disabled{opacity:.6;cursor:default;}
+/* Working: the Reassess button pulses so the wait reads as progress, not a dead button. Done: the title turns accent. */
+.k-notif.busy .k-notif-btns button.pri:disabled{opacity:1;animation:k-notif-pulse 1.2s var(--ease-out) infinite alternate;}
+@keyframes k-notif-pulse{from{opacity:1;}to{opacity:.55;}}
+@media (prefers-reduced-motion:reduce){ .k-notif.busy .k-notif-btns button.pri:disabled{animation:none;} }
+.k-notif.done .k-notif-t{color:var(--accent-ink);}
 @media (min-width:1024px){ .k-notif{left:auto;right:24px;top:20px;transform:translate3d(0,var(--dy,0px),0);animation-name:k-notif-in-r;}
   .k-notif.out{transform:translate3d(0,calc(-100% - 24px),0);}
   @keyframes k-notif-in-r{from{opacity:0;transform:translate3d(0,calc(-100% - 24px),0);}to{opacity:1;transform:none;}} }
@@ -885,3 +890,28 @@ button.kv-link-sm{background:none;border:0;box-shadow:none;height:auto;padding:4
 @media (max-width:767px){ .kv-meet-panel{padding-left:0;} }
 /* Teammates to enter wrap onto more lines instead of scrolling sideways: every name stays in view. */
 .kv-meet-race .kv-chips{flex-wrap:wrap;overflow:visible;animation:none;-webkit-mask-image:none;mask-image:none;}
+/* The order of events: number, start time, event, then the move and remove buttons at the end of the line. */
+.kv-meet-list{display:flex;flex-direction:column;gap:var(--s-3);}
+.kv-meet-n{flex:none;min-width:24px;height:24px;padding:0 6px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--text-2);font:600 var(--fs-sm)/24px var(--font-ui);text-align:center;font-variant-numeric:tabular-nums;}
+.kv-meet-t{flex:none;color:var(--text-2);font:600 var(--fs-sm) var(--font-ui);font-variant-numeric:tabular-nums;}
+.kv-meet-time{flex:none;width:108px;height:36px;padding:0 8px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);color:var(--text);font:500 var(--fs-sm) var(--font-ui);font-variant-numeric:tabular-nums;}
+.kv-meet-time:focus{outline:2px solid var(--accent);outline-offset:1px;}
+.kv-meet-nm{flex:1;min-width:0;display:flex;align-items:baseline;flex-wrap:wrap;column-gap:var(--s-2);}
+.kv-meet-nm b{min-width:0;overflow-wrap:anywhere;}
+.kv-meet-move{margin-left:auto;display:inline-flex;gap:2px;flex:none;}
+.kv-meet-rh .kv-meet-move .kv-x{margin-left:0;}
+.kv-meet-move .kv-x:disabled{opacity:.3;cursor:default;}
+.kv-meet-race.mine b{color:var(--accent-ink);}
+.kv-meet-tabs{align-items:center;}
+.kv-meet-tabs .kv-link-sm{margin-left:auto;}
+.kv-meet-tools{margin:0;}
+/* Phones: number, time and the move buttons on one line, the event's name under them at full width. */
+@media (max-width:767px){ .kv-meet-rh{flex-wrap:wrap;row-gap:4px;} .kv-meet-nm{order:3;flex-basis:100%;} .kv-meet-time{width:120px;height:40px;} .kv-meet-move{margin-left:auto;} .kv-meet-move .kv-x{width:var(--tap);height:var(--tap);} }
+/* The upload dialog's preview: one editable line per event. */
+.k-meetrows{display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow:auto;margin:8px 0;}
+.k-meetrow{display:flex;align-items:center;gap:6px;}
+.k-meetrow .n{flex:none;width:28px;text-align:right;color:var(--text-2);font-variant-numeric:tabular-nums;}
+.k-meetrow .t{flex:none;width:108px;}
+.k-meetrow .nm{flex:1;min-width:0;}
+.k-meetrow button{flex:none;width:32px;height:32px;padding:0;border:0;border-radius:var(--r-pill);background:none;color:var(--text-2);font:600 var(--fs-md)/1 var(--font-ui);cursor:pointer;}
+.k-meetrow button:disabled{opacity:.3;cursor:default;}
