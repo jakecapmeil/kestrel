@@ -92,6 +92,11 @@
     }, 140);
     let html;
     try { html = await fn(arg); }
+    catch(err){
+      // The placeholder must not stay up when the screen failed to load: say so, with a way to try again.
+      if(V.token === token && el.querySelector('.kv-skel')) el.innerHTML = empty({ title:'This didn’t load', text:'Check your connection and try again.', btns:'<button type="button" data-a="kvRetry">Try again</button>' });
+      throw err;
+    }
     finally { if(V.token === token){ clearTimeout(V.busyT); V.busyT = 0; el.classList.remove('kv-busy'); } }
     if(V.token !== token || currentPage !== 'v') return;
     // Same shell as on show (same team, still on one): refresh what is inside it in place.
@@ -136,6 +141,7 @@
     V.enterT = setTimeout(()=> el.classList.remove('kv-enter'), 1400);
   }
   const redraw = (opts)=>{ V.keepScroll = true; return draw(opts); };
+  ACT.kvRetry = ()=> draw();
   // html{scroll-behavior:smooth} (motion.css) would animate these: a restore or a new screen should just be there.
   // Old WebKit (iOS app WebViews) doesn't know behavior:'instant', so smooth scrolling is switched off around a plain jump.
   const jump = (y)=>{ const r = document.documentElement, was = r.style.scrollBehavior; r.style.scrollBehavior = 'auto'; window.scrollTo(0, y); r.style.scrollBehavior = was; };

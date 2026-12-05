@@ -593,12 +593,15 @@ export async function deleteHandRun(db, personId, id) {
 export async function restampPlanned(db, person, from, to = from, today = todayInTz()) {
   if (!from || from > today) return 0;
   if (!to || to > today) to = today;
-  if (typeof person === 'string') person = await loadPerson(db, person);
-  if (!person) return 0;
+  // The runs first: someone with none on those days costs one query (a team plan edit reaches a whole roster).
+  const id = typeof person === 'string' ? person : person?.id;
+  if (!id) return 0;
   const rows = (await db.prepare(
     'SELECT strava_id, date, category, distance_mi, effort, hr_effort, planned_type, planned_miles, plan_score FROM workouts WHERE person_id = ? AND date >= ? AND date <= ?'
-  ).bind(person.id, from, to).all()).results;
+  ).bind(id, from, to).all()).results;
   if (!rows.length) return 0;
+  if (typeof person === 'string') person = await loadPerson(db, person);
+  if (!person) return 0;
   const planned = await plannedDays(db, person, from, to);
   const stmts = [];
   for (const w of rows) {
