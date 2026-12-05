@@ -475,10 +475,15 @@ async function importRange(env, person, key, { oldest, newest, ai: useAi, lapBud
     metrics: metricsOf(r.a),
     summary: reportById.get(String(r.a.id)) || '',
   }));
-  // Days that already had runs before this sync: their line has to cover those runs too (below).
-  const freshDates = [...new Set(runs.map((r) => r.date))].sort();
-  const hadRuns = new Set(freshDates.length ? (await db.prepare(`SELECT DISTINCT date FROM workouts WHERE person_id = ? AND date IN (${freshDates.map(() => '?').join(',')})`)
-    .bind(person.id, ...freshDates).all()).results.map((r) => r.date) : []);
+  // Recent days that already had runs before this sync: their line has to cover those runs too (below). Older days
+  // (a history import) are left as they are.
+  const freshDates = [...new Set(runs.map((r) => r.date))].filter((d) => d >= recentFrom).sort();
+  const hadRuns = new Set();
+  for (let i = 0; i < freshDates.length; i += 90) {
+    const chunk = freshDates.slice(i, i + 90);
+    (await db.prepare(`SELECT DISTINCT date FROM workouts WHERE person_id = ? AND date IN (${chunk.map(() => '?').join(',')})`)
+      .bind(person.id, ...chunk).all()).results.forEach((r) => hadRuns.add(r.date));
+  }
   let imported = 0;
   const finalCat = new Map(); // after logWorkouts' pace check
   for (let i = 0; i < rows.length; i += 60) {

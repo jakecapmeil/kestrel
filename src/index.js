@@ -476,8 +476,16 @@ async function saveTeamPlans(db, teamId, byId, plans, spec = null, map = null) {
   }
   await db.batch(stmts);
   // Runs already logged this week are graded against the plan as it now stands (renumbering levels alone changes nothing).
-  const today = todayInTz();
-  await restampMany(db, (await teamPlanAthletes(db, teamId)).map((p) => p.id), weekStartOf(today), today, today);
+  // Only athletes with a run this week are touched, found in one query per 90.
+  const today = todayInTz(), from = weekStartOf(today);
+  const ids = (await teamPlanAthletes(db, teamId)).map((p) => p.id);
+  const ran = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    ran.push(...(await db.prepare(`SELECT DISTINCT person_id FROM workouts WHERE date >= ? AND date <= ? AND person_id IN (${chunk.map(() => '?').join(',')})`)
+      .bind(from, today, ...chunk).all()).results.map((r) => r.person_id));
+  }
+  await restampMany(db, ran, from, today, today);
 }
 // old level -> new level for every level whose number changes, or null when none does.
 function levelMoves(old, next, map) {
