@@ -14,7 +14,7 @@ import { BUILTIN, DEFAULTS, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, co
 import { PLANS, plansOf, rankOf, milesOfRank, rankForMiles, libraryRank, validateTeamPlans, expandPlanSpec, PlanFormatError, levelByMiles, scaleLevel, setPlanCell, addLevel, removeLevel } from './train/plans.js';
 import { getLog, sessionsOf, setRunTag, addCustomTag, removeCustomTag, saveDay, setDayTrack, libraryMeta, setFiveK, fiveKFor, setPrs, getPrs, LogError } from './train/log.js';
 import { WORKOUTS, WORKOUT_GROUPS, workoutGroup, workoutTargets, personalWorkout } from './train/workouts.js';
-import { maxHrFor, vo2rFor, editRuns, handLaps, bodyStatus, followSplitsText } from './train/coach.js';
+import { maxHrFor, vo2rFor, editRuns, handLaps, bodyStatus, followSplitsText, restampMany } from './train/coach.js';
 import { SUMMARY_RUBRIC, activityFacts, templateReport, templateDayLine, allowedNumbers, ungroundedNumbers } from './train/runfacts.js';
 import { paceStructure } from './train/grade.js';
 import { todayInTz, weekStartOf, weekKindOf, meetDates, WEEK_KINDS, getCoachContext, compactFitness, loadPerson, planFor, COACH_TOOLS, callCoachTool, personForToken, workoutsForApp, issueCoachToken, CoachError, addHandRun, deleteHandRun } from './train/coach.js';
@@ -44,6 +44,7 @@ import { feedActivities, setActivityPrivacy, friendsView, requestFriend, respond
 import { TrackError, prefsOf, cleanPrefs, trackMeta, xtrainView, saveXtrain, deleteXtrain, foodView, saveFood, deleteFood, recentFoods, goalsView, saveGoal, deleteGoal, goalFromProfile, setGoals, deleteGoalForCoach } from './train/tracking.js';
 import { shareOf, cleanShare, ShareError, exportDataset } from './train/dataset.js';
 import { getDays, rolesOf } from './train/log.js';
+import { sessionFacts, refreshDayLine } from './train/dayline.js';
 import { importModel, exportToGithub, exportToHuggingface, modelFile, SOURCES } from './labsync.js';
 
 class BadRequest extends Error {}
@@ -359,14 +360,6 @@ async function deleteMe(db, me) {
 }
 
 // The facts about a session's activities, from the runner's own paces and heart rate (train/runfacts.js).
-async function sessionFacts(db, personId, sess) {
-  const ctx = { maxHr: await maxHrFor(db, personId), vo2r: await vo2rFor(db, personId) };
-  return (sess.activities || []).map((a) => activityFacts({
-    id: a.id, name: a.name, type: a.category === 'crosstrain' ? '' : 'Run', category: a.category, miles: a.miles, sec: a.moving_sec,
-    avg_hr: a.avg_hr, max_hr: a.max_hr, elev_ft: a.elev_ft, laps: a.laps, track: a.track,
-    paceInfo: paceStructure({ distance_mi: a.miles, moving_sec: a.moving_sec, avg_hr: a.avg_hr, laps: a.laps, elev_gain_ft: a.elev_ft, name: a.name }, ctx),
-  }, ctx));
-}
 
 // A save of the runner's corrections, whichever page sent it (the day or session editor, the old splits card): rescore
 // the runs (editRuns), bring the day's splits line along, write each changed session's report again on its own day,
@@ -400,15 +393,6 @@ async function rewriteFromFacts(db, personId, date, changed) {
   if (line) await saveDay(db, personId, date, { day_line: line });
 }
 
-// A run added or deleted by hand: the day's line (when it has one) is written again from the runs now on the day, so
-// it neither leaves the new run out nor names the deleted one.
-async function refreshDayLine(db, personId, date) {
-  const day = (await getDays(db, personId, date, date))[0];
-  if (!day?.day_line) return;
-  const all = [];
-  for (const s of (day.sessions || []).filter((x) => x.main_id && !x.manual)) all.push({ main_id: String(s.main_id), facts: await sessionFacts(db, personId, s) });
-  await saveDay(db, personId, date, { day_line: (all.length && templateDayLine(all)) || '' });
-}
 
 // ------------------------------------------------------------------ teams
 
@@ -492,6 +476,17 @@ async function saveTeamPlans(db, teamId, byId, plans, spec = null, map = null) {
     }
   }
   await db.batch(stmts);
+  // Runs already logged this week are graded against the plan as it now stands (renumbering levels alone changes nothing).
+  // Only athletes with a run this week are touched, found in one query per 90.
+  const today = todayInTz(), from = weekStartOf(today);
+  const ids = (await teamPlanAthletes(db, teamId)).map((p) => p.id);
+  const ran = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    ran.push(...(await db.prepare(`SELECT DISTINCT person_id FROM workouts WHERE date >= ? AND date <= ? AND person_id IN (${chunk.map(() => '?').join(',')})`)
+      .bind(from, today, ...chunk).all()).results.map((r) => r.person_id));
+  }
+  await restampMany(db, ran, from, today, today);
 }
 // old level -> new level for every level whose number changes, or null when none does.
 function levelMoves(old, next, map) {

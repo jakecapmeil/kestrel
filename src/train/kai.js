@@ -343,7 +343,7 @@ export async function levelStatus(db, person, today, health) {
   };
 }
 
-export async function setRank(db, person, to, reason, source) {
+export async function setRank(db, person, to, reason, source, today = todayInTz()) {
   const from = rankOf(person);
   await db.batch([
     db.prepare('UPDATE people SET plan_rank = ?, coach_rank = COALESCE(coach_rank, ?) WHERE id = ?').bind(to, from, person.id),
@@ -351,6 +351,8 @@ export async function setRank(db, person, to, reason, source) {
       .bind('lc_' + crypto.randomUUID(), person.id, from, to, String(reason || '').slice(0, 300), source, Date.now()),
   ]);
   person.plan_rank = to;
+  // The new level starts today: a run already logged today is graded against it. Earlier days keep the level they had.
+  try { await restampPlanned(db, person, today, today, today); } catch (e) { console.error('restamp', person.id, e?.message || e); }
   return { from_miles: milesOfRank(person, from), to_miles: milesOfRank(person, to) };
 }
 
@@ -362,7 +364,7 @@ export async function autoLevel(db, person, today, health) {
   if (dow < 1 || dow > 3) return null;
   const st = await levelStatus(db, person, today, health);
   if (!st?.ready) return null;
-  const moved = await setRank(db, person, st._rank + 1, `Three steady weeks at about ${st.weekly_miles} mi, healthy and feeling good.`, 'auto');
+  const moved = await setRank(db, person, st._rank + 1, `Three steady weeks at about ${st.weekly_miles} mi, healthy and feeling good.`, 'auto', today);
   return { ...moved, reason: 'Three steady weeks near your mileage, healthy and feeling good.' };
 }
 
@@ -373,11 +375,11 @@ export async function changeLevel(db, person, direction, reason, today, health) 
   if (direction === 'up') {
     if (person.plan_source === 'team') throw new PlanError(st.ready ? 'You are ready for the next level, but your captain decides when to move up. Kestrel AI has flagged it for them.' : 'Your captain decides when you move up a level.');
     if (!st.ready) throw new PlanError(`Not ready to level up yet: ${st.gates.filter((g) => !g.ok).map((g) => g.label).join('; ')}.`);
-    return await setRank(db, person, st._rank + 1, reason || 'Ready for more', 'kai');
+    return await setRank(db, person, st._rank + 1, reason || 'Ready for more', 'kai', today);
   }
   if (direction === 'down') {
     if (st._rank <= 1) throw new PlanError('Already on the lightest plan.');
-    return await setRank(db, person, st._rank - 1, reason || 'Backing off', 'kai');
+    return await setRank(db, person, st._rank - 1, reason || 'Backing off', 'kai', today);
   }
   throw new PlanError('direction must be up or down');
 }

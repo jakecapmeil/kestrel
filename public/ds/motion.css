@@ -80,3 +80,12 @@ body .wrap > .page-tabs.k-has-ind .page-tab.active svg{background:transparent;tr
 #pageV{transition:opacity 220ms var(--ease-out);}
 #pageV.kv-busy{opacity:.45;pointer-events:none;}
 .k-counting{font-variant-numeric:tabular-nums;}
+
+/* Loading placeholders (views.js SKELETON): card-shaped greys with a slow sheen passing over them. */
+@keyframes k-sheen{from{background-position:120% 0;}to{background-position:-20% 0;}}
+.kv-skel{display:flex;flex-direction:column;gap:var(--s-3);padding-top:var(--s-2);animation:kv-fade 240ms var(--ease-out) backwards;}
+.kv-skel i{display:block;border-radius:var(--r-lg);background:linear-gradient(100deg,var(--surface-2) 40%,color-mix(in srgb,var(--surface-2) 55%,var(--surface)) 50%,var(--surface-2) 60%) 0 0/300% 100%;animation:k-sheen 1.4s linear infinite;}
+.kv-skel .h{height:34px;width:46%;border-radius:var(--r-md);}
+.kv-skel .s{height:14px;width:30%;border-radius:var(--r-sm);margin-bottom:var(--s-2);}
+.kv-skel .c1{height:150px;} .kv-skel .c2{height:96px;} .kv-skel .c3{height:190px;}
+@media (prefers-reduced-motion:reduce){ .kv-skel i{animation:none;} }

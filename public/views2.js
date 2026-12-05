@@ -343,7 +343,7 @@
           <label><span>Started at</span><input name="start" type="time" value="${start}"></label>
           <label><span>Run type</span><select name="tag">${types}</select></label></div>
         <label><span>Name (optional)</span><input name="name" maxlength="200" placeholder="Treadmill, Easy loop with the team"></label>
-        <label class="kv-check"><input type="checkbox" name="track"> On the track</label>
+        <label class="kv-check sw-row"><span>On the track</span><input type="checkbox" class="k-sw" role="switch" name="track"></label>
         <div class="kv-btns"><button type="submit" class="pri">Add run</button><button type="button" data-a="back">Cancel</button><span class="kv-hint" id="addRunMsg" role="status"></span></div>
       </form></section>
       ${card('Then', '', '<div class="kv-how"><p><b>Splits:</b> open the run and press Edit session to type its laps or reps.</p><p><b>Distance:</b> miles or metres. Pick the unit, or type it: 5 mi, 3200 m, 5k.</p><p><b>Time:</b> 40:00, 1:05:30, or just minutes (40).</p><p><b>Watch caught it after all?</b> Delete this one from its page, so it isn’t counted twice.</p></div>')}</div>`;
