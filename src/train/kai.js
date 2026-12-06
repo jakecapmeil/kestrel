@@ -18,6 +18,7 @@ import { BODY_PARTS } from './body.js';
 import { workoutTargets } from './workouts.js';
 import { getFitness } from './fitness.js';
 import { getDays } from './log.js';
+import { shoesForDay } from './shoes.js';
 
 export { PlanError, PlanRefusal, normType, DAY_TYPES };
 const HARD = new Set(['Workout', 'Race']);
@@ -203,6 +204,9 @@ export async function planWeek(db, person, weekStart, today, health, fitness) {
     }
   }
   for (const d of days) delete d.structured;
+  // The shoes each day shows are the runner's own pairs for that kind of day, not the team plan's (shoes.js).
+  const own = await ownShoes(db, person.id);
+  for (const d of days) if (d.base) d.base = { ...d.base, shoes: shoesForDay(d.type, d.date, d.base.shoes, [d.base.notes, d.detail].join(' '), own) };
   return {
     week_of: weekStart, week_type: days[0]?.base?.week || base.week_type || '',
     source: base.plan_source, target_miles: base.target_miles,
@@ -211,6 +215,11 @@ export async function planWeek(db, person, weekStart, today, health, fitness) {
     ...(base.notes.length ? { notes: base.notes } : {}),
     days,
   };
+}
+
+async function ownShoes(db, personId) {
+  const row = await db.prepare("SELECT CASE WHEN json_valid(settings) THEN json_extract(settings, '$.shoes') END AS shoes FROM people WHERE id = ?").bind(personId).first().catch(() => null);
+  try { const list = JSON.parse(row?.shoes || '[]'); return Array.isArray(list) ? list : []; } catch { return []; }
 }
 
 function effectiveDay(date, base, change, today, health) {

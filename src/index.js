@@ -18,6 +18,7 @@ import { maxHrFor, vo2rFor, editRuns, handLaps, bodyStatus, followSplitsText, re
 import { SUMMARY_RUBRIC, activityFacts, templateReport, templateDayLine, allowedNumbers, ungroundedNumbers } from './train/runfacts.js';
 import { paceStructure } from './train/grade.js';
 import { todayInTz, withTz, adoptTz, storedTz, inPersonTz, validTz, weekStartOf, weekKindOf, meetDates, WEEK_KINDS, getCoachContext, compactFitness, loadPerson, planFor, COACH_TOOLS, callCoachTool, personForToken, workoutsForApp, issueCoachToken, CoachError, addHandRun, deleteHandRun } from './train/coach.js';
+import { SHOE_USES, pickShoe } from './train/shoes.js';
 import { connect as icuConnect, disconnect as icuDisconnect, status as icuStatus, syncPerson, importHistory, syncDue, IntervalsError, SYNC_CRON, splitsText as icuSplitsText } from './train/intervals.js';
 import { getFitness, recomputeFitness, fitnessHistory, dropAutoPrsFrom } from './train/fitness.js';
 import { snapshotDue, calibrationFor } from './train/calibration.js';
@@ -250,13 +251,7 @@ async function updateMe(db, me, b) {
 // Shoe tracker. Shoes live in settings.shoes, each with the kinds of run it is for (uses). Every run counts toward one
 // pair: the one picked by hand on the run (run_shoes), else the first active pair for that kind of run, else the first
 // active pair with no kinds set (worn for anything). Runs no pair covers are "unassigned".
-const SHOE_USES = ['easy', 'long', 'workout', 'race', 'warmup'];
 const shoeUseOf = (w, role) => (role === 'warmup' || role === 'cooldown' || w.category === 'shakeout' ? 'warmup' : { long: 'long', workout: 'workout', race: 'race' }[w.category] || 'easy');
-const activeOn = (sh, date) => (sh.since || '0000-00-00') <= date && (!sh.retired || date <= sh.retired);
-function pickShoe(shoes, date, use) {
-  const on = shoes.filter((sh) => activeOn(sh, date));
-  return on.find((sh) => sh.uses?.includes(use)) || on.find((sh) => !sh.uses?.length) || null;
-}
 // -> Map(workout id -> { shoe_id, auto, use, miles, date })
 async function shoeAssignments(db, me, shoes, ids = null) {
   const from = shoes.reduce((m, sh) => (sh.since && sh.since < m ? sh.since : m), '9999-12-31');

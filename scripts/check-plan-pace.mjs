@@ -1,10 +1,13 @@
 // An easy-type day is judged on pace too (log.js dayPlanTag): run well faster than the pace the plan gave, or two miles
 // or more at steady pace or faster by the runner's own paces, and it is not "On plan". The 2026-12-05 case is real: a
 // "Long run 7.5, Easy 8:00-8:45/mi" day run as 8.01 mi at 6:58 with four miles at 6:05-6:25 used to be "On plan".
+// Also the shoes a planned day shows (shoes.js): the runner's own pairs for that kind of day, not the team plan's column,
+// and none when the day's notes already say which.
 // Run: node --no-warnings scripts/check-plan-pace.mjs
 import assert from 'node:assert/strict';
 import { dayPlanTag } from '../src/train/log.js';
 import { plannedPaceOf, fastStretch } from '../src/train/grade.js';
+import { shoesForDay } from '../src/train/shoes.js';
 
 // The plan's words -> a pace range in seconds per mile.
 assert.equal(plannedPaceOf('Long run', '7.5', 'MEDIUM. Easy 8:00-8:45/mi.'), '480-525');
@@ -60,4 +63,20 @@ assert.equal(dayPlanTag([{ ...nov30, planned_miles: 5 }], 6.51, 2, VO2R).reason,
 const wo = { ...dec5, category: 'workout', planned_type: 'Workout', planned_miles: 8, planned_pace: '' };
 assert.equal(dayPlanTag([wo], 8.01, 7, VO2R).tone, 'on');
 
-console.log('plan pace checks passed');
+// Shoes: the 2026-12-01 day showed the team plan's "Rebel" under notes that said "Shoes: Pegasus + Streakfly".
+const own = [
+  { name: 'Vomero Plus', since: '2026-11-30', uses: ['easy', 'long'] }, { name: 'Pegasus Plus', since: '2026-11-30', uses: ['warmup'] },
+  { name: 'Streakfly', since: '2026-11-30', uses: ['workout'] }, { name: 'Victory 2', since: '2026-11-30', uses: ['race'] },
+  { name: 'Old Pegs', since: '2025-01-01', retired: '2026-11-29', uses: ['warmup'] },
+];
+assert.equal(shoesForDay('Workout', '2026-12-01', 'Rebel', '1.5 WU 1.5 CD. Shoes: Pegasus + Streakfly', own), '', 'the notes say it');
+assert.equal(shoesForDay('Workout', '2026-12-08', 'Rebel', '1.5 WU 1.5 CD', own), 'Pegasus Plus + Streakfly');
+assert.equal(shoesForDay('Race', '2026-12-12', 'Spikes, 1080', '', own), 'Pegasus Plus + Victory 2');
+assert.equal(shoesForDay('Long run', '2026-12-05', '1080', '', own), 'Vomero Plus');
+assert.equal(shoesForDay('Shakeout', '2026-12-04', '', '', own), 'Pegasus Plus');
+assert.equal(shoesForDay('Off', '2026-12-06', '1080', '', own), '');
+assert.equal(shoesForDay('Workout', '2026-11-20', 'Rebel', '', own), 'Old Pegs', 'pairs worn then, not now');
+assert.equal(shoesForDay('Workout', '2026-12-08', 'Rebel', '', []), 'Rebel', 'no shoes of their own: the plan\'s');
+assert.equal(shoesForDay('Easy', '2026-12-08', '1080', '', [{ name: 'Anything', uses: [] }]), 'Anything', 'a pair for anything');
+
+console.log('plan pace and day shoe checks passed');
