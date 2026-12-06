@@ -30,6 +30,12 @@
 	<string>Kestrel uses the camera when you photograph a meal, so Kestrel AI can estimate it for your fuel log.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Kestrel uses your location while you record a run, to measure distance and pace and draw your route.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Kestrel keeps measuring your run while your phone is locked or in your pocket, and only while you are recording.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Kestrel uses the microphone when you tap Speak to describe a meal.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

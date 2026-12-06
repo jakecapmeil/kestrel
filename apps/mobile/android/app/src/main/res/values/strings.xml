@@ -4,4 +4,6 @@
     <string name="title_activity_main">Kestrel</string>
     <string name="package_name">com.jakecapmeil.kestrel</string>
     <string name="custom_url_scheme">com.jakecapmeil.kestrel</string>
+    <!-- The notification Android shows while a run is being recorded with the phone locked (background geolocation). -->
+    <string name="capacitor_background_geolocation_notification_channel_name">Run recording</string>
 </resources>

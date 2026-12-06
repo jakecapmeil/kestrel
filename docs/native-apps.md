@@ -19,6 +19,7 @@ Icons come from `apps/icon/` (`icon.svg` for iOS and Android, `mac-icon.svg` for
   - Camera, photos, microphone and speech for food photos and Speak.
   - Location for recording a run.
   - On Android: `CAMERA`, `RECORD_AUDIO` and location.
+- **Recording with the phone locked** (app builds made after December 2026; iOS 1.2 build 4 and Android 1.0 don't have it): `@capacitor-community/background-geolocation` keeps the GPS going while a run is recorded (public/record.js uses it when `Capacitor.isPluginAvailable('BackgroundGeolocation')`, and the browser's GPS otherwise, so older app builds and the website behave as before). iOS: `NSLocationAlwaysAndWhenInUseUsageDescription` and `UIBackgroundModes` → `location` in `Info.plist`. Android: the plugin adds a location foreground service with a "Kestrel is recording your run" notification (channel "Run recording"), plus `FOREGROUND_SERVICE_LOCATION` and `POST_NOTIFICATIONS`. The watcher only exists between Start and Finish; the idle Record screen warms the browser's GPS only. App Review: say background location is used only while the runner is recording a run. Needs a new app build (`npm run sync` in apps/mobile, then build in Xcode / Android Studio).
 
 ## Building
 

@@ -1,6 +1,8 @@
 // Record: track a run with the phone's GPS (Record tab), then save it to the training log or export a GPX file.
 // Runs after the main script, which owns $, escapeHtml, apiPost, activePersonId, todayKey, isRealPerson and navGo.
-// Browsers only deliver GPS while the page is open, so the screen is kept awake (wake lock) while recording.
+// Browsers only deliver GPS while the page is open, so the screen is kept awake (wake lock) while recording. In the iOS
+// and Android apps a native watcher (@capacitor-community/background-geolocation, apps/mobile) does the recording, so the
+// run keeps measuring with the phone locked; an app build without it falls back to the browser's GPS.
 // States: idle -> count (3, 2, 1; tap to skip) -> recording <-> paused -> done (hold to finish) -> idle.
 (function(){
   const MI = 1609.344;
@@ -47,17 +49,39 @@
   }
 
   // ---------- GPS
-  function watchStart(){
-    if(R.watch !== null) return;
+  // R.watch: null, { id } (the browser's watch) or { native:true, id } (the app's background watcher; id arrives later).
+  const nativeGps = ()=>{
+    const C = window.Capacitor;
+    return C?.isNativePlatform?.() && C.isPluginAvailable?.('BackgroundGeolocation') ? C.Plugins.BackgroundGeolocation : null;
+  };
+  // bg: a run is being recorded, so in the app it has to keep going in a pocket. The idle Record screen only warms the
+  // browser's GPS (no "using your location" notification before a run starts).
+  function watchStart(bg){
+    const nat = bg ? nativeGps() : null;
+    if(R.watch !== null){ if(!nat || R.watch.native) return; watchStop(); }
+    if(nat){
+      const w = { native:true, id:null };
+      R.watch = w;
+      nat.addWatcher({ backgroundTitle:'Kestrel is recording your run', backgroundMessage:'Pause or finish it in Kestrel to stop.', requestPermissions:true, stale:false, distanceFilter:0 }, (loc, err)=>{
+        if(R.watch !== w) return;
+        if(err){ R.err = err.code === 'NOT_AUTHORIZED' ? 'blocked' : 'waiting'; paintLive(); return; }
+        if(loc) onFix({ coords:{ latitude:loc.latitude, longitude:loc.longitude, accuracy:loc.accuracy, altitude:loc.altitude ?? null }, timestamp:loc.time || Date.now() });
+      }).then((id)=>{ if(R.watch === w) w.id = id; else nat.removeWatcher({ id }).catch(()=>{}); })
+        .catch(()=>{ if(R.watch === w){ R.watch = null; watchStart(false); } });
+      return;
+    }
     if(!('geolocation' in navigator)){ R.err = 'nogps'; return; }
-    R.watch = navigator.geolocation.watchPosition(onFix, (e)=>{
+    R.watch = { id: navigator.geolocation.watchPosition(onFix, (e)=>{
       R.err = e.code === 1 ? 'blocked' : 'waiting';
       paintLive();
-    }, { enableHighAccuracy:true, maximumAge:0, timeout:20000 });
+    }, { enableHighAccuracy:true, maximumAge:0, timeout:20000 }) };
   }
   function watchStop(){
-    if(R.watch !== null) navigator.geolocation.clearWatch(R.watch);
+    const w = R.watch;
     R.watch = null;
+    if(!w) return;
+    if(w.native){ if(w.id !== null) nativeGps()?.removeWatcher({ id:w.id }).catch(()=>{}); }
+    else navigator.geolocation.clearWatch(w.id);
   }
 
   function onFix(p){
@@ -119,10 +143,10 @@
     clearTimeout(R.countT);
     Object.assign(R, { state:'recording', pts:[], dist:0, el:0, splits:[], lastT:0, startedAt:Date.now(), summary:null, effort:0 });
     buzz(30);
-    watchStart(); startClock(); lockOn(); persist(); render();
+    watchStart(true); startClock(); lockOn(); persist(); render();
   }
   function pause(){ stopClock(); R.state = 'paused'; R.lastT = 0; buzz(15); persist(); render(); }
-  function resume(){ R.state = 'recording'; R.lastT = 0; buzz(15); watchStart(); startClock(); lockOn(); persist(); render(); }
+  function resume(){ R.state = 'recording'; R.lastT = 0; buzz(15); watchStart(true); startClock(); lockOn(); persist(); render(); }
   function finish(){
     stopClock();
     const total = R.el;
