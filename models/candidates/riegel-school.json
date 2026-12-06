@@ -1,0 +1,15 @@
+{
+ "kestrel": 1,
+ "slug": "riegel-school",
+ "name": "Riegel, school fit",
+ "version": "2026-12",
+ "kind": "riegel",
+ "task": "race",
+ "license": "CC-BY-4.0",
+ "description": "Riegel's formula t2 = t1 x (d2/d1)^1.153 from your nearest PR, with the exponent fitted to college and high-school runners instead of 1.06. A better Riegel for 800 m to 3200 m only: at 5K it is already a little worse than 1.06 and past 5K it predicts far too slow. KestrelPredict-Lite, the default, is still more accurate at these distances on runners neither saw, so pick this for the 800, 1600 or 3200 slot only if you want a plain formula, and leave the 5K and up on another model.",
+ "trained_on": "Exponent and range fitted in closed form (weighted median; 80% quantile) on 3488 races: NRCD v2.1.0 collegiate results (Zenodo 22077479, CC BY 4.0) and the training half of the Ontario high-school finalists (Mendeley 7rxh2z7vrc, CC BY 4.0). Flat races only. research/weight-edits/formulas.py.",
+ "weights": {
+  "exponent": 1.153,
+  "sd": 0.0353
+ }
+}
