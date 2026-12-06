@@ -892,8 +892,8 @@
         <label><span>Sleep (hours)</span><input class="kde-in" data-e="sleep_hours" inputmode="decimal" value="${esc(d.sleep_hours ?? '')}"></label>
       </div>
       ${lib?.workouts?.length ? `<label><span>Workout from the library</span><select class="kde-in" data-e="library_id"><option value="">None</option>${lib.workouts.map((w)=> `<option value="${esc(w.id)}"${w.id === d.library_id ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}</select></label>` : ''}
-      <label class="kde-check"><input type="checkbox" class="kde-in" data-e="strength"${d.strength ? ' checked' : ''}><span>Did strength or core</span></label>
-      <label class="kde-check"><input type="checkbox" class="kde-in" data-e="track"${d.track ? ' checked' : ''}><span>On the track <i>${E.locked ? 'The workout snaps to the lines: reps to 100 m, miles to eighths.' : 'Reps round to the nearest 100 m.'}</i></span></label>
+      <label class="kde-check"><span>Did strength or core</span><input type="checkbox" class="kde-in k-sw" role="switch" data-e="strength"${d.strength ? ' checked' : ''}></label>
+      <label class="kde-check"><span>On the track <i>${E.locked ? 'The workout snaps to the lines: reps to 100 m, miles to eighths.' : 'Reps round to the nearest 100 m.'}</i></span><input type="checkbox" class="kde-in k-sw" role="switch" data-e="track"${d.track ? ' checked' : ''}></label>
       <label><span>Notes</span><textarea class="kde-in" data-e="notes" rows="3" maxlength="2000" placeholder="How it felt, the weather, anything to remember">${esc(d.notes)}</textarea></label>
     </section>`;
   }

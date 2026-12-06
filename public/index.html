@@ -2110,7 +2110,7 @@
             <div class="field-grid">
               <label class="field"><span>Feel 1-10 (10 = great)</span><input type="number" min="1" max="10" step="1" id="tlFeel" inputmode="numeric"></label>
               <label class="field"><span>Sleep (hrs)</span><input type="number" min="0" max="24" step="0.5" id="tlSleep" inputmode="decimal"></label>
-              <label class="check-row full"><input type="checkbox" id="tlStrength"> Did strength / core</label>
+              <label class="check-row full sw-row"><span>Did strength / core</span><input type="checkbox" class="k-sw" role="switch" id="tlStrength"></label>
             </div>
             <div class="cluster">
               <button id="tlSave" type="button">Save day</button>
@@ -2380,8 +2380,8 @@
           <label class="personal-field-label">Sex (race models use it if you give it)
             <select id="personalSex"><option value="">Prefer not to say</option><option value="f">Female</option><option value="m">Male</option></select>
           </label>
-          <label class="check-row"><input type="checkbox" id="personalShare"> Show my weekly miles on my teams' mileage boards</label>
-          <label class="check-row"><input type="checkbox" id="personalShareActs"> Show my recent activities to my teammates, like Strava</label>
+          <label class="check-row sw-row"><span>Show my weekly miles on my teams' mileage boards</span><input type="checkbox" class="k-sw" role="switch" id="personalShare"></label>
+          <label class="check-row sw-row"><span>Show my recent activities to my teammates, like Strava</span><input type="checkbox" class="k-sw" role="switch" id="personalShareActs"></label>
           <div class="hint">Teammates see your name, colour, availability and RSVPs, plus your miles and activities unless you turn those off. Your health, body map and coach notes are only yours (and your AI coach's).</div>
           <div style="display:flex; gap:8px; align-items:center;">
             <button id="savePersonalBtn">Save</button>
@@ -2485,7 +2485,20 @@
     <div id="youIntegrationsView" class="you-stack" style="display:none;">
       <section class="you-sec">
         <h3 class="you-h">Watch and data</h3>
-        <p class="you-sub">Your runs flow in on their own once a watch is connected. Pick one way: Claude walks you through it, or do the steps yourself.</p>
+        <p class="you-sub">Your runs sync once you connect your watch. You can also use your Kestrel training data in Claude or ChatGPT.</p>
+      <div class="card" id="openaiCard" hidden>
+        <div class="card-title">Kestrel AI in ChatGPT</div>
+        <p class="hint">Open ChatGPT Plugins and add a custom MCP server with the address below. Choose OAuth and sign in to Kestrel to approve access. You can set up watch sync here in Kestrel.</p>
+        <div class="copy-row">
+          <textarea id="openaiUrl" aria-label="Kestrel MCP server address" readonly rows="1"></textarea>
+          <button id="copyOpenaiUrl" type="button">Copy address</button>
+        </div>
+        <div class="cluster u-mt3">
+          <a class="link-btn" href="https://chatgpt.com/plugins" target="_blank" rel="noopener">Open ChatGPT Plugins</a>
+          <button class="ghost" id="disconnectOpenai" type="button" hidden>Revoke OpenAI access</button>
+          <span class="hint" id="openaiStatus" role="status"></span>
+        </div>
+      </div>
       <div class="card setup-card" id="coachCard" style="display:none;">
         <details class="fold">
         <summary class="section-head">
@@ -4293,6 +4306,7 @@ function renderPersonal(){
   $('personalForm').classList.toggle('show', !!p);
   $('calendarFeedCard').style.display = p ? '' : 'none';
   $('coachCard').style.display = p ? '' : 'none';
+  $('openaiCard').hidden = !p;
   $('setupCard').style.display = p ? '' : 'none';
   if(!p) return;
 
@@ -4309,6 +4323,37 @@ function renderPersonal(){
   fetch('/api/calendar-link').then(r=>r.json()).then(d=>{ if(d.url) $('calendarFeedUrl').value = d.url; }).catch(()=>{});
   renderCoachSetup(p);
   renderSetup(p);
+  if(youView === 'integrations') renderOpenaiConnector();
+}
+
+async function renderOpenaiConnector(){
+  $('openaiUrl').value = location.origin + '/mcp/openai';
+  const copy = $('copyOpenaiUrl');
+  copy.onclick = async ()=>{
+    try{ await navigator.clipboard.writeText($('openaiUrl').value); }
+    catch{ $('openaiUrl').select(); document.execCommand('copy'); }
+    copy.textContent = 'Copied';
+    setTimeout(()=>{ copy.textContent = 'Copy address'; }, 1500);
+  };
+  const disconnect = $('disconnectOpenai');
+  const status = $('openaiStatus');
+  async function load(method){
+    try{
+      const res = await fetch('/api/coach/openai', { method });
+      if(!res.ok) throw new Error();
+      const { connected } = await res.json();
+      disconnect.hidden = !connected;
+      status.textContent = connected ? 'Connected' : method === 'DELETE' ? 'Access revoked' : '';
+    }catch{
+      status.textContent = method === 'DELETE' ? 'Could not revoke access. Try again.' : 'Could not check the connection.';
+    }
+  }
+  disconnect.onclick = async ()=>{
+    if(!confirm('Revoke all OpenAI plugin access to this Kestrel account?')) return;
+    disconnect.disabled = true;
+    try{ await load('DELETE'); }finally{ disconnect.disabled = false; }
+  };
+  await load('GET');
 }
 
 // --- Watch sync (intervals.icu) and Kestrel AI ---------------------------
