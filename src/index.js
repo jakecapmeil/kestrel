@@ -3003,7 +3003,15 @@ export default {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/mcp/') && !url.pathname.startsWith('/.well-known/')) return env.ASSETS.fetch(request);
     // The whole call runs in the runner's time zone: the phone's (X-Kestrel-TZ), else the one kept for them (route).
-    return withTz(request.headers.get('X-Kestrel-TZ'), () => handle(request, env, url));
+    const res = await withTz(request.headers.get('X-Kestrel-TZ'), () => handle(request, env, url));
+    // The same basics the static pages get (public/_headers), on what the Worker answers.
+    try {
+      res.headers.set('X-Content-Type-Options', 'nosniff');
+      res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+      res.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      if (!res.headers.has('Content-Security-Policy')) res.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+    } catch { /* a response with fixed headers */ }
+    return res;
   },
 };
 

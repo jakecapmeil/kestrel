@@ -1,0 +1,12 @@
+# Security headers for every page and file the asset layer serves (the Worker never sees these requests: wrangler.jsonc
+# run_worker_first covers only /api, /mcp and /.well-known; the Worker sets its own in src/index.js).
+# - No other site may put Kestrel in a frame (the sign-in and the AI connector's consent screen are pages of this app).
+# - No plugins, no <base> from anywhere else, http:// subresources are fetched as https://.
+# - The CSP stops there on purpose: a script-src or connect-src list would have to name Supabase, the weather and map
+#   services and the inline scripts, and one missed entry breaks the app.
+/*
+  Content-Security-Policy: frame-ancestors 'self'; object-src 'none'; base-uri 'self'; upgrade-insecure-requests
+  X-Frame-Options: SAMEORIGIN
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
