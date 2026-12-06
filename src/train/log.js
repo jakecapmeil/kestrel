@@ -295,8 +295,8 @@ export function sessionsOf(rs, events = [], prMap = new Map()) {
 
 // How the whole day compared with the plan. Replaces the old per-activity
 // letter grades, which compared a warm-up on its own to the full day's miles.
-// On an easy-type day pace counts too: well faster than the pace the plan gave (planned_pace), or two miles or more at
-// steady pace or faster by the runner's own paces (vo2r), is not "On plan" however right the miles were.
+// On an easy-type day pace counts too: well faster than the pace the plan gave (planned_pace), or (not on long runs) two
+// miles or more at steady pace or faster by the runner's own paces (vo2r), is not "On plan" however right the miles were.
 const TONE_RANK = { on: 0, close: 1, off: 2 };
 export function dayPlanTag(rs, miles, maxEffort, vo2r = null) {
   const planned = rs.find((w) => w.planned_type);
@@ -323,7 +323,9 @@ export function dayPlanTag(rs, miles, maxEffort, vo2r = null) {
     const [lo, hi] = plan ? [Number(plan[1]), Number(plan[2])] : [];
     // 15 s a mile of slack (a watch's pace wanders); a minute or more faster is a different run.
     if (pace && lo && pace < lo - 15) worse(pace < lo - 45 ? 'off' : 'close', `Faster than planned: ${fmtSec(Math.round(pace))}/mi for ${fmtSec(lo)}–${fmtSec(hi)}`);
-    const st = run.map((w) => fastStretch(w, vo2r)).filter(Boolean);
+    // A long run can have fast miles on purpose (a fast finish from the coach's long-run menu), so only its planned pace
+    // counts there.
+    const st = /^long/.test(type) ? [] : run.map((w) => fastStretch(w, vo2r)).filter(Boolean);
     const steady = st.reduce((a, x) => a + x.steady_m, 0), tempo = st.reduce((a, x) => a + x.tempo_m, 0);
     if (steady >= 3200) worse(tempo >= 3200 ? 'off' : 'close', `${Math.round(steady / 1609.344 * 10) / 10} mi at ${tempo >= 3200 ? 'tempo' : 'steady'} pace or faster`);
   }

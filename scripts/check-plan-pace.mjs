@@ -33,15 +33,22 @@ assert.ok(st.tempo_m < 3200, `not two miles at tempo: ${st.tempo_m}`);
 
 let tag = dayPlanTag([dec5], 8.01, 3, VO2R);
 assert.equal(tag.tone, 'off', JSON.stringify(tag));
-assert.match(tag.reason, /^Faster than planned: 6:58\/mi for 8:00–8:45, 4 mi at steady pace or faster$/);
+assert.equal(tag.reason, 'Faster than planned: 6:58/mi for 8:00–8:45');
 assert.equal(tag.planned, 'Long run 7.5 mi');
+// A long run's fast miles can be the plan (a fast finish): without a planned pace it is judged on miles alone.
+assert.equal(dayPlanTag([{ ...dec5, planned_pace: null }], 8.01, 3, VO2R).tone, 'on');
 
+// The same run on an easy day: the planned pace and the runner's own paces both catch it.
+const easy5 = { ...dec5, planned_type: 'Easy', planned_miles: 8 };
+tag = dayPlanTag([easy5], 8.01, 3, VO2R);
+assert.equal(tag.tone, 'off', JSON.stringify(tag));
+assert.equal(tag.reason, 'Faster than planned: 6:58/mi for 8:00–8:45, 4 mi at steady pace or faster');
 // Not stamped yet (planned_pace null): the runner's own paces still catch it.
-tag = dayPlanTag([{ ...dec5, planned_pace: null }], 8.01, 3, VO2R);
+tag = dayPlanTag([{ ...easy5, planned_pace: null }], 8.01, 3, VO2R);
 assert.equal(tag.tone, 'close', JSON.stringify(tag));
-assert.match(tag.reason, /4 mi at steady pace or faster/);
+assert.equal(tag.reason, '4 mi at steady pace or faster');
 // No fitness and no planned pace: nothing to judge pace by, as before.
-assert.equal(dayPlanTag([{ ...dec5, planned_pace: '' }], 8.01, 3, null).tone, 'on');
+assert.equal(dayPlanTag([{ ...easy5, planned_pace: '' }], 8.01, 3, null).tone, 'on');
 
 // The runner's real easy days that week stay on plan.
 const nov30 = {
