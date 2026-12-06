@@ -4882,6 +4882,8 @@ async function renderWeekCard(){
 }
 
 function openLogDay(date, sessionKey){
+  // The training calendar is the redesigned one (Calendar › Training); the old page below is only a fallback.
+  if(window.KV?.openDay){ window.KV.openDay(date, sessionKey); return setPage('v'); }
   const d = new Date(date + 'T12:00:00');
   tlYear = d.getFullYear(); tlMonthIdx = d.getMonth(); tlSelected = date;
   trainingView = 'log';
@@ -6699,7 +6701,11 @@ window.kestrelInit = init;
 // keepScreen: fresh data everywhere, but the redesigned screen on show is redrawn by the caller (no flash, no scroll jump).
 window.kestrelReload = async (opts = {})=>{ planCache = {}; kaiData = null; fitnessData = null; library = null; await loadState(); renderAll(opts); if(currentPage === 'schedule') renderSchedule(); };
 // The view is set before the page so the tab bar and Back follow the view being opened.
-window.kestrelSetPage = (p, sub)=>{ if(sub){ if(p === 'team') teamView = sub; if(p === 'you') youView = sub; if(p === 'training'){ trainingView = sub; try{ localStorage.setItem('kestrel.trainingView', sub); }catch(e){} } } setPage(p); };
+window.kestrelSetPage = (p, sub)=>{
+  // A view with a redesigned screen opens that one (kestrel.js's Team plan button), not the old page.
+  const nav = !sub ? null : p === 'team' ? ['team', ['miles', 'activities'].includes(sub) ? 'feed' : sub] : p === 'training' ? (sub === 'log' ? ['calendar', 'log'] : ['xtrain', 'food'].includes(sub) ? ['body', sub] : ['run', sub]) : null;
+  if(nav && window.KV?.has(nav.join('/'))) return navGo(nav[0], nav[1]);
+  if(sub){ if(p === 'team') teamView = sub; if(p === 'you') youView = sub; if(p === 'training'){ trainingView = sub; try{ localStorage.setItem('kestrel.trainingView', sub); }catch(e){} } } setPage(p); };
 window.kestrelMyLevelMiles = ()=> kaiData && kaiData._for === activePersonId ? kaiData.level?.weekly_miles : null;
 window.kestrelLoadKai = ()=> loadKai();
 window.openTeamAdmin = ()=>{ showPastEvents = false; renderAdminModal(); $('adminModalOverlay').classList.add('show'); };

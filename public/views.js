@@ -143,12 +143,27 @@
   const redraw = (opts)=>{ V.keepScroll = true; return draw(opts); };
   ACT.kvRetry = ()=> draw();
   // html{scroll-behavior:smooth} (motion.css) would animate these: a restore or a new screen should just be there.
-  // Old WebKit (iOS app WebViews) doesn't know behavior:'instant', so smooth scrolling is switched off around a plain jump.
-  const jump = (y)=>{ const r = document.documentElement, was = r.style.scrollBehavior; r.style.scrollBehavior = 'auto'; window.scrollTo(0, y); r.style.scrollBehavior = was; };
+  // behavior:'instant' beats the CSS. Switching smooth off around a plain scrollTo isn't enough on its own: Chrome reads
+  // the style when the scroll runs, after it was switched back, and glides instead (landing part-way down when the page
+  // changes under it). Old WebKit (iOS app WebViews) rejects 'instant', so it gets the switch, held for two frames.
+  const jump = (y)=>{
+    try { window.scrollTo({ top:y, left:0, behavior:'instant' }); return; } catch(e){}
+    const r = document.documentElement; r.style.scrollBehavior = 'auto'; window.scrollTo(0, y);
+    requestAnimationFrame(()=> requestAnimationFrame(()=>{ r.style.scrollBehavior = ''; }));
+  };
   window.kvJump = jump;
   window.kvRefresh = ()=>{ if(currentPage === 'v') redraw(); };
   window.KV = {
     show(key){ V.key = key; V.stack = []; V.dir = 'tab'; jump(0); return draw(); },
+    // Calendar › Training at one day (a meet's "Training log", a done session elsewhere): the month with that day
+    // picked, or the session's own page over it, so Back lands on the month.
+    openDay(d, sessKey){
+      const t = new Date(d + 'T12:00:00');
+      V.key = 'calendar/log'; V.month = [t.getFullYear(), t.getMonth()]; V.sel = d;
+      V.stack = sessKey ? ['sess|' + sessKey] : []; V.dir = sessKey ? 'fwd' : 'tab';
+      if(sessKey){ V.sessDay = d; V.sessSel = sessKey; }
+      jump(0); return draw();
+    },
     redraw,
     key(){ return V.key; },
     spoke(){ return V.stack[V.stack.length - 1] || null; },
