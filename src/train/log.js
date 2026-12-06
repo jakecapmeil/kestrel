@@ -3,6 +3,7 @@
 // planned vs actual, status, difficulty, notes, and a rolling load note.
 import { WORKOUTS, WORKOUT_TYPES, RACES, PHASES, PACE_ZONES, pacesFrom5k, findWorkouts, workoutTargets, parseReps, snap100, trackMiles, TRACK_MILE_M } from './workouts.js';
 import { getFitness, isGoalPrKey } from './fitness.js';
+import { todayInTz } from './tz.js';
 import { conditionsOf, courseIdOf } from './conditions.js';
 import { normalizePrs, parseCourseKey, getCourse, coursesById, courseLabel } from './courses.js';
 
@@ -607,7 +608,7 @@ export function searchLibrary(args) {
 export async function getLibraryWorkout(db, personId, id) {
   const w = WORKOUTS.find((x) => x.id === id);
   if (!w) throw new LogError(`Unknown library workout "${id}"`);
-  const fitness = personId ? await getFitness(db, personId, new Date().toISOString().slice(0, 10)) : null;
+  const fitness = personId ? await getFitness(db, personId, todayInTz()) : null;
   if (!fitness?.vo2r) return { ...w, your_targets: 'No Fitness States yet: add PRs (set_prs) or sync the watch to get personal paces.' };
   return {
     ...w,

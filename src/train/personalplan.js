@@ -615,7 +615,7 @@ export async function recentOverrides(db, athleteId, days = 90) {
     `SELECT o.rule, o.reason, o.target, o.detail, o.created_at, o.actor_id, p.name AS actor FROM plan_override_log o LEFT JOIN people p ON p.id = o.actor_id
      WHERE o.athlete_id = ? AND o.created_at >= ? ORDER BY o.created_at DESC LIMIT 50`
   ).bind(athleteId, Date.now() - days * 86400000).all();
-  return results.map((r) => ({ when: new Date(r.created_at).toISOString().slice(0, 10), by: r.actor_id === athleteId ? 'the athlete' : r.actor || 'a captain', rule: r.rule, for: r.target, reason: r.reason, guardrail_said: r.detail }));
+  return results.map((r) => ({ when: todayInTz(new Date(r.created_at)), by: r.actor_id === athleteId ? 'the athlete' : r.actor || 'a captain', rule: r.rule, for: r.target, reason: r.reason, guardrail_said: r.detail }));
 }
 
 // ------------------------------------------------------------------ setting weeks

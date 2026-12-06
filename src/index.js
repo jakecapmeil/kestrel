@@ -17,7 +17,7 @@ import { WORKOUTS, WORKOUT_GROUPS, workoutGroup, workoutTargets, personalWorkout
 import { maxHrFor, vo2rFor, editRuns, handLaps, bodyStatus, followSplitsText, restampMany } from './train/coach.js';
 import { SUMMARY_RUBRIC, activityFacts, templateReport, templateDayLine, allowedNumbers, ungroundedNumbers } from './train/runfacts.js';
 import { paceStructure } from './train/grade.js';
-import { todayInTz, weekStartOf, weekKindOf, meetDates, WEEK_KINDS, getCoachContext, compactFitness, loadPerson, planFor, COACH_TOOLS, callCoachTool, personForToken, workoutsForApp, issueCoachToken, CoachError, addHandRun, deleteHandRun } from './train/coach.js';
+import { todayInTz, withTz, adoptTz, storedTz, inPersonTz, validTz, weekStartOf, weekKindOf, meetDates, WEEK_KINDS, getCoachContext, compactFitness, loadPerson, planFor, COACH_TOOLS, callCoachTool, personForToken, workoutsForApp, issueCoachToken, CoachError, addHandRun, deleteHandRun } from './train/coach.js';
 import { connect as icuConnect, disconnect as icuDisconnect, status as icuStatus, syncPerson, importHistory, syncDue, IntervalsError, SYNC_CRON, splitsText as icuSplitsText } from './train/intervals.js';
 import { getFitness, recomputeFitness, fitnessHistory, dropAutoPrsFrom } from './train/fitness.js';
 import { snapshotDue, calibrationFor } from './train/calibration.js';
@@ -85,6 +85,20 @@ async function readJson(request) {
 const settingsOf = (row) => { try { return JSON.parse(row?.settings || '{}'); } catch { return {}; } };
 
 // ------------------------------------------------------------------ people
+
+// The phone's time zone comes with every app call. It is kept (only when it changes) for the calls that come without
+// one: the AI connectors, the calendar feed and the cron. A call without it uses the kept one.
+async function keepTz(db, me, request) {
+  const sent = validTz(request.headers.get('X-Kestrel-TZ'));
+  const kept = validTz(settingsOf(me).tz);
+  if (!sent) return adoptTz(kept);
+  if (sent !== kept) {
+    // The row read for this call keeps it too, so a settings save later in the call doesn't drop it.
+    me.settings = JSON.stringify({ ...settingsOf(me), tz: sent });
+    await db.prepare("UPDATE people SET settings = json_set(CASE WHEN json_valid(settings) THEN settings ELSE '{}' END, '$.tz', ?) WHERE id = ?").bind(sent, me.id).run()
+      .catch((err) => console.error('keep time zone failed', err));
+  }
+}
 
 async function loadMe(db, auth) {
   let row = await db.prepare('SELECT * FROM people WHERE id = ?').bind(auth.id).first();
@@ -1433,6 +1447,9 @@ async function icsFeed(db, token) {
   if (!/^[0-9a-f]{32,64}$/.test(token)) return null;
   const person = await db.prepare('SELECT id, name FROM people WHERE ics_token = ?').bind(token).first();
   if (!person) return null;
+  // Meet times are the team's wall-clock times. They are pinned to the runner's own zone (the one their phone sends);
+  // until Kestrel knows it they float, so a calendar shows them as written wherever it is.
+  const tz = await storedTz(db, person.id);
   const [events, rsvps] = await Promise.all([
     db.prepare(`SELECT e.id, e.date, e.title, e.time, e.end_time, e.description, e.type, e.location, t.name AS team FROM events e
                 JOIN team_members m ON m.team_id = e.team_id AND m.person_id = ? JOIN teams t ON t.id = e.team_id
@@ -1441,7 +1458,7 @@ async function icsFeed(db, token) {
   ]);
   const rsvp = Object.fromEntries(rsvps.results.map((r) => [r.event_id, r.status]));
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'PRODID:-//Kestrel//EN', `X-WR-CALNAME:${icsEscape(person.name)}: meets (Kestrel)`, 'X-WR-TIMEZONE:America/New_York'];
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'PRODID:-//Kestrel//EN', `X-WR-CALNAME:${icsEscape(person.name)}: meets (Kestrel)`, ...(tz ? [`X-WR-TIMEZONE:${tz}`] : [])];
   for (const ev of events.results) {
     const start = parseTimeToHM(ev.time);
     const end = parseTimeToHM(ev.end_time);
@@ -1450,8 +1467,9 @@ async function icsFeed(db, token) {
     if (!start) lines.push(`DTSTART;VALUE=DATE:${d}`);
     else {
       const hm = (t) => `${String(t.h).padStart(2, '0')}${String(t.min).padStart(2, '0')}00`;
-      lines.push(`DTSTART;TZID=America/New_York:${d}T${hm(start)}`);
-      lines.push(`DTEND;TZID=America/New_York:${d}T${hm(end || { h: (start.h + 1) % 24, min: start.min })}`);
+      const at = tz ? `;TZID=${tz}` : '';
+      lines.push(`DTSTART${at}:${d}T${hm(start)}`);
+      lines.push(`DTEND${at}:${d}T${hm(end || { h: (start.h + 1) % 24, min: start.min })}`);
     }
     lines.push(icsFold(`SUMMARY:${icsEscape(`Meet: ${ev.title}`)}`));
     if (ev.location) lines.push(icsFold(`LOCATION:${icsEscape(ev.location)}`));
@@ -1850,7 +1868,7 @@ async function callScheduleTool(db, person, name, args, origin) {
         team: team.name, your_role: role, today: todayInTz(),
         people: st.people.map((p) => ({ id: p.id, name: p.name })),
         events,
-        posts: st.posts.slice(0, 20).map((p) => ({ ...p, author: who[p.personId] || '', created: new Date(p.createdAt).toISOString().slice(0, 10) })),
+        posts: st.posts.slice(0, 20).map((p) => ({ ...p, author: who[p.personId] || '', created: todayInTz(new Date(p.createdAt)) })),
         places: st.locations.map((l) => ({ id: l.id, name: l.name, address: l.address, kind: l.kind })),
         day_notes: Object.entries(st.comments).filter(([d]) => d >= soon).map(([date, byPerson]) => ({ date, notes: Object.entries(byPerson).map(([pid, text]) => ({ who: who[pid] || '', text })) })),
         unavailable_days: Object.entries(st.overrides).flatMap(([pid, days]) => Object.entries(days).filter(([d, s]) => d >= todayInTz() && s === 'unavailable').map(([d]) => ({ who: who[pid] || '', date: d }))),
@@ -1930,7 +1948,7 @@ async function callScheduleTool(db, person, name, args, origin) {
         if (!people.has(c.person_id)) people.set(c.person_id, await loadPerson(db, c.person_id));
         const p = people.get(c.person_id);
         if (p?.plan_source !== 'team' || p.plan_team_id !== teamId) continue; // only athletes on this team's plan
-        out.push({ athlete: p?.name || '', date: new Date(c.created_at).toISOString().slice(0, 10), from_miles: milesOfRank(p, c.from_rank), to_miles: milesOfRank(p, c.to_rank),
+        out.push({ athlete: p?.name || '', date: todayInTz(new Date(c.created_at)), from_miles: milesOfRank(p, c.from_rank), to_miles: milesOfRank(p, c.to_rank),
           by: c.source === 'captain' ? 'a captain or the owner' : c.source === 'auto' ? 'Kestrel AI' : 'the athlete, with Kestrel AI', reason: c.source === 'captain' ? c.reason : undefined });
       }
       return { team: team.name, days: args.days || 30, level_moves: out };
@@ -2183,6 +2201,7 @@ async function route(request, env, url) {
     }
     if (method !== 'POST') return new Response(null, { status: 405, headers: allow });
     const person = personId ? await loadPerson(db, personId) : null;
+    if (person) adoptTz(await storedTz(db, person.id));
     return serveMcp(request, OPENAI_TOOLS, coachCaller(env, person, url.origin), person ? `openai:${person.id}` : undefined, openaiChallenge(url, true));
   }
   const mcp = path.match(/^\/mcp\/coach\/([a-f0-9]{20,64})$/);
@@ -2192,6 +2211,7 @@ async function route(request, env, url) {
     const person = await personForToken(db, mcp[1]);
     // 404, not 401: a 401 makes connectors go looking for an OAuth sign-in service, which this link does not use.
     if (!person) return json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unknown Kestrel AI link. Make a new one in Kestrel > You > Settings.' } }, 404);
+    adoptTz(await storedTz(db, person.id));
     return await serveMcp(request, KESTREL_TOOLS, coachCaller(env, person, url.origin), mcp[1]);
   }
 
@@ -2258,6 +2278,7 @@ async function route(request, env, url) {
   // ---- everything below needs a signed-in, onboarded person
   if (!viewer) await authUser(request, env);
   const me = await loadMe(db, viewer);
+  await keepTz(db, me, request);
   const today = todayInTz();
 
   if (path === '/api/me') {
@@ -2977,7 +2998,8 @@ export default {
     if (event.cron === SYNC_CRON) {
       ctx.waitUntil(syncDue(env).catch((err) => console.error('intervals sync failed', err)));
       // A daily Fitness State snapshot for athletes who have not opened the app (see calibration.js).
-      ctx.waitUntil(snapshotDue(env, todayInTz(), recomputeFitness).catch((err) => console.error('fitness snapshot failed', err)));
+      // Each runner's snapshot is dated by their own calendar day.
+      ctx.waitUntil(snapshotDue(env, null, (db, id) => inPersonTz(db, id, () => recomputeFitness(db, id, todayInTz()))).catch((err) => console.error('fitness snapshot failed', err)));
       ctx.waitUntil(expireOpenai(env.DB).catch((err) => console.error('connector cleanup failed', err)));
     }
   },
@@ -2985,22 +3007,27 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/mcp/') && !url.pathname.startsWith('/.well-known/')) return env.ASSETS.fetch(request);
-    // Strava sends the runner's browser back here with no sign-in header; the state it carries says who it is.
-    if (url.pathname === '/api/strava/callback') return stravaCallback(env, url);
-    try {
-      const oauth = openaiOAuth(request, env, url);
-      if (oauth) return await oauth;
-      if (url.pathname.startsWith('/.well-known/')) return json({ error: 'Not found.' }, 404);
-      return await route(request, env, url);
-    } catch (err) {
-      const cors = url.pathname.startsWith('/api/v1/') ? CORS : {};
-      if (err instanceof AuthError) return json({ error: err.message, auth: true }, 401, cors);
-      if (err instanceof Forbidden) return json({ error: err.message }, 403, cors);
-      if (err instanceof NotFound) return json({ error: err.message }, 404, cors);
-      if (err instanceof BadRequest || err instanceof SocialError || err instanceof StravaError || err instanceof ModelError || err instanceof AiError || err instanceof AiConfigError || err instanceof LogError
-        || err instanceof IntervalsError || err instanceof CourseError || err instanceof PlanError || err instanceof CalcError || err instanceof PlanFormatError || err instanceof TrackError || err instanceof ShareError || err instanceof FoodError || err instanceof SupportError || err instanceof CoachError) return json({ error: err.message }, 400, cors);
-      console.error('kestrel', err?.stack || String(err));
-      return json({ error: 'Something went wrong on our side.' }, 500, cors);
-    }
+    // The whole call runs in the runner's time zone: the phone's (X-Kestrel-TZ), else the one kept for them (route).
+    return withTz(request.headers.get('X-Kestrel-TZ'), () => handle(request, env, url));
   },
 };
+
+async function handle(request, env, url) {
+  // Strava sends the runner's browser back here with no sign-in header; the state it carries says who it is.
+  if (url.pathname === '/api/strava/callback') return stravaCallback(env, url);
+  try {
+    const oauth = openaiOAuth(request, env, url);
+    if (oauth) return await oauth;
+    if (url.pathname.startsWith('/.well-known/')) return json({ error: 'Not found.' }, 404);
+    return await route(request, env, url);
+  } catch (err) {
+    const cors = url.pathname.startsWith('/api/v1/') ? CORS : {};
+    if (err instanceof AuthError) return json({ error: err.message, auth: true }, 401, cors);
+    if (err instanceof Forbidden) return json({ error: err.message }, 403, cors);
+    if (err instanceof NotFound) return json({ error: err.message }, 404, cors);
+    if (err instanceof BadRequest || err instanceof SocialError || err instanceof StravaError || err instanceof ModelError || err instanceof AiError || err instanceof AiConfigError || err instanceof LogError
+      || err instanceof IntervalsError || err instanceof CourseError || err instanceof PlanError || err instanceof CalcError || err instanceof PlanFormatError || err instanceof TrackError || err instanceof ShareError || err instanceof FoodError || err instanceof SupportError || err instanceof CoachError) return json({ error: err.message }, 400, cors);
+    console.error('kestrel', err?.stack || String(err));
+    return json({ error: 'Something went wrong on our side.' }, 500, cors);
+  }
+}

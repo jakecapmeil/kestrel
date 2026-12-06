@@ -9,7 +9,7 @@
 // it's set up, refines the category and writes one report per session.
 // Scoring is the same logWorkouts path Kai in Claude uses. Old history is
 // imported in chunks with rules only, so it never spends the AI quota.
-import { logWorkouts, todayInTz, bodyStatus, backfillConditions, recheckCategories } from './coach.js';
+import { logWorkouts, todayInTz, inPersonTz, bodyStatus, backfillConditions, recheckCategories } from './coach.js';
 import { saveDay, sessionsOf } from './log.js';
 import { reportSessions, AiError } from './gemini.js';
 import { SUMMARY_RUBRIC, activityFacts, needsModel, templateReport, templateDayLine, allowedNumbers, ungroundedNumbers } from './runfacts.js';
@@ -732,14 +732,15 @@ export async function syncDue(env) {
   ).bind(PEOPLE_PER_CRON).all()).results;
   const out = [];
   for (const p of due) {
-    try { out.push({ id: p.id, ...(await syncPerson(env, p.id)) }); } catch (err) { out.push({ id: p.id, error: err.message }); }
+    // Each runner's sync runs in their own time zone (their "today", their week).
+    try { out.push({ id: p.id, ...(await inPersonTz(env.DB, p.id, () => syncPerson(env, p.id))) }); } catch (err) { out.push({ id: p.id, error: err.message }); }
   }
   const pending = await env.DB.prepare(
     "SELECT id FROM people WHERE icu_key_enc != '' AND COALESCE(icu_import_done, 0) = 0 ORDER BY COALESCE(icu_synced_at, 0) DESC LIMIT 1"
   ).first();
   let imported = false;
   if (pending) {
-    try { out.push({ id: pending.id, import: await importHistory(env, pending.id, { lapBudget: CRON_IMPORT_LAPS }) }); imported = true; } catch (err) { out.push({ id: pending.id, import_error: err.message }); }
+    try { out.push({ id: pending.id, import: await inPersonTz(env.DB, pending.id, () => importHistory(env, pending.id, { lapBudget: CRON_IMPORT_LAPS })) }); imported = true; } catch (err) { out.push({ id: pending.id, import_error: err.message }); }
   }
   // Weather for older runs, one runner per run (watch or not), then their
   // Fitness States are worked out again with it. Skipped when a history
@@ -749,8 +750,11 @@ export async function syncDue(env) {
   ).bind(todayInTz()).first();
   if (noWx && !imported) {
     try {
-      const n = await backfillConditions(env.DB, noWx.person_id);
-      if (n) await recomputeFitness(env.DB, noWx.person_id, todayInTz());
+      const n = await inPersonTz(env.DB, noWx.person_id, async () => {
+        const got = await backfillConditions(env.DB, noWx.person_id);
+        if (got) await recomputeFitness(env.DB, noWx.person_id, todayInTz());
+        return got;
+      });
       out.push({ id: noWx.person_id, weather: n });
     } catch (err) { out.push({ id: noWx.person_id, weather_error: err.message }); }
   }

@@ -2,6 +2,8 @@
   "name": "kestrel",
   "main": "src/index.js",
   "compatibility_date": "2026-08-07",
+  // AsyncLocalStorage (node:async_hooks): each request and cron job runs in its runner's own time zone (coach.js).
+  "compatibility_flags": ["nodejs_als"],
   // Only public/ is served as static files, so config and secrets never are.
   "assets": {
     "directory": "public",

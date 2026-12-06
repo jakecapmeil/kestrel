@@ -3,6 +3,7 @@
 // per-person MCP endpoint (/mcp/coach/<coach_token>). The assistant only labels each run and writes a short
 // note; the numbers (effort, load, plan match) are worked out here so every run is scored the same way no
 // matter which AI sent it. The built-in Kestrel AI (gemini.js) uses the same scoring.
+import { DEFAULT_TZ, validTz, currentTz, withTz, adoptTz, storedTz, inPersonTz, todayInTz } from './tz.js';
 import { coachTracking, goalsForCoach } from './tracking.js';
 import { plansOf, rankOf } from './plans.js';
 import { logTools, callLogTool, LogError, getDays, compactDays, fiveKFor, getPrs, PR_EVENTS, isHandRun, setRunTag, BUILTIN_TAGS } from './log.js';
@@ -29,8 +30,8 @@ export async function bodyStatus(db, personId) {
 }
 
 export class CoachError extends Error {}
+export { DEFAULT_TZ, validTz, currentTz, withTz, adoptTz, storedTz, inPersonTz, todayInTz };
 
-const TZ = 'America/New_York';
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const CATEGORIES = ['easy', 'recovery', 'long', 'workout', 'race', 'shakeout', 'crosstrain'];
 const HARD = new Set(['workout', 'race']);
@@ -90,9 +91,6 @@ function clip(v, max) {
   return String(v ?? '').trim().slice(0, max);
 }
 
-export function todayInTz(date = new Date()) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
-}
 
 export function addDays(dateKey, n) {
   const d = new Date(dateKey + 'T12:00:00Z');
@@ -377,7 +375,7 @@ export async function getCoachContext(db, person) {
   return {
     athlete: person.first_name || person.name,
     today,
-    timezone: TZ,
+    timezone: currentTz(),
     has_plan: !!planFor(person),
     max_hr_used: await maxHrFor(db, person.id),
     this_week: await weekSummary(db, person, today),

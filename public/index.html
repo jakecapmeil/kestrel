@@ -2734,9 +2734,11 @@
 // Android WebViews (the Android app, Chrome on low-end phones) repaint backdrop blurs on every scroll frame; there the
 // sticky bars use a solid surface instead (ds/shell.css .k-android).
 if(/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('k-android');
-// Kestrel: every API call carries the Supabase sign-in and the team on screen (kestrel.js keeps window.KESTREL current).
+// Kestrel: every API call carries the Supabase sign-in, the team on screen (kestrel.js keeps window.KESTREL current) and
+// the phone's time zone (the server's "today" is the runner's own day).
 (function(){
   const plain = window.fetch.bind(window);
+  const zone = ()=>{ try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch(e){ return ''; } };
   window.fetch = async (input, opts = {}) => {
     const url = typeof input === 'string' ? input : input.url;
     if(url.startsWith('/api/') || url.startsWith(location.origin + '/api/')){
@@ -2744,6 +2746,7 @@ if(/Android/i.test(navigator.userAgent)) document.documentElement.classList.add(
       const h = new Headers(opts.headers || {});
       if(K.getToken){ const t = await K.getToken(); if(t) h.set('Authorization', 'Bearer ' + t); }
       if(K.teamId) h.set('X-Kestrel-Team', K.teamId);
+      const tz = zone(); if(tz) h.set('X-Kestrel-TZ', tz);
       opts = { ...opts, headers: h };
       const res = await plain(input, opts);
       if(res.status === 401 && K.onAuthError) K.onAuthError();
@@ -4939,7 +4942,7 @@ const meetsWeatherCache = new Map();
 function fetchMeetWeather(lat, lng, dateKey){
   const key = `${lat},${lng},${dateKey}`;
   if(!meetsWeatherCache.has(key)){
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&timezone=America%2FNew_York&start_date=${dateKey}&end_date=${dateKey}`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&timezone=auto&start_date=${dateKey}&end_date=${dateKey}`;
     meetsWeatherCache.set(key, fetch(url).then(r=>r.json()).catch(()=>null));
   }
   return meetsWeatherCache.get(key);
