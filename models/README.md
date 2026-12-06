@@ -13,12 +13,14 @@ All errors below are mean absolute error in percent of race time, on data the mo
 - **Limits:** trained mostly on college runners and championship finalists. It hasn't been scored on a fresh set of real high-school races yet. That scoring starts with the 2026 season. Without a sex given, it averages the male and female predictions and keeps the wider range.
 - **Weights licence:** CC BY 4.0. Credit NRCD (Zenodo 22077479) and the Ontario championship dataset (Mendeley 7rxh2z7vrc).
 
-## KestrelPredict-Short v1.1 (`kestrelpredict-short.json`)
+## KestrelPredict-Short v1.2 (`kestrelpredict-short.json`)
 
 - **Task:** 400 m, 600 m, 1000 m and steeplechase. 100 m and 200 m need a sprint PR to predict from.
 - **How:** for every pair of events, a line `ln t_target = a + b ln t_source + c male` with its residual SD. Up to three nearest known events are combined by inverse variance, and the range is inflated by a cross-validated factor.
+- **v1.2 (December 2026):** v1.1's lines ran slow for high-school sprinters, because elite marks dominate the fit. v1.2 moves the intercept `a` of the 15 lines that predict the 100, 200 and 400 m by -2.16%, -0.65% and -1.24%, the shrunk median offset on the Ontario training half. Nothing else changed: the 600, 1000 and steeple predictions are exactly v1.1's. See [docs/weight-edits.md](../docs/weight-edits.md).
 - **Trained on:** World Athletics all-time top lists (best mark per athlete and event, elite), NRCD collegiate PBs (CC BY 4.0) and the training half of the Ontario finalists (CC BY 4.0).
-- **How good:** cross-validated error from 0.95% (600 m) to 3.6% (400 m) per event, below Riegel's on every event (Riegel: 2.4-10.8%). Per-event numbers are in [RESULTS.md](https://github.com/jakecapmeil/hawks/tree/main/research/hawkspredict/RESULTS.md) (exp13).
+- **How good:** v1.1's cross-validated error runs from 0.95% (600 m) to 3.6% (400 m) per event, below Riegel's on every event (Riegel: 2.4-10.8%; [RESULTS.md](https://github.com/jakecapmeil/hawks/tree/main/research/hawkspredict/RESULTS.md), exp13). On Ontario high-school runners neither version was fitted on, v1.2 cut 100 m error from 3.31% to 2.78% and 200 m from 2.57% to 2.43%. The 400 m moved from 3.52% to 3.40%, within noise. College 400 m went from 5.10% to 5.00%, an in-sample check (NRCD PBs were in the fit).
+- **Limits:** the effect on adult non-elite sprinters is untested; there is no open data for them.
 - **Weights licence: unclear.** The World Athletics list copy it was fitted on (Kaggle `mexwell/world-athletics-database`) states no licence. Published here for transparency and research; check before reusing commercially. A refit on a CC0 copy of the lists (Kaggle `jeannicolasduval/world-athletics-all-time-rankings`) is planned.
 
 ## KestrelPredict-Marathon v1 (`kestrelpredict-marathon.json`)

@@ -22,7 +22,12 @@ const same = (label, got, want) => {
 };
 
 REF.race.forEach((c, i) => same(`race ${i}`, predictEvent(byId['kestrelpredict-lite'], c.prs, EVENT.get(c.event), c.sex), c.want));
-REF.short.forEach((c, i) => same(`short ${i}`, predictEvent(byId['kestrelpredict-short'], c.prs, EVENT.get(c.event), c.sex), c.want));
+// The reference holds what the original code predicted with Short v1.1. v1.2 (docs/weight-edits.md) moved the intercept `a`
+// of every pair line that predicts the 100, 200 and 400 m by these log-seconds and changed nothing else. A target's pair
+// weights sum to 1, so each of those predictions, and its range, moves by exactly that factor; the 600 and 1000 don't move.
+const SHORT_V12 = { 100: -0.02157916590806308, 200: -0.006487702224893699, 400: -0.0124081676128599 };
+const shifted = (w, d) => w && { sec: w.sec * Math.exp(d), lo: w.lo * Math.exp(d), hi: w.hi * Math.exp(d) };
+REF.short.forEach((c, i) => same(`short ${i}`, predictEvent(byId['kestrelpredict-short'], c.prs, EVENT.get(c.event), c.sex), shifted(c.want, SHORT_V12[c.event] || 0)));
 REF.marathon.forEach((c, i) => same(`marathon ${i}`, marathonPredict(byId['kestrelpredict-marathon'].weights, c.days, c.today), c.want));
 
 // VDOT: Daniels' published table row for VDOT 50 (5K 19:57, 10K 41:21, half 1:31:35, marathon 3:10:49).
