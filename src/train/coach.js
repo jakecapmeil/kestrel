@@ -12,7 +12,7 @@ import { trackMiles } from './workouts.js';
 import { BODY_PARTS } from './body.js';
 import { ethosBlock } from './ethos.js';
 import { weatherFor } from './conditions.js';
-import { gradeRun, checkedCategory } from './grade.js';
+import { gradeRun, checkedCategory, plannedPaceOf } from './grade.js';
 import { planWeek } from './kai.js';
 import { plannedDays, planWeeksView, recentOverrides, phasesOf, phaseAt, phaseView } from './personalplan.js';
 
@@ -508,9 +508,9 @@ export async function logWorkouts(db, person, list) {
     results.push({ strava_id: w.strava_id, date: w.date, category: w.category, planned: plannedDay ? `${plannedDay.type} ${plannedDay.detail}` : null, effort, load, plan_score });
     return db.prepare(
       `INSERT INTO workouts (id, person_id, strava_id, date, name, sport, category, distance_mi, moving_sec, elapsed_sec,
-         avg_hr, max_hr, avg_cadence, elev_gain_ft, planned_type, planned_miles, effort, plan_score, load, rating, summary, library_id, start_local, laps,
+         avg_hr, max_hr, avg_cadence, elev_gain_ft, planned_type, planned_miles, planned_pace, effort, plan_score, load, rating, summary, library_id, start_local, laps,
          surface, raw_distance_mi, raw_elev_ft, temp_f, dew_point_f, weather_checked, hr_effort, metrics, course, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(person_id, strava_id) DO UPDATE SET
          date=excluded.date, name=COALESCE(NULLIF(excluded.name, ''), name), sport=excluded.sport,
          category=CASE WHEN COALESCE(tag, '') <> '' THEN category ELSE excluded.category END, auto_category=CASE WHEN COALESCE(tag, '') <> '' THEN excluded.category ELSE '' END,
@@ -518,7 +518,7 @@ export async function logWorkouts(db, person, list) {
          elapsed_sec=COALESCE(excluded.elapsed_sec, elapsed_sec),
          avg_hr=COALESCE(excluded.avg_hr, avg_hr), max_hr=COALESCE(excluded.max_hr, max_hr),
          avg_cadence=COALESCE(excluded.avg_cadence, avg_cadence), elev_gain_ft=COALESCE(excluded.elev_gain_ft, elev_gain_ft),
-         planned_type=excluded.planned_type, planned_miles=excluded.planned_miles, effort=excluded.effort,
+         planned_type=excluded.planned_type, planned_miles=excluded.planned_miles, planned_pace=excluded.planned_pace, effort=excluded.effort,
          plan_score=excluded.plan_score, load=excluded.load, rating=excluded.rating,
          summary=COALESCE(NULLIF(excluded.summary, ''), summary), library_id=COALESCE(NULLIF(excluded.library_id, ''), library_id),
          start_local=COALESCE(NULLIF(excluded.start_local, ''), start_local), laps=CASE WHEN laps LIKE '%"f":2%' THEN laps ELSE COALESCE(NULLIF(excluded.laps, ''), laps) END,
@@ -532,7 +532,7 @@ export async function logWorkouts(db, person, list) {
     ).bind(
       'w_' + crypto.randomUUID(), person.id, w.strava_id, w.date, w.name, w.sport, w.category, w.distance_mi,
       w.moving_sec, w.elapsed_sec, w.avg_hr, w.max_hr, w.avg_cadence, w.elev_gain_ft,
-      plannedDay?.type ?? '', plannedDay?.miles ?? null, effort, plan_score, load, rating, w.summary, w.library_id, w.start_local, w.laps,
+      plannedDay?.type ?? '', plannedDay?.miles ?? null, plannedDay ? plannedPaceOf(plannedDay.type, plannedDay.detail, plannedDay.notes) : '', effort, plan_score, load, rating, w.summary, w.library_id, w.start_local, w.laps,
       w.surface, w.raw_distance_mi, w.raw_elev_ft, w.temp_f, w.dew_point_f, w.temp_f != null ? 1 : 0, hr_effort, w.metrics, w.course, now, now
     );
   });
@@ -595,7 +595,7 @@ export async function restampPlanned(db, person, from, to = from, today = todayI
   const id = typeof person === 'string' ? person : person?.id;
   if (!id) return 0;
   const rows = (await db.prepare(
-    'SELECT strava_id, date, category, distance_mi, effort, hr_effort, planned_type, planned_miles, plan_score FROM workouts WHERE person_id = ? AND date >= ? AND date <= ?'
+    'SELECT strava_id, date, category, distance_mi, effort, hr_effort, planned_type, planned_miles, planned_pace, plan_score FROM workouts WHERE person_id = ? AND date >= ? AND date <= ?'
   ).bind(id, from, to).all()).results;
   if (!rows.length) return 0;
   if (typeof person === 'string') person = await loadPerson(db, person);
@@ -604,11 +604,11 @@ export async function restampPlanned(db, person, from, to = from, today = todayI
   const stmts = [];
   for (const w of rows) {
     const p = planned.get(w.date) || null;
-    const type = p?.type ?? '', miles = p?.miles ?? null;
+    const type = p?.type ?? '', miles = p?.miles ?? null, pace = p ? plannedPaceOf(p.type, p.detail, p.notes) : '';
     const plan_score = planScoreOf(w, w.hr_effort ?? w.effort ?? 0, p);
-    if (type === (w.planned_type || '') && miles === w.planned_miles && plan_score === w.plan_score) continue;
-    stmts.push(db.prepare('UPDATE workouts SET planned_type = ?, planned_miles = ?, plan_score = ?, rating = ?, updated_at = ? WHERE person_id = ? AND strava_id = ?')
-      .bind(type, miles, plan_score, gradeOf(plan_score), Date.now(), person.id, w.strava_id));
+    if (type === (w.planned_type || '') && miles === w.planned_miles && pace === w.planned_pace && plan_score === w.plan_score) continue;
+    stmts.push(db.prepare('UPDATE workouts SET planned_type = ?, planned_miles = ?, planned_pace = ?, plan_score = ?, rating = ?, updated_at = ? WHERE person_id = ? AND strava_id = ?')
+      .bind(type, miles, pace, plan_score, gradeOf(plan_score), Date.now(), person.id, w.strava_id));
   }
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
   return stmts.length;

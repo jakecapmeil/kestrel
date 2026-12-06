@@ -186,3 +186,47 @@ export function gradeRun(w, { vo2r, maxHr }) {
     pace_sec: paceSec ? Math.round(paceSec) : null, reps: isReps,
   };
 }
+
+// The pace range an easy-type day's plan asks for, from its words ("MEDIUM. Easy 8:00-8:45/mi.", "8:00 to 8:45 per mile",
+// "4:58-5:26/km") -> '480-525' (seconds per mile), or '' when it gives none. Hard days ('workout', 'race') get '': their
+// paces are for the reps, not the whole run. A single pace ("easy @ 8:00/mi") is a range of 10 s either side.
+const EASY_PLAN_TYPES = new Set(['easy', 'long run', 'long', 'recovery', 'shakeout', 'medium', 'medium long']);
+export function plannedPaceOf(type, ...texts) {
+  if (!EASY_PLAN_TYPES.has(String(type || '').toLowerCase())) return '';
+  const text = texts.filter(Boolean).join(' ');
+  const sec = (m, s) => Number(m) * 60 + Number(s);
+  const unit = (rest) => (/^\s*(\/|per\s+)?\s*(km|kilomet)/i.test(rest) ? 1.609344 : 1);
+  const ok = (lo, hi) => lo >= 240 && hi <= 900 && lo <= hi;
+  const range = text.match(/(\d{1,2}):([0-5]\d)\s*(?:-|–|—|to)\s*(\d{1,2}):([0-5]\d)(.{0,12})/i);
+  // "6:00-7:30 am" is a time of day, not a pace.
+  if (range && !/^\s*[ap]\.?m\b/i.test(range[5])) {
+    const k = unit(range[5]);
+    const lo = Math.round(sec(range[1], range[2]) * k), hi = Math.round(sec(range[3], range[4]) * k);
+    if (ok(Math.min(lo, hi), Math.max(lo, hi))) return `${Math.min(lo, hi)}-${Math.max(lo, hi)}`;
+  }
+  const one = text.match(/(\d{1,2}):([0-5]\d)\s*(\/\s*(?:mi|mile|km)\b|per\s+(?:mile|mi|km)\b|pace\b)/i);
+  if (one) {
+    const p = Math.round(sec(one[1], one[2]) * unit(one[3]));
+    if (ok(p - 10, p + 10)) return `${p - 10}-${p + 10}`;
+  }
+  return '';
+}
+
+// How much of a run was at steady pace or faster (76%+ of race VO2max, after hills and heat), counting laps of 800 m and
+// up: watch mile laps, not strides. -> { steady_m, tempo_m (82%+), fast: [fastest, slowest] sec/mi of those laps } or null.
+export function fastStretch(w, vo2r) {
+  if (!(vo2r > 0)) return null;
+  const laps = repsOf(w.laps).filter((l) => l.m >= 800);
+  if (!laps.length) return null;
+  const mi = w.raw_distance_mi || w.distance_mi;
+  const factor = conditionsOf({ ...w, distance_mi: w.distance_mi || mi }, [], { reps: false }).factor || 1;
+  let steady_m = 0, tempo_m = 0;
+  const paces = [];
+  for (const l of laps) {
+    const sec = (l.s / l.m) * MILE;
+    const pct = pctVo2r(vo2r, sec / factor);
+    if (pct >= 0.76) { steady_m += l.m; paces.push(sec); }
+    if (pct >= FAST_PCT) tempo_m += l.m;
+  }
+  return { steady_m: Math.round(steady_m), tempo_m: Math.round(tempo_m), fast: paces.length ? [Math.min(...paces), Math.max(...paces)] : null };
+}

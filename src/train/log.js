@@ -5,6 +5,7 @@ import { WORKOUTS, WORKOUT_TYPES, RACES, PHASES, PACE_ZONES, pacesFrom5k, findWo
 import { getFitness, isGoalPrKey } from './fitness.js';
 import { todayInTz } from './tz.js';
 import { conditionsOf, courseIdOf } from './conditions.js';
+import { fastStretch } from './grade.js';
 import { normalizePrs, parseCourseKey, getCourse, coursesById, courseLabel } from './courses.js';
 
 // Marks Fitness States stale so the next read recomputes them.
@@ -294,7 +295,10 @@ export function sessionsOf(rs, events = [], prMap = new Map()) {
 
 // How the whole day compared with the plan. Replaces the old per-activity
 // letter grades, which compared a warm-up on its own to the full day's miles.
-export function dayPlanTag(rs, miles, maxEffort) {
+// On an easy-type day pace counts too: well faster than the pace the plan gave (planned_pace), or two miles or more at
+// steady pace or faster by the runner's own paces (vo2r), is not "On plan" however right the miles were.
+const TONE_RANK = { on: 0, close: 1, off: 2 };
+export function dayPlanTag(rs, miles, maxEffort, vo2r = null) {
   const planned = rs.find((w) => w.planned_type);
   if (!planned) return null;
   const type = planned.planned_type.toLowerCase();
@@ -310,6 +314,18 @@ export function dayPlanTag(rs, miles, maxEffort) {
     tone = 'close'; reason = 'Workout day, ran easy';
   } else if (type !== 'workout' && type !== 'race' && (ranHard || maxEffort >= 7)) {
     tone = 'off'; reason = 'Too hard for an easy day';
+  } else if (type !== 'workout' && type !== 'race' && running) {
+    const worse = (t, why) => { if (TONE_RANK[t] > TONE_RANK[tone]) tone = t; reason = reason ? `${reason}, ${why[0].toLowerCase()}${why.slice(1)}` : why; };
+    const run = rs.filter((w) => w.category !== 'crosstrain' && w.distance_mi > 0 && w.moving_sec > 0);
+    const mi = run.reduce((a, w) => a + w.distance_mi, 0);
+    const pace = mi >= 1 ? run.reduce((a, w) => a + w.moving_sec, 0) / mi : null;
+    const plan = /^(\d+)-(\d+)$/.exec(rs.find((w) => w.planned_pace)?.planned_pace || '');
+    const [lo, hi] = plan ? [Number(plan[1]), Number(plan[2])] : [];
+    // 15 s a mile of slack (a watch's pace wanders); a minute or more faster is a different run.
+    if (pace && lo && pace < lo - 15) worse(pace < lo - 45 ? 'off' : 'close', `Faster than planned: ${fmtSec(Math.round(pace))}/mi for ${fmtSec(lo)}–${fmtSec(hi)}`);
+    const st = run.map((w) => fastStretch(w, vo2r)).filter(Boolean);
+    const steady = st.reduce((a, x) => a + x.steady_m, 0), tempo = st.reduce((a, x) => a + x.tempo_m, 0);
+    if (steady >= 3200) worse(tempo >= 3200 ? 'off' : 'close', `${Math.round(steady / 1609.344 * 10) / 10} mi at ${tempo >= 3200 ? 'tempo' : 'steady'} pace or faster`);
   }
   if (want > 0 && running) {
     const diff = miles - want;
@@ -327,11 +343,20 @@ export function dayPlanTag(rs, miles, maxEffort) {
 export async function getDays(db, personId, from, to) {
   if (!isDate(from) || !isDate(to)) throw new LogError('from and to must be YYYY-MM-DD');
   if (from > to) throw new LogError('from must be on or before to');
-  const [days, runs, events, person] = await Promise.all([
+  // Runs saved before planned paces were kept get theirs the first time the log shows them (the last four weeks only:
+  // older days keep the plan they were scored against).
+  const recent = addDays(todayInTz(), -28);
+  const unstamped = to >= recent ? await db.prepare("SELECT MIN(date) AS a, MAX(date) AS b FROM workouts WHERE person_id = ? AND date >= ? AND date <= ? AND COALESCE(planned_type, '') != '' AND planned_pace IS NULL")
+    .bind(personId, from > recent ? from : recent, to).first().catch(() => null) : null;
+  if (unstamped?.a) {
+    const { restampPlanned } = await import('./coach.js');
+    await restampPlanned(db, personId, unstamped.a, unstamped.b).catch((err) => console.error('planned pace stamp', err?.message || err));
+  }
+  const [days, runs, events, person, fit] = await Promise.all([
     db.prepare('SELECT * FROM training_days WHERE person_id = ? AND date >= ? AND date <= ?').bind(personId, from, to).all(),
     db.prepare(
       `SELECT strava_id, date, name, category, tag, distance_mi, moving_sec, elapsed_sec, avg_hr, max_hr, avg_cadence, elev_gain_ft, effort, hr_effort, load, library_id, summary,
-              start_local, laps, planned_type, planned_miles, surface, course, course_id, gps_vc, gps_course, temp_f, dew_point_f, metrics
+              start_local, laps, planned_type, planned_miles, planned_pace, surface, course, course_id, gps_vc, gps_course, temp_f, dew_point_f, metrics
        FROM workouts WHERE person_id = ? AND date >= ? AND date <= ? ORDER BY start_local, created_at`
     ).bind(personId, from, to).all(),
     db.prepare(
@@ -340,7 +365,11 @@ export async function getDays(db, personId, from, to) {
        LEFT JOIN locations l ON l.id = e.location_id WHERE e.date >= ? AND e.date <= ?`
     ).bind(personId, from, to).all(),
     db.prepare('SELECT prs FROM people WHERE id = ?').bind(personId).first(),
+    // The runner's race VO2max as last worked out (not recomputed here): for pace on easy days.
+    db.prepare('SELECT data FROM fitness_states WHERE person_id = ?').bind(personId).first().catch(() => null),
   ]);
+  let vo2r = null;
+  try { vo2r = JSON.parse(fit?.data || '{}').vo2r || null; } catch { /* none yet */ }
 
   // PRs Kestrel found from a run, so the day can say "5K PR" on it.
   const prMap = new Map();
@@ -392,7 +421,7 @@ export async function getDays(db, personId, from, to) {
       // Where split_reps came from, so the day page can let hand-built reps replace a workout's watch laps.
       split_source: reps.length ? 'hand' : laps.length ? 'watch' : (e?.splits ? 'text' : ''),
       day_line: e?.day_line || '',
-      plan: dayPlanTag(rs, stravaMiles, maxHrEffort),
+      plan: dayPlanTag(rs, stravaMiles, maxHrEffort, vo2r),
       sessions: sessionsOf(rs, events.results, prMap),
       summary: e?.summary || '',
       coach_note: e?.coach_note || '',

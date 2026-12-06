@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev --port 8788",
     "deploy": "wrangler deploy",
-    "check": "node scripts/check-models.mjs && node llm/eval/check-gold.mjs && node scripts/check-reps.mjs && node --no-warnings scripts/check-ai.mjs && node --no-warnings scripts/check-runfacts.mjs && node scripts/check-pace.mjs && node --no-warnings scripts/stress-edits.mjs && node --no-warnings scripts/check-modules.mjs && node --no-warnings scripts/check-personal-plan.mjs && node --no-warnings scripts/check-dayline.mjs && node --no-warnings scripts/check-lap-pr.mjs && node --no-warnings scripts/check-social.mjs && node --no-warnings scripts/check-strava.mjs && node --no-warnings scripts/check-tz.mjs",
+    "check": "node scripts/check-models.mjs && node llm/eval/check-gold.mjs && node scripts/check-reps.mjs && node --no-warnings scripts/check-ai.mjs && node --no-warnings scripts/check-runfacts.mjs && node scripts/check-pace.mjs && node --no-warnings scripts/stress-edits.mjs && node --no-warnings scripts/check-modules.mjs && node --no-warnings scripts/check-personal-plan.mjs && node --no-warnings scripts/check-dayline.mjs && node --no-warnings scripts/check-lap-pr.mjs && node --no-warnings scripts/check-social.mjs && node --no-warnings scripts/check-strava.mjs && node --no-warnings scripts/check-tz.mjs && node --no-warnings scripts/check-plan-pace.mjs",
     "auth-stub": "node scripts/auth-stub.mjs",
     "migrate:local": "wrangler d1 migrations apply kestrel_db --local",
     "migrate:remote": "wrangler d1 migrations apply kestrel_db --remote"
