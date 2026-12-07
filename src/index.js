@@ -28,7 +28,7 @@ import { heatCalc, taperCalc, CalcError } from './train/calculators.js';
 import { cohortReport } from './train/cohorts.js';
 import { racePredictions } from './train/racepredict.js';
 import { BODY_PARTS } from './train/body.js';
-import { kaiState, applyPlanChange, resetPlanDay, changeLevel, healthSummary, levelStatus, setRank, PlanError } from './train/kai.js';
+import { kaiState, planAhead, applyPlanChange, resetPlanDay, changeLevel, healthSummary, levelStatus, setRank, PlanError } from './train/kai.js';
 import { WEEK_TYPES, PHASE_KINDS, SESSION_ZONES, DAY_NAMES as PLAN_WEEKDAYS, cleanWeek, savePlanWeeks, blockWeeks, clearPlanWeek, planWeeksView, setPhase, phasesOf, phaseView } from './train/personalplan.js';
 import { sessionReportChat, ethosOf, askFood, reportSessions } from './train/gemini.js';
 import { foodChat, cleanFoodEstimate, cleanImages, FoodError } from './train/food.js';
@@ -2635,6 +2635,7 @@ async function route(request, env, url) {
     if (path === '/api/fitness') return json({ fitness: await getFitness(db, me.id, today), history: await fitnessHistory(db, me.id) });
     if (path === '/api/predict') { try { return json(await racePredictions(env, me.id, today)); } catch (e) { return json({ enabled: false, error: String(e?.message || e) }); } }
     if (path === '/api/kai') return json(await kaiState(db, me.id));
+    if (path === '/api/kai/ahead') return json(await planAhead(db, me.id, Number(q.get('weeks')) || 3));
     if (path === '/api/xtrain') return json(await xtrainView(db, me.id, today, prefsOf(settingsOf(me))));
     if (path === '/api/food') return json(await foodView(db, me.id, str(q.get('date'), 10) || today, settingsOf(me).profile, prefsOf(settingsOf(me)), str(q.get('tier'), 12)));
     if (path === '/api/food/recent') return json({ foods: await recentFoods(db, me.id) });

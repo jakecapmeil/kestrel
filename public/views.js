@@ -154,7 +154,7 @@
   window.kvJump = jump;
   window.kvRefresh = ()=>{ if(currentPage === 'v') redraw(); };
   window.KV = {
-    show(key){ V.key = key; V.stack = []; V.dir = 'tab'; jump(0); return draw(); },
+    show(key){ if(key !== V.key) V.planWk = 0; V.key = key; V.stack = []; V.dir = 'tab'; jump(0); return draw(); },
     // Calendar › Training at one day (a meet's "Training log", a done session elsewhere): the month with that day
     // picked, or the session's own page over it, so Back lands on the month.
     openDay(d, sessKey){
@@ -185,7 +185,7 @@
   // Headings: what the page says, not the page's name.
   function title(){
     const sp = V.stack[V.stack.length - 1];
-    if(sp){ const [n, a] = sp.split('|'); if(n === 'day'){ const x = V.cache['day:' + a], ss = (x?.sessions || []).filter(z=> z.category !== 'crosstrain'); return ss.length > 1 ? `${ss.length} sessions · ${Math.round(x.miles * 10) / 10} mi` : runTitle(x) || nice(a); }
+    if(sp){ const [n, a] = sp.split('|'); if(n === 'day'){ const x = V.cache['day:' + a], ss = (x?.sessions || []).filter(z=> z.category !== 'crosstrain'), p = !x?.miles && V.cache['plan:' + a]; if(p) return p.type === 'Off' ? 'Rest day' : p.miles ? `${p.type} · ${p.miles} mi` : p.type; return ss.length > 1 ? `${ss.length} sessions · ${Math.round(x.miles * 10) / 10} mi` : runTitle(x) || nice(a); }
       if(n === 'sess'){ const x = V.cache['day:' + a.split('#')[0]], s = window.KDay?.sessionOf(x, a); return s ? window.KDay.sessionName(s) : 'Session'; } if(n === 'edit') return 'Edit run'; if(n === 'addrun') return 'Add a run'; if(n === 'wk') return (WO_TILES.find(t=> t.key === a) || {}).label || 'Workouts'; }
     const k = V.key;
     if(k === 'today') return new Date().toLocaleDateString(undefined, { weekday:'long', month:'long', day:'numeric' });
@@ -305,32 +305,56 @@
   // The way into Customize Kestrel from the Run views. Lives here (and beside the views on a laptop) so the phone's view bar stays one row.
   const runViewsBtn = ()=> own() && window.kMods ? `<button type="button" class="kv-linkbtn" data-a="runViews"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Customize Kestrel</button>` : '';
   ACT.runViews = ()=> window.kMods?.open();
+  // This week (Kestrel AI's state) and the three after it (/api/kai/ahead), fetched again whenever that state is.
+  async function planWeeks(h){
+    if(!h?.week) return [];
+    let ahead = V.ahead && V.ahead.for === activePersonId && V.ahead.at === h._at ? V.ahead.weeks : null;
+    if(!ahead){ const r = await getJson('/api/kai/ahead?weeks=3'); ahead = r?.weeks || []; if(r) V.ahead = { for:activePersonId, at:h._at, weeks:ahead }; }
+    // Tomorrow carries Kestrel AI's readiness change; on a Sunday it is in next week.
+    const t = h.tomorrow;
+    return [h.week, ...ahead.map(w=> t && w.days.some(d=> d.date === t.date) ? { ...w, days:w.days.map(d=> d.date === t.date ? t : d) } : w)];
+  }
+  const mi1 = (n)=> Math.round(n * 10) / 10;
+  const weekMiles = (w)=> w.days.reduce((a, d)=> a + (Number(d.miles) || 0), 0);
+  const weekType = (w)=> w.week_type ? (/week$/i.test(w.week_type) ? w.week_type : w.week_type + ' week') : '';
+  const weekWhen = (n)=> n === 0 ? 'This week' : n === 1 ? 'Next week' : `In ${n} weeks`;
+  function planRows(days, byDate, today){
+    return days.map(d=>{ const off = d.type === 'Off', did = byDate[d.date], dt = new Date(d.date + 'T12:00:00');
+      const changed = ['kai','hawky','auto'].includes(d.source);
+      const runs = (did?.sessions || []).filter(z=> z.category !== 'crosstrain');
+      const lanes = [[off ? 'bl' : '', off ? 'Rest' : d.type], ...(changed ? [['', 'Kestrel AI']] : []), ...(modOn('team') ? events[d.date] || [] : []).map(e=> ['g', `${e.title}${e.time ? ' ' + e.time : ''}`])];
+      return `<button type="button" class="kv-day ${d.date === today ? 'now' : ''}" data-a="day" data-v="${d.date}"><div class="kv-dn"><b>${dt.getDate()}</b><span>${dt.toLocaleDateString(undefined, { weekday:'short' })}</span></div>
+        <div class="kv-dm"><div class="kv-dt">${did?.miles ? `✓ ${esc(runs.length > 1 ? runs.length + ' sessions' : runTitle(did))} · ${mi1(did.miles)} mi` : esc(off ? 'Rest' : `${d.type} · ${d.miles} mi`)}</div>${sessionText(d) || d.base?.notes ? `<div class="kv-hint">${esc(sessionText(d) || d.base.notes)}</div>` : ''}<div class="kv-lanes">${lanes.map(([c, l])=> `<span class="kv-pill ${c}" title="${esc(l)}">${esc(l)}</span>`).join('')}</div></div></button>`; }).join('');
+  }
   SCREENS.plan = async ()=>{
     if(!own()) return need('Pick your name to see your plan.');
     const h = await loadKai();
     const host2 = '<div id="kvPersonalPlan"></div>';
     if(!h?.week){ V.cache.weekTitle = 'No plan yet'; return `<div class="kv-row" style="--c:1.4fr 1fr"><div>${host2}</div><div></div></div>`; }
     const days = h.week.days, today = todayKey();
-    const lg = await logRange(days[0].date, days[days.length - 1].date);
+    const [lg, weeks] = await Promise.all([logRange(days[0].date, days[days.length - 1].date), planWeeks(h)]);
     const byDate = {}; (lg?.days || []).forEach(d=> byDate[d.date] = d);
     V.cache.weekTitle = `Week of ${nice(days[0].date, { month:'long', day:'numeric' })}`;
-    setSub('run/plan', `${h.week.week_type ? (/week$/i.test(h.week.week_type) ? h.week.week_type : h.week.week_type + ' week') : 'This week'}${h.changes.length ? ' · with Kestrel AI’s changes' : ''}`);
-    const planned = days.reduce((a, d)=> a + (Number(d.miles) || 0), 0), done = days.reduce((a, d)=> a + (byDate[d.date]?.miles || 0), 0);
-    const list = `<div class="card kv-card kv-days">${days.map(d=>{ const off = d.type === 'Off', did = byDate[d.date], dt = new Date(d.date + 'T12:00:00');
-        const changed = ['kai','hawky','auto'].includes(d.source);
-        const lanes = [[off ? 'bl' : '', off ? 'Rest' : d.type], ...(changed ? [['', 'Kestrel AI']] : []), ...(modOn('team') ? events[d.date] || [] : []).map(e=> ['g', `${e.title}${e.time ? ' ' + e.time : ''}`])];
-        return `<button type="button" class="kv-day ${d.date === today ? 'now' : ''}" data-a="day" data-v="${d.date}"><div class="kv-dn"><b>${dt.getDate()}</b><span>${dt.toLocaleDateString(undefined, { weekday:'short' })}</span></div>
-          <div class="kv-dm"><div class="kv-dt">${did?.miles ? `✓ ${esc((did.sessions || []).filter(z=> z.category !== 'crosstrain').length > 1 ? (did.sessions || []).filter(z=> z.category !== 'crosstrain').length + ' sessions' : runTitle(did))} · ${Math.round(did.miles * 10) / 10} mi` : esc(off ? 'Rest' : `${d.type} · ${d.miles} mi`)}</div>${sessionText(d) || d.base?.notes ? `<div class="kv-hint">${esc(sessionText(d) || d.base.notes)}</div>` : ''}<div class="kv-lanes">${lanes.map(([c, l])=> `<span class="kv-pill ${c}" title="${esc(l)}">${esc(l)}</span>`).join('')}</div></div></button>`; }).join('')}</div>`;
+    setSub('run/plan', `${weekType(h.week) || 'This week'}${h.changes.length ? ' · with Kestrel AI’s changes' : ''}`);
+    const planned = weekMiles(h.week), done = days.reduce((a, d)=> a + (byDate[d.date]?.miles || 0), 0);
+    // The day list shows one of the four weeks; the picker above it says each week's miles.
+    const wi = Math.max(0, Math.min(V.planWk || 0, weeks.length - 1)), wk = weeks[wi];
+    const pick = weeks.length > 1 ? `<div class="seg kv-seg kv-weekpick" role="tablist" aria-label="Week">${weeks.map((w, n)=>{ const m = mi1(weekMiles(w));
+        return `<button type="button" class="seg-btn ${n === wi ? 'active' : ''}" role="tab" aria-selected="${n === wi}" data-a="planWk" data-v="${n}" aria-label="${weekWhen(n)}, week of ${esc(nice(w.week_of, { month:'long', day:'numeric' }))}, ${m} miles">${n === 0 ? 'This week' : esc(nice(w.week_of, { month:'short', day:'numeric' }))}<small>${m} mi</small></button>`; }).join('')}</div>` : '';
+    const runCount = wk.days.filter(d=> d.type !== 'Off' && d.miles > 0).length;
+    const about = wi === 0 ? '' : `<div class="kv-hint kv-wkline">${[weekWhen(wi), weekType(wk), `${runCount} ${runCount === 1 ? 'run' : 'runs'}`, `${mi1(weekMiles(wk))} mi`].filter(Boolean).map(esc).join(' · ')}</div>`;
+    const list = `<div class="card kv-card kv-days">${pick}${about}${planRows(wk.days, wi === 0 ? byDate : {}, today)}</div>`;
     const runDays = days.filter(d=> d.type !== 'Off'), left = runDays.filter(d=> d.date >= today && !byDate[d.date]?.miles);
     const key = left.find(d=> /workout|long|lr|race/i.test(d.type));
-    const top = hero({ eb:[h.week.week_type ? esc(/week$/i.test(h.week.week_type) ? h.week.week_type : h.week.week_type + ' week') : 'This week', h.level && `${h.level.weekly_miles} mi level`].filter(Boolean).join(' · '),
-      big:Math.round(done * 10) / 10, unit:`/ ${Math.round(planned * 10) / 10} mi`, bar:planned ? done / planned : 0,
+    const top = hero({ eb:[weekType(h.week) ? esc(weekType(h.week)) : 'This week', h.level && `${h.level.weekly_miles} mi level`].filter(Boolean).join(' · '),
+      big:mi1(done), unit:`/ ${mi1(planned)} mi`, bar:planned ? done / planned : 0,
       lines:[left.length ? `${left.length} ${left.length === 1 ? 'run' : 'runs'} left this week.${key ? ` ${esc(nice(key.date, { weekday:'long' }))}’s ${esc(key.type.toLowerCase())} is the key session.` : ''}` : 'Every run this week is done.'],
       btns:`${modOn('record') ? '<button type="button" class="pri" data-a="record">Start a run</button>' : ''}${modOn('coach') ? '<button type="button" data-a="ask">Ask Kestrel AI</button>' : ''}` });
     const side = card('Your level', '', levelHtml(h))
       + card('Kestrel AI’s changes', 'What moved in your plan and why.', `<div class="kv-changes">${changesHtml(h)}</div>`);
     return `${top}<div class="kv-row" style="--c:1.4fr 1fr"><div class="kv-stack">${list}${host2}</div><div class="kv-stack">${side}${runViewsBtn()}</div></div>`;
   };
+  ACT.planWk = (v)=>{ V.planWk = +v || 0; redraw(); };
   SCREENS.plan.after = (el)=>{
     el.querySelectorAll('[data-undo]').forEach(b=> b.addEventListener('click', async ()=>{ await resetPlanDay(b.dataset.undo, false); redraw(); }));
     if(window.kestrelRenderPersonalPlan && $('kvPersonalPlan')) window.kestrelRenderPersonalPlan($('kvPersonalPlan'));
@@ -447,5 +471,5 @@
   ACT.goalCustom = ()=> window.kTrack?.editGoal(null, { kind:'race', event:'custom' });
 
   window.KV.screens = SCREENS; window.KV.has = (k)=> !!SCREENS[SCREEN_OF[k] || k]; window.KV.act = ACT; window.KV.state = V;
-  window.KV._h = { esc, sec, card, tiles, need, hero, empty, noTeam, toast, getJson, post, logRange, weekStart, intensity, runTitle, paceOf, saveDayFields, iso, nice, clock, secs, push, redraw, ICON, feelCard, eventCard, spark, latestPost };
+  window.KV._h = { esc, sec, card, tiles, need, hero, empty, noTeam, toast, getJson, post, logRange, planWeeks, weekStart, intensity, runTitle, paceOf, saveDayFields, iso, nice, clock, secs, push, redraw, ICON, feelCard, eventCard, spark, latestPost };
 })();

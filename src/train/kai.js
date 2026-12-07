@@ -395,6 +395,18 @@ export async function changeLevel(db, person, direction, reason, today, health) 
 
 // ------------------------------------------------------------------ state
 
+// The weeks after this one, as planWeek draws them (Run > Plan shows four weeks: this one from kaiState, then these).
+// No readiness adjustment: that only touches today and tomorrow, and kaiState's "tomorrow" already carries it.
+// A week with nothing planned (a plan that ends) is left out.
+export async function planAhead(db, personId, weeks = 3, today = todayInTz()) {
+  const person = await loadPerson(db, personId);
+  const fitness = await getFitness(db, person.id, today);
+  const n = Math.max(1, Math.min(Number(weeks) || 3, 8));
+  const ws = weekStartOf(today);
+  const list = await Promise.all(Array.from({ length: n }, (_, i) => planWeek(db, person, addDays(ws, 7 * (i + 1)), today, null, fitness)));
+  return { weeks: list.filter((w) => w && w.days.some((d) => d.type !== 'Off' || d.miles > 0)) };
+}
+
 export async function kaiState(db, personId, today = todayInTz()) {
   const person = await loadPerson(db, personId);
   let health = await healthSummary(db, person, today);

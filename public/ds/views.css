@@ -190,6 +190,11 @@ div.kv-runh{cursor:default;}
 .kv-lanes{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;min-width:0;}
 .kv-lanes .kv-pill{max-width:100%;overflow:hidden;text-overflow:ellipsis;display:inline-block;line-height:1.2;}
 .kv-changes .list-row{padding:8px 0;}
+/* The four weeks (this one and three ahead): one button each, with its miles; the list shows the one picked. */
+.kv-weekpick{margin:10px 0 4px;}
+.kv-seg.kv-weekpick .seg-btn{flex:1 1 0;min-width:0;height:auto;min-height:var(--tap-min);padding:5px 2px;gap:1px;}
+.kv-seg.kv-weekpick .seg-btn small{font-family:var(--font-mono);}
+.kv-wkline{padding:8px 0 6px;}
 
 /* Run › Workouts */
 .kv-wogrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}

@@ -2,7 +2,7 @@
 // Body (recovery, cross-training, fuel) and Team. Shares views.js's helpers through window.KV.
 (function(){
   const SCREENS = window.KV.screens, ACT = window.KV.act, V = window.KV.state;
-  const { esc, sec, card, tiles, need, hero, empty, noTeam, toast, getJson, post, logRange, weekStart, intensity, runTitle, paceOf, saveDayFields, iso, nice, clock, secs, push, redraw, ICON, feelCard, eventCard, spark, latestPost } = window.KV._h;
+  const { esc, sec, card, tiles, need, hero, empty, noTeam, toast, getJson, post, logRange, planWeeks, weekStart, intensity, runTitle, paceOf, saveDayFields, iso, nice, clock, secs, push, redraw, ICON, feelCard, eventCard, spark, latestPost } = window.KV._h;
   const modOn = (id)=> window.kMods ? window.kMods.has(id) : true;
   const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
@@ -63,7 +63,8 @@
     const gridFrom = iso(weekStart(new Date(y, m, 1))), gridTo = iso(new Date(weekStart(new Date(y, m + 1, 0)).getTime() + 6 * 864e5));
     const [lg, h] = await Promise.all([logRange(gridFrom, gridTo), loadKai()]);
     const byDate = {}; (lg?.days || []).forEach(d=> byDate[d.date] = window.KDay.prepare(d));
-    const plan = {}; (h?.week?.days || []).forEach(d=> { if(d.date >= today) plan[d.date] = d; });
+    // Planned days from today through the next four weeks (Run › Plan's weeks).
+    const plan = {}; (await planWeeks(h)).forEach(w=> w.days.forEach(d=> { if(d.date >= today) plan[d.date] = d; }));
     const done = (lg?.days || []).filter(d=> d.miles > 0 && d.date >= first && d.date <= last);
     const tot = done.reduce((a, d)=> a + d.miles, 0);
     V.cache.monthTitle = `${Math.round(tot)} miles in ${MONTHS[m]}`;
@@ -103,6 +104,18 @@
   }
   ACT.dayFull = (d)=>{ V.sel = d; push('day|' + d); };
   ACT.dayKai = (d)=> openKai(`About ${nice(d, { weekday:'long', month:'short', day:'numeric' })}: `, false);
+  // A planned day ahead: what it is, the session, notes and shoes, what is on the team calendar, and the way to change it.
+  function plannedDayHtml(d, p){
+    const off = p.type === 'Off', changed = ['kai','hawky','auto'].includes(p.source);
+    const what = sessionText(p), notes = p.base?.notes && p.base.notes !== what ? p.base.notes : '';
+    const evs = modOn('team') ? events[d] || [] : [];
+    const rows = [[what && !off ? (p.session && !p.detail ? 'Session' : 'Plan') : '', what], ['Notes', notes], ['Shoes', off ? '' : p.base?.shoes], [changed ? 'Why it changed' : '', p.reason]].filter(([k, v])=> k && v);
+    return `<div class="card kv-card kv-plannedday"><div class="kv-eb">${changed ? 'Changed by Kestrel AI' : 'From your plan'}${p.base?.week ? ' · ' + esc(p.base.week) : ''}</div>
+        <div class="kv-ct big">${esc(off ? 'Rest day' : p.type)}${!off && p.miles ? ` <span class="kv-hint">${esc(p.miles)} mi</span>` : ''}</div>
+        ${rows.map(([k, v])=> `<div class="kv-hint"><b>${k}:</b> ${esc(v)}</div>`).join('')}
+        ${evs.length ? `<div class="kv-lanes">${evs.map((e)=> `<span class="kv-pill g">${esc(e.title)}${e.time ? ' ' + esc(e.time) : ''}</span>`).join('')}</div>` : ''}</div>`
+      + (modOn('coach') ? card('', '', `<div class="kv-hint">Can’t make it, or want something different? Kestrel AI moves it inside the guardrails.</div><div class="kv-btns"><button type="button" data-a="dayKai" data-v="${d}">Change this day</button></div>`) : '');
+  }
   // The day: one sentence, its numbers, then every session. A session opens on its own page (phone) or beside the list (laptop).
   async function loadDay(d){
     const [lg] = await Promise.all([logRange(d, d)]);
@@ -121,6 +134,12 @@
         <div class="kde-bar"><button type="button" class="sm-btn" data-a="kdeCancel">Cancel</button><span class="kv-hint" id="kdeMsg"></span><button type="button" class="pri sm-btn" data-a="kdeSave">Save changes</button></div><div id="kvDayHost" hidden></div>`;
     }
     const x = await loadDay(d);
+    // A day still ahead (in the four weeks Run › Plan shows) is the plan for it, not an empty log to fill in.
+    if(!x?.miles && d > todayKey()){
+      const p = (await planWeeks(await loadKai())).flatMap((w)=> w.days).find((z)=> z.date === d);
+      V.cache['plan:' + d] = p || null;
+      if(p) return `<button type="button" class="kv-back" data-a="back">‹ Back</button><div class="kv-stack">${plannedDayHtml(d, p)}</div>`;
+    }
     // A run gets the full layout; Edit unlocks its boxes in place. Other days show the app's day card.
     if(!x?.miles) return `<button type="button" class="kv-back" data-a="back">‹ Back</button><div id="kvDayHost"></div>`;
     if(V.sessDay !== d){ V.sessDay = d; V.sessSel = null; }
