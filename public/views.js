@@ -35,13 +35,27 @@
   const noTeam = (what)=> empty({ title:'You’re training solo', text:`Join with a code from a teammate, or start your school’s team, to see ${what}.`, btns:'<button type="button" class="pri" data-a="teamStart">Join or start a team</button>' });
   // The screen's one subject, in an inverse block (Today's run card is the original): an eyebrow, a big figure with its
   // unit, an optional progress bar, a line or two, and its buttons (one red .pri at most). Every main screen opens with one.
-  const hero = ({ eb, big, unit, bar, lines = [], btns = '', act })=> `<div class="card kv-card kv-run kv-hero">
+  const hero = ({ eb, big, unit, bar, pace, lines = [], btns = '', act })=> `<div class="card kv-card kv-run kv-hero">
     ${eb ? `<div class="kv-eb">${eb}</div>` : ''}
     ${act ? `<button type="button" class="kv-runh" ${act}>${big}${unit ? ` <span>${unit}</span>` : ''} <i>›</i></button>` : `<div class="kv-runh">${big}${unit ? ` <span>${unit}</span>` : ''}</div>`}
-    ${bar != null ? `<div class="kv-hbar" role="img" aria-label="${Math.round(bar * 100)} percent"><i style="width:${Math.max(0, Math.min(100, bar * 100))}%"></i></div>` : ''}
+    ${bar != null ? `<div class="kv-hbar" role="img" aria-label="${Math.round(bar * 100)} percent${pace ? `. ${pace.text}` : ''}"><i style="width:${Math.max(0, Math.min(100, bar * 100))}%"></i>${pace ? paceMark(pace) : ''}</div>` : ''}
     ${lines.filter(Boolean).map(l=> `<div class="kv-hint kv-on">${l}</div>`).join('')}
     ${btns ? `<div class="kv-btns">${btns}</div>` : ''}
   </div>`;
+  // Where the week's miles should stand tonight: everything planned from Monday through today. It moves with the
+  // date, never with the hour. "Behind" is only what earlier days still owe, so an unrun today isn't behind yet.
+  function weekPace(week, logged, today){
+    const sum = (list)=> (list || []).reduce((a, d)=> a + (Number(d.miles) || 0), 0);
+    const planned = sum(week?.days);
+    if(!planned) return null;
+    const target = sum(week.days.filter(d=> d.date <= today)), before = sum(week.days.filter(d=> d.date < today));
+    const done = sum((logged || []).filter(d=> d.date >= week.days[0].date && d.date <= today));
+    const n = (x)=> Math.round(x * 10) / 10, slack = 0.25; // a GPS 5.9 counts as the planned 6
+    const state = done > target + slack ? `${n(done - target)} mi ahead` : done >= target - slack ? 'on pace'
+      : `${n(target - done)} mi to go${done < before - slack ? ` · ${n(before - done)} mi behind` : ''}`;
+    return { done, at:Math.min(1, target / planned), text:`${n(target)} mi by tonight · ${state}` };
+  }
+  const paceMark = (p)=> `<b class="kv-pace" style="left:min(${p.at * 100}%, calc(100% - 1.5px))"></b>`;
   const toast = (t)=>{ const n = document.createElement('div'); n.className = 'kv-toast'; n.setAttribute('role', 'status'); n.textContent = t; document.body.appendChild(n); setTimeout(()=> n.classList.add('out'), 1600); setTimeout(()=> n.remove(), 1900); };
   async function getJson(u){ try{ const r = await fetch(u, { cache:'no-store' }); return r.ok ? await r.json() : null; }catch(e){ return null; } }
   async function post(u, body){ try{ const r = await fetch(u, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) }); const d = await r.json().catch(()=> ({})); return r.ok ? d : { error:d.error || 'That didn’t save. Try again.' }; }catch(e){ return { error:'Couldn’t reach Kestrel. Check your connection.' }; } }
@@ -241,6 +255,8 @@
         return `<button type="button" class="kv-wk ${d.date === today ? 'now' : ''} ${did ? 'did' : ''} ${off ? 'off' : ''}" data-a="day" data-v="${d.date}" aria-label="${esc(dt.toLocaleDateString(undefined, { weekday:'long', month:'short', day:'numeric' }))}: ${did ? 'ran ' + mi + ' miles' : off ? 'rest' : esc(d.type) + ' ' + d.miles + ' miles planned'}"><span>${dt.toLocaleDateString(undefined, { weekday:'short' })}<u>${dt.getDate()}</u></span><b>${esc(off ? 'Rest' : d.type)}</b><i>${did ? '<s>✓</s>' : ''}${mi}${off ? '' : '<small> mi</small>'}</i>${modOn('team') && (events[d.date] || []).some(e=> e.type === 'meet') ? '<em>Meet</em>' : ''}</button>`; }).join('')}</div>` : '';
     const planned = h?.week ? h.week.days.reduce((a, d)=> a + (Number(d.miles) || 0), 0) : 0;
     const doneMi = (wk?.days || []).reduce((a, d)=> a + (d.miles || 0), 0);
+    const pace = weekPace(h?.week, wk?.days, today);
+    const paceBar = pace ? `<div class="kv-paceline"><div class="kv-bar" role="img" aria-label="${pace.text}"><i style="width:${Math.min(100, pace.done / planned * 100)}%"></i>${paceMark(pace)}</div><div class="kv-hint">${pace.text}</div></div>` : '';
     const xw = x?.this_week || {};
     const tiles = [];
     if(modOn('xtrain')) tiles.push(`<button type="button" class="card kv-card kv-tile" data-a="go" data-v="body/xtrain">${ICON.bike}<span><b>Cross-train</b><small>${xw.sessions ? `${xw.sessions} ${xw.sessions === 1 ? 'session' : 'sessions'} · ${Math.round(xw.xt_min)} min this week` : 'Nothing yet this week'}</small></span></button>`);
@@ -255,7 +271,7 @@
     const nudge = window.kMods?.nudgeHtml() || '';
     return `<div class="kv-today">
       ${row([['Your run', run, '1.55fr'], ['How you feel', modOn('recovery') && feel, '1fr']])}
-      ${week ? sec('This week', week, `${Math.round(doneMi * 10) / 10} of ${Math.round(planned * 10) / 10} mi${h?.level ? ' · ' + h.level.weekly_miles + ' mi level' : ''}`) : ''}
+      ${week ? sec('This week', paceBar + week, `${Math.round(doneMi * 10) / 10} of ${Math.round(planned * 10) / 10} mi${h?.level ? ' · ' + h.level.weekly_miles + ' mi level' : ''}`) : ''}
       ${row([['Off the run', tiles.length && off, '1fr'], ['Team today', modOn('team') && teamToday, '1fr'], ['Kestrel AI', modOn('coach') && kai, '1.15fr']])}
       ${nudge ? sec('Your tools', nudge) : ''}
       ${askShare((wk?.days || []).some(d=> d.miles > 0) || !!day?.miles) ? sec('Help improve Kestrel', `<div class="card kv-card kv-share"><div id="kvShareHost"></div><div class="kv-btns"><button type="button" data-a="shareLater">Ask me later</button></div></div>`) : ''}
@@ -346,9 +362,10 @@
     const list = `<div class="card kv-card kv-days">${pick}${about}${planRows(wk.days, wi === 0 ? byDate : {}, today)}</div>`;
     const runDays = days.filter(d=> d.type !== 'Off'), left = runDays.filter(d=> d.date >= today && !byDate[d.date]?.miles);
     const key = left.find(d=> /workout|long|lr|race/i.test(d.type));
+    const pace = weekPace(h.week, lg?.days, today);
     const top = hero({ eb:[weekType(h.week) ? esc(weekType(h.week)) : 'This week', h.level && `${h.level.weekly_miles} mi level`].filter(Boolean).join(' · '),
-      big:mi1(done), unit:`/ ${mi1(planned)} mi`, bar:planned ? done / planned : 0,
-      lines:[left.length ? `${left.length} ${left.length === 1 ? 'run' : 'runs'} left this week.${key ? ` ${esc(nice(key.date, { weekday:'long' }))}’s ${esc(key.type.toLowerCase())} is the key session.` : ''}` : 'Every run this week is done.'],
+      big:mi1(done), unit:`/ ${mi1(planned)} mi`, bar:planned ? done / planned : 0, pace,
+      lines:[pace?.text, left.length ? `${left.length} ${left.length === 1 ? 'run' : 'runs'} left this week.${key ? ` ${esc(nice(key.date, { weekday:'long' }))}’s ${esc(key.type.toLowerCase())} is the key session.` : ''}` : 'Every run this week is done.'],
       btns:`${modOn('record') ? '<button type="button" class="pri" data-a="record">Start a run</button>' : ''}${modOn('coach') ? '<button type="button" data-a="ask">Ask Kestrel AI</button>' : ''}` });
     const side = card('Your level', '', levelHtml(h))
       + card('Kestrel AI’s changes', 'What moved in your plan and why.', `<div class="kv-changes">${changesHtml(h)}</div>`);

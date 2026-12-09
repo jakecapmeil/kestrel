@@ -128,6 +128,12 @@ button.kv-runh:active i{transform:translateX(6px);opacity:1;}
 div.kv-runh{cursor:default;}
 .kv-hbar{height:8px;margin:10px 0 6px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--on-inverse) 18%,transparent);overflow:hidden;}
 .kv-hbar i{display:block;height:100%;border-radius:inherit;background:var(--accent-on-inverse);}
+/* The pace line: where the week's miles should be by tonight. It stands a little proud of its bar. */
+.kv-hbar,.kv-paceline .kv-bar{position:relative;overflow:visible;}
+.kv-pace{position:absolute;top:-3px;bottom:-3px;width:3px;transform:translateX(-50%);border-radius:var(--r-pill);background:var(--text);}
+.kv-hbar .kv-pace{background:var(--on-inverse);}
+.kv-paceline{margin-bottom:var(--s-3);}
+.kv-paceline .kv-hint{margin-top:8px;}
 .kv-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding-block:var(--s-6);}
 .kv-empty svg{width:72px;height:72px;color:var(--text);margin-bottom:var(--s-2);}
 .kv-empty .kv-hint{max-width:32ch;}
