@@ -39,7 +39,9 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Kestrel uses the microphone when you tap Speak to describe a meal.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Kestrel opens your photos when you pick a picture of a meal for your fuel log.</string>
+	<string>Kestrel opens your photos when you pick a picture of a meal for your fuel log, or a photo to put your run’s stats on.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Kestrel saves a picture to your photos when you make one of a run and choose Save Image.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Kestrel turns what you say into text when you describe a meal by voice.</string>
 	<key>UIApplicationSceneManifest</key>

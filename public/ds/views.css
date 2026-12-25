@@ -942,3 +942,41 @@ button.kv-link-sm{margin:0;}
 .k-meetrow .nm{flex:1;min-width:0;}
 .k-meetrow button{flex:none;width:32px;height:32px;padding:0;border:0;border-radius:var(--r-pill);background:none;color:var(--text-2);font:600 var(--fs-md)/1 var(--font-ui);cursor:pointer;}
 .k-meetrow button:disabled{opacity:.3;cursor:default;}
+
+/* Share a picture (share.js): the picture on top and its controls under it; side by side on a laptop. */
+/* Phones: when a day has more buttons than fit beside Back, they wrap under it. */
+@media (max-width:767px){ .kd-top{flex-wrap:wrap;gap:8px;} .kd-acts{flex-wrap:wrap;} }
+.kd-share{display:inline-flex;align-items:center;gap:6px;}
+.kd-share svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+.ksh-box{max-width:920px;height:min(780px,100%);max-height:100%;}
+.ksh-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 400px;}
+.ksh-stage{min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;padding:var(--s-4);background:var(--surface-2);container-type:size;}
+/* --ar (width over height) is set by share.js: the whole picture always fits its stage. */
+.ksh-stage canvas{display:block;width:min(100cqw,100cqh * var(--ar,.5625));border-radius:var(--r-sm);box-shadow:var(--shadow-2);touch-action:none;cursor:grab;}
+.ksh-stage canvas:active{cursor:grabbing;}
+.ksh-stage canvas:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
+.ksh-tools{min-width:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-4);}
+.ksh-tools > *{flex:none;}
+.ksh-row h4{margin:0 0 var(--s-2);font:600 var(--fs-sm) var(--font-ui);color:var(--text-2);}
+.ksh-row[hidden],.ksh-chips .chip[hidden]{display:none;}
+.ksh-chips{display:flex;flex-wrap:wrap;gap:var(--s-2);}
+.ksh-chips .chip{max-width:100%;overflow:hidden;text-overflow:ellipsis;}
+.ksh-row .kv-hint{margin:var(--s-2) 0 0;}
+.ksh-row input[type=range]{width:100%;margin:0;accent-color:var(--text);}
+.ksh-text{width:100%;box-sizing:border-box;}
+.ksh-size{display:flex;align-items:center;gap:var(--s-3);margin-top:var(--s-3);}
+.ksh-foot{display:flex;align-items:center;gap:var(--s-2);flex-shrink:0;padding:var(--s-3) var(--s-4);border-top:1px solid var(--line);}
+.ksh-foot .kv-hint{flex:1;min-width:0;margin:0;}
+.ksh-foot button[hidden]{display:none;}
+.ksh-foot .pri{background:var(--accent);color:var(--on-accent);border-color:transparent;box-shadow:none;}
+@media (max-width:1023px){
+  .ksh{padding:env(safe-area-inset-top) 0 0;}
+  .ksh-box{max-width:none;height:100%;border:0;border-radius:var(--r-xl) var(--r-xl) 0 0;}
+  .ksh-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1.15fr) minmax(0,1fr);}
+  .ksh-stage{padding:var(--s-3);}
+  .ksh-foot{padding-bottom:calc(var(--s-3) + env(safe-area-inset-bottom));}
+  /* One line per choice, scrolled sideways, so the picture stays in view. */
+  .ksh-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 calc(-1 * var(--s-4));padding:0 var(--s-4);}
+  .ksh-chips::-webkit-scrollbar{display:none;}
+  .ksh-chips .chip{flex:none;}
+}

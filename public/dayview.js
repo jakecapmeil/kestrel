@@ -1009,7 +1009,7 @@
     return { runs, tags, fields, track: E.locked && d.track !== b.track ? d.track : null };
   }
 
-  window.KDay = { setFiveK, prepare, writeReport, peekHtml, mountPeek, dayHtml, sessionHtml, mountSession, sessionOf, shownOf, sessionName, repsOf, notchesHtml, levelOf, mileSplits,
+  window.KDay = { setFiveK, clock, sessSec, loadTrack, prepare, writeReport, peekHtml, mountPeek, dayHtml, sessionHtml, mountSession, sessionOf, shownOf, sessionName, repsOf, notchesHtml, levelOf, mileSplits,
     setTags, startEdit(x){ startEdit(x); E.x = x; seedSplits(x); }, editing, stopEdit, dirty, dayEditHtml: dayEditHtml2, sessionEditHtml: sessionEditPage, onInput, addSplit, delSplit, useLaps, editPayload, parseRunTime, parseRunDist };
   document.addEventListener('input', (e)=>{ const el = e.target.closest('.kde-on .kde-in'); if(el) onInput(el); });
   // A distance typed in metres shows as the miles it counts for once you leave the box.

@@ -59,11 +59,14 @@
     return keys;
   }
 
+  const extraName = (k)=>{ if(k === 'half') return 'Half marathon'; if(k === 'marathon') return 'Marathon'; if(k === '10K') return '10K'; const m = Number(k.slice(2)); return m < 10000 ? m + ' m' : distLabel(m); };
+  // What any PR key is called, for the share picture.
+  const prName = (k)=>{ const c = parseKey(k); return c ? `${distLabel(c.m)} at ${courseName(c.id)}` : NAME[k] || (/^(10K|half|marathon|m:\d+)$/.test(k) ? extraName(k) : k); };
+
   function drawRecords(){
     const head = '<div class="pr-row rec-row head"><span>Event</span><span>Time</span><span>When</span><span></span></div>';
     // PRs at other distances (1500, 3000, 10K, half, a goal's own distance) that Kestrel found or you typed.
     const extra = Object.keys(S.prs).filter(k=> !STD.includes(k) && !parseKey(k) && (k === '10K' || k === 'half' || k === 'marathon' || /^m:\d+$/.test(k)));
-    const extraName = (k)=>{ if(k === 'half') return 'Half marathon'; if(k === 'marathon') return 'Marathon'; if(k === '10K') return '10K'; const m = Number(k.slice(2)); return m < 10000 ? m + ' m' : distLabel(m); };
     $('recStd').innerHTML = head + STD.map(k=> prRow(k, NAME[k])).join('') + extra.map(k=> prRow(k, extraName(k))).join('');
     const keys = courseKeys();
     $('recCourseList').innerHTML = keys.length
@@ -407,5 +410,5 @@
     }
   }
 
-  window.kRecords = { render, openPicker, closePicker, mountActivity, ensureCourses, courseName, mount3d, loadMapLibre, state: S };
+  window.kRecords = { render, openPicker, closePicker, mountActivity, ensureCourses, courseName, prName, mount3d, loadMapLibre, state: S };
 })();

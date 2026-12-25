@@ -149,7 +149,7 @@
     // A run added by hand can be deleted from here too (on a laptop its page sits beside the list).
     const ps = picked ? window.KDay.sessionOf(x, picked) : null;
     const handPicked = ps && !ps.manual && String(ps.main_id || '').startsWith('hand:') && (ps.activities || []).length === 1 ? ps.main_id : null;
-    const btns = own() ? `<span class="kd-acts">${handPicked ? `<button type="button" class="sm-btn" data-a="runDel" data-v="${esc(handPicked)}">Delete run</button>` : ''}${picked ? `<button type="button" class="sm-btn" data-a="sessEdit" data-v="${esc(picked)}">Edit session</button>` : ''}<button type="button" class="sm-btn" data-a="dayEdit">Edit day</button>${d <= todayKey() ? `<button type="button" class="sm-btn" data-a="addRun" data-v="${d}">Add a run</button>` : ''}</span>` : '';
+    const btns = own() ? `<span class="kd-acts">${shareBtn(d)}${handPicked ? `<button type="button" class="sm-btn" data-a="runDel" data-v="${esc(handPicked)}">Delete run</button>` : ''}${picked ? `<button type="button" class="sm-btn" data-a="sessEdit" data-v="${esc(picked)}">Edit session</button>` : ''}<button type="button" class="sm-btn" data-a="dayEdit">Edit day</button>${d <= todayKey() ? `<button type="button" class="sm-btn" data-a="addRun" data-v="${d}">Add a run</button>` : ''}</span>` : '';
     return `<div class="kd-top"><button type="button" class="kv-back" data-a="back">‹ Back</button>${btns}</div>${window.KDay.dayHtml(x, V.sessSel, wide())}<div id="kvDayHost" hidden></div>`;
   };
   // The date of the page on top: a day page is "day|2026-11-24", a session page "sess|2026-11-24#0".
@@ -334,10 +334,13 @@
     const ss = x.sessions || [], i = ss.indexOf(s);
     const step = ss.length > 1 ? `<div class="ks-step">${i > 0 ? `<button type="button" class="sm-btn" data-a="sessGo" data-v="${esc(ss[i - 1].key)}" aria-label="Previous session">‹</button>` : ''}<span>${i + 1} of ${ss.length}</span>${i < ss.length - 1 ? `<button type="button" class="sm-btn" data-a="sessGo" data-v="${esc(ss[i + 1].key)}" aria-label="Next session">›</button>` : ''}</div>` : '';
     const hand = own() && !s.manual && String(s.main_id || '').startsWith('hand:') && (s.activities || []).length === 1;
-    const edit = own() ? `${hand ? `<button type="button" class="sm-btn" data-a="runDel" data-v="${esc(s.main_id)}">Delete run</button>` : ''}<button type="button" class="sm-btn" data-a="sessEdit" data-v="${esc(s.key)}">Edit session</button>` : '';
+    const edit = own() ? `${shareBtn(s.key)}${hand ? `<button type="button" class="sm-btn" data-a="runDel" data-v="${esc(s.main_id)}">Delete run</button>` : ''}<button type="button" class="sm-btn" data-a="sessEdit" data-v="${esc(s.key)}">Edit session</button>` : '';
     return `<div class="kd-top ks-top"><button type="button" class="kv-back" data-a="back">‹ ${esc(nice(d, { weekday:'short', month:'short', day:'numeric' }))}</button>${step}${edit}</div>${window.KDay.sessionHtml(x, s)}`;
   };
   SCREENS.sess.after = (el, key)=>{ const d = String(key).split('#')[0], x = V.cache['day:' + d]; if(x && !window.KDay.editing(d)) window.KDay.mountSession(x, key, own()); };
+  // The picture editor (share.js), on a session or, from a day's own page, the whole day.
+  const shareBtn = (v)=> `<button type="button" class="sm-btn kd-share" data-a="sharePic" data-v="${esc(v)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>Share</button>`;
+  ACT.sharePic = (v)=>{ const x = V.cache['day:' + String(v).split('#')[0]]; if(x && own()) window.kShare?.open(x, String(v).includes('#') ? v : null); };
   ACT.sumKestrel = async ()=>{ await window.kestrelSetSummary?.('kestrel'); redraw(); };
   ACT.sessReport = (key)=>{ const x = V.cache['day:' + String(key).split('#')[0]]; if(x) window.KDay.writeReport(x, key); };
   ACT.sessGo = (key)=>{ V.stack[V.stack.length - 1] = 'sess|' + key; V.sessSel = key; window.kvJump(0); redraw(); };
