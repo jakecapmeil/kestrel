@@ -111,22 +111,24 @@ function judge(m, text) {
   const open = Math.max(...S);
   if (!m.picker) return { score: q[a], answer: m.answers[a], open, ws, phrases, total };
   const p = pick(m.picker, ws); // the picker chooses, unless the network has ruled out everything
-  return { score: open < m.picker.floor ? 0 : p.score, answer: m.answers[p.best], open, ws, phrases, total };
+  return { score: open < m.picker.floor ? 0 : p.score, answer: m.answers[p.best], best: p.best, open, ws, phrases, total };
 }
 
-/** The phrase that did most to rule out the answer nearest to surviving, for "why did this go to the coach?" */
+/** The answer to explain a decision by: the picker's choice, or without a picker the one nearest to surviving. */
+function nearest(j) { let a = 0; for (let i = 1; i < j.total.length; i++) if (j.total[i] < j.total[a]) a = i; return j.best ?? a; }
+
+/** The phrase that did most to rule that answer out, for "why did this go to the coach?" */
 function reason(m, j) {
   if (!j.total) return null;
-  let a = 0; for (let i = 1; i < j.total.length; i++) if (j.total[i] < j.total[a]) a = i;
-  const p = j.phrases.reduce((x, y) => (y.ev[a] > (x ? x.ev[a] : 0) ? y : x), null);
+  const a = nearest(j), p = j.phrases.reduce((x, y) => (y.ev[a] > (x ? x.ev[a] : 0) ? y : x), null);
   return p ? { phrase: p.text, card: m.answers[a].card, slot: m.answers[a].slot.slice(2) } : null;
 }
 
-/** Every phrase and how much of the answer nearest to surviving it left standing (1 = said nothing against it), for showing the model at work. */
+/** Every phrase and how much of that same answer it left standing (1 = said nothing against it), for showing the model at work. */
 export function explain(m, text) {
   const j = judge(m, text);
   if (!j.total) return { phrases: [], open: 0, score: 0, near: null };
-  let a = 0; for (let i = 1; i < j.total.length; i++) if (j.total[i] < j.total[a]) a = i;
+  const a = nearest(j);
   return { near: { card: m.answers[a].card, slot: m.answers[a].slot.slice(2) }, open: j.open, score: held(text) ? 0 : j.score, phrases: j.phrases.map((p) => ({ text: p.text, left: Math.exp(-p.ev[a]) })) };
 }
 
