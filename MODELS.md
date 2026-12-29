@@ -123,7 +123,6 @@ Windhover, the small model that decides whether a message can be answered with a
 - `cards`, `slots`, `answers`: the cards, the values they can take, and the allowed pairs. `whole`: for a card about one value, the card that shows them all.
 - `buckets`, `dim`, `hidden`: sizes. `threshold`: the lowest score that shows a card.
 - `tensors`: 8-bit numbers in base64, with one scale per row.
-- `words` (optional): common words with one space between them. `tensors.words` holds a meaning vector for each, added to what its letters say, so a word the training never used lands near its synonyms.
 
 ### `llm` (task `coach`)
 

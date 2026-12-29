@@ -38,8 +38,8 @@ All errors below are mean absolute error in percent of race time, on data the mo
 - **Task:** race time for 800 m and up, from any earlier results. Not the default: pick it in the Lab.
 - **How:** one speed-duration curve per runner with four numbers (critical speed, top speed, D′ and an endurance fade), each with an error, fitted to all their results at once. A small set encoder adjusts how much each result counts and goes quiet for runners far from the ones it learned from. 7,096 weights. A longer race never comes out at a faster pace. The method is in [research/evidence-adds.md](../research/evidence-adds.md).
 - **Trained on:** NRCD v2.0.0 collegiate results (Zenodo record 20578527, CC BY 4.0). No runner used for testing is in it.
-- **How good:** 4.11% on the frozen NRCD test set, scored once (KestrelPredict-Lite on the same races: 4.39%, Riegel 5.76%). On 2,190 races of recreational runners it was never fitted on, 5.92% (Lite 7.05%, Riegel 6.57%). The 80% range held 78.6% of the frozen test.
-- **Limits:** not tested on high-school runners. With a single earlier result it is no better than Lite. One very slow result (a 5K over 50 minutes) is pulled toward the average by more than a tenth. D′ and critical speed describe the curve that fits, not a laboratory test.
+- **How good:** 4.11% on the frozen NRCD test set, scored once (KestrelPredict-Lite on the same races: 4.39%, Riegel 5.76%). On 2,190 races of recreational runners it was never fitted on, 5.95% (Lite 7.05%, Riegel 6.57%). The 80% range held 78.6% of the frozen test.
+- **Limits:** not tested on high-school runners. With a single earlier result it is no better than Lite. D′ and critical speed describe the curve that fits, not a laboratory test.
 - **Weights licence:** CC BY 4.0. Credit NRCD (Zenodo 20578527).
 
 ## Kestrel Curve Marathon v1 (`kestrel-curve-marathon.json`)
