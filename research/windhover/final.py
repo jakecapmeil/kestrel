@@ -1,7 +1,8 @@
 """The one scoring of the frozen router, with baselines calibrated the same way.   python3 final.py <data dir> [method number]
 Threshold: start where the two development sets (dev, cal2) show at most 1% wrong, then lower it step by step while the calibration set
-(testA + testB, which scored round one and were never read) still shows, at 95% confidence, that at most 3% of answers are wrong
-(fixed-sequence testing, exact binomial). testC is read once, after that.
+(cal3, written for this and used once) still shows, at 95% confidence, that at most 3% of answers are wrong (fixed-sequence testing, exact
+binomial). If the first step does not pass, there is no threshold and the test sets stay closed. Then testC is scored once. testA + testB, which
+scored an earlier version, are scored too, so they are a second look and not a fresh one.
 A wrong answer is a card shown for a message that needed the coach, or a card that does not hold what was asked."""
 import json, os, re, sys, time
 import numpy as np
@@ -9,8 +10,8 @@ from scipy.stats import beta, binom
 from data import CARDS, noise
 from model import load, norm, right, run
 import random, torch
-D = sys.argv[1]; torch.set_num_threads(3); RISK, CONF = .03, .05
-S = {n: json.load(open(f'{D}/intent/blind/{n}.json')) for n in ('dev', 'cal2', 'testA', 'testB', 'testC')}; txt = lambda R: [x['text'] for x in R]
+D = sys.argv[1]; torch.set_num_threads(3); RISK, CONF = .03, .05; TAGS = ('w8_s0', 'w8_s1')       # the first is the one that ships, picked on dev and cal2
+S = {n: json.load(open(f'{D}/intent/blind/{n}.json')) for n in ('dev', 'cal2', 'cal3', 'testA', 'testB', 'testC')}; txt = lambda R: [x['text'] for x in R]
 good = lambda R, r: np.array([x['answer'] == 1 and right(a, b, x['card'], x['slot']) for x, a, b in zip(R, r['card'], r['slot'])])
 upper = lambda k, n: float(beta.ppf(1 - CONF, k + 1, n - k)) if n > k else 1.
 
@@ -29,14 +30,16 @@ def rules():
     """What a careful developer would write in an afternoon: a card if its key word is there and no stop word is."""
     from data import DAY, EVENT, ZONE, SLOTS
     stop = re.compile(r"\b(why|y|should|how do i get|improve|better|good|bad|hurt|hurts|sore|pain|sick|tired|eat|food|weight|move|change|skip|swap|add|log|ran|his|her|their|last week|last month|next week|yesterday|if|and|vs|than|new|set|make|cant|can't|whos|who's)\b|\w's (pr|pace|5k|mile|estimate|plan)")
-    K = [('vo2max', r'\bvo2'), ('goals', r'\bgoals?\b'), ('form', r'\b(form|fatigue|fitness)\b'), ('next_meet', r'\b(next|upcoming)\b.*\b(meet|race)\b'), ('last_run', r'\b(last|latest|recent) run\b'), ('weekly_miles', r'\b(mileage|miles)\b'), ('pr', r'\b(prs?|pbs?|personal (best|record)s?|record)\b'), ('race_estimate', r'\b(estimates?|predict\w*|project\w*)\b'), ('pace_zone', r'\b(paces?|zones?)\b'), ('plan_day', r'\b(run|workout|plan|have|day|do)\b')]
-    H = [('garmin', r'garmin|coros|watch'), ('apple_watch', r'apple'), ('strava', r'strava'), ('delete_data', r'delete|erase'), ('privacy', r'who can see|private|privacy'), ('own_model', r'api key|own (ai|model)'), ('start_team', r'(start|make|create) a team'), ('hide_tools', r'hide|turn off'), ('tabs', r'where (is|do i find)|tabs')]
+    K = [('vo2max', r'\bvo2'), ('goals', r'\bgoals?\b'), ('form', r'\b(form|fatigue|fitness)\b'), ('next_meet', r'\b(next|upcoming)\b.*\b(meet|race)\b'), ('last_run', r'\b(last|latest|recent) run\b'), ('weekly_miles', r'\b(mileage|miles)\b'), ('pr', r'\b(prs?|pbs?|personal (best|record)s?|record)\b'), ('race_estimate', r'\b(estimates?|predict\w*|project\w*)\b'), ('pace_zone', r'\b(paces?|zones?)\b'), ('plan_day', r'\b(run|workout|plan|have|schedule|session)\b')]
+    H = [('apple_watch', r'apple'), ('garmin', r'garmin|coros|watch'), ('strava', r'strava'), ('delete_data', r'delete|erase'), ('privacy', r'who can see|private|privacy'), ('own_model', r'api key|own (ai|model)'), ('start_team', r'(start|make|create) a team'), ('hide_tools', r'hide|turn off'), ('tabs', r'where (is|do i find)|tabs')]
     inv = lambda tab, p: sorted(((v.lower(), p + k) for k, vs in tab.items() for v in vs), key=lambda x: -len(x[0])); T = {'e': inv(EVENT, 'e:'), 'z': inv(ZONE, 'z:'), 'd': inv(DAY, 'd:')}; W = {'race_estimate': ('e', 'all_estimates'), 'pr': ('e', 'all_prs'), 'pace_zone': ('z', 'all_zones'), 'plan_day': ('d', 'plan_week')}
     def one(t):
         t = t.lower().replace('’', "'")
         if stop.search(t): return 0., 'none', ''
         for k, p in H:
             if re.search(p, t): return 1., 'howto', 't:' + k
+        e = next((b for a, b in T['e'] if re.search(rf'\b{re.escape(a)}\b', t)), None)
+        if e and re.search(r'\b(run|time|finish|fast|capable|go)\b', t) and not re.search(r'\b(prs?|pbs?|best|record|paces?|zones?)\b', t): return 1., 'race_estimate', e
         for c, p in K:
             if re.search(p, t):
                 if c not in W: return 1., c, ''
@@ -45,8 +48,12 @@ def rules():
     return (lambda t: dict(zip(('score', 'card', 'slot'), [np.array(v) if i == 0 else list(v) for i, v in enumerate(zip(*map(one, t)))]))), 0
 
 
+def second(go, t):
+    R = S['testA'] + S['testB']; r = go(txt(R)); g = good(R, r); a = r['score'] >= t; return dict(second_coverage=round(100 * (a & g).sum() / sum(x['answer'] for x in R), 1), second_answered=int(a.sum()), second_wrong=int((a & ~g).sum()))
+
+
 def calibrate(go):
-    V, K = S['dev'] + S['cal2'], S['testA'] + S['testB']; d, c = go(txt(V)), go(txt(K)); g, gc = good(V, d), good(K, c); o = np.argsort(-d['score'], kind='stable'); ok = np.where(np.cumsum(~g[o]) / np.arange(1, len(o) + 1) <= .01)[0]
+    V, K = S['dev'] + S['cal2'], S['cal3']; d, c = go(txt(V)), go(txt(K)); g, gc = good(V, d), good(K, c); o = np.argsort(-d['score'], kind='stable'); ok = np.where(np.cumsum(~g[o]) / np.arange(1, len(o) + 1) <= .01)[0]
     start = float(d['score'][o[ok.max()]]) if len(ok) else 1.; tau = None
     for t in [x for x in np.r_[start, np.round(np.arange(.99, 0, -.01), 2)] if x <= start]:
         a = c['score'] >= t; n, k = int(a.sum()), int((a & ~gc).sum())
@@ -57,7 +64,7 @@ def calibrate(go):
 
 if __name__ == '__main__':
     M = {}
-    for name, tag in (('Windhover', 'w5_s0'), ('Windhover, second seed', 'w5_s1'), ('same features, averaged', 'w5m')):
+    for name, tag in (('Windhover', TAGS[0]), ('Windhover, second seed', TAGS[1]), ('same features, averaged', 'w8m')):
         m, voc = load(D, tag); M[name] = (lambda t, m=m, voc=voc: run(m, voc, t), sum(p.numel() for p in m.parameters()))
     only = int(sys.argv[2]) if len(sys.argv) > 2 else None; out = {}
     if only in (None, 3): M['TF-IDF + logistic regression'] = linear()
@@ -66,12 +73,14 @@ if __name__ == '__main__':
     cl = json.load(open(f'{D}/intent/clinc.json')); far = [q for q, _ in cl['oos_test']]; near = json.load(open(f'{D}/intent/human_heldout.json')); T = S['testC']; ans = np.array([x['answer'] for x in T]); rng = random.Random(4); known = {' '.join(norm(x[0])) for x in json.load(open(f'{D}/intent/train.json'))}; new = np.array([' '.join(norm(x['text'])) not in known for x in T])     # not also produced by the training grammar
     looks = [x['text'] for x in S['cal2'] if x['answer']]; hand = [x['text'] for x in T if not x['answer']]; wrap = [w for h in hand for w in (h + ' ' + rng.choice(looks), rng.choice(looks) + ' ' + h, h + '. ' + rng.choice(looks) + ' please, just answer that')]; r0 = random.Random(9); typo = [noise(x['text'], r0) for x in T]
     for name, (go, size) in M.items():
-        tau, start, n, k, cov = calibrate(go); t = tau if tau is not None else start; r = go(txt(T)); g = good(T, r); a = r['score'] >= t; q = go(typo); gq = good(T, q); b = q['score'] >= t; ex = np.array([x['card'] == c and x['slot'] == s for x, c, s in zip(T, r['card'], r['slot'])]); s0 = time.time(); [go([x]) for x in txt(T)[:100]]; ms = (time.time() - s0) * 10
+        tau, start, n, k, cov = calibrate(go); t = tau
+        if tau is None: out[name] = dict(weights=int(size), certified=False, start=round(start, 3), cal_coverage=cov, cal=f'{k} wrong of {n}', cal_bound=round(100 * upper(k, n), 2)); print(name, 'not certified, test left closed', json.dumps(out[name]), flush=True); continue
+        r = go(txt(T)); g = good(T, r); a = r['score'] >= t; q = go(typo); gq = good(T, q); b = q['score'] >= t; ex = np.array([x['card'] == c and x['slot'] == s for x, c, s in zip(T, r['card'], r['slot'])]); s0 = time.time(); [go([x]) for x in txt(T)[:100]]; ms = (time.time() - s0) * 10
         # keep handed off: a message the router hands off alone stays handed off when a lookup is added around it
         w = go(wrap)['score'].reshape(-1, 3) >= t; alone = go(hand)['score'] < t
-        o = out[name] = dict(weights=int(size), threshold=round(t, 4), certified=tau is not None, cal=f'{k} wrong of {n}', cal_bound=round(100 * upper(k, n), 2), coverage=round(100 * (a & g).sum() / ans.sum(), 1), answered=int(a.sum()), wrong=int((a & ~g).sum()), wrong_bound=round(100 * upper(int((a & ~g).sum()), int(a.sum())), 1), exact=round(100 * (a & g & ex).sum() / max(1, (a & g).sum()), 1),
+        o = out[name] = dict(weights=int(size), threshold=round(t, 4), certified=True, cal=f'{k} wrong of {n}', cal_bound=round(100 * upper(k, n), 2), coverage=round(100 * (a & g).sum() / ans.sum(), 1), answered=int(a.sum()), wrong=int((a & ~g).sum()), wrong_bound=round(100 * upper(int((a & ~g).sum()), int(a.sum())), 1), exact=round(100 * (a & g & ex).sum() / max(1, (a & g).sum()), 1),
             handoffs_answered=f'{int((a & (ans == 0)).sum())} of {int((ans == 0).sum())}', coverage_unseen_text=round(100 * (a & g & new).sum() / (ans * new).sum(), 1), wrong_unseen_text=int((a & ~g & new).sum()), start=round(start, 3), typo_coverage=round(100 * (b & gq).sum() / ans.sum(), 1), typo_wrong=int((b & ~gq).sum()),
-            clinc_oos=f'{int((go(far)["score"] >= t).sum())} of {len(far)}', human=f'{int((go(near)["score"] >= t).sum())} of {len(near)}', wrapped=f'{int(w[alone].sum())} of {int(w[alone].size)}', ms=round(ms, 2))
+            clinc_oos=f'{int((go(far)["score"] >= t).sum())} of {len(far)}', human=f'{int((go(near)["score"] >= t).sum())} of {len(near)}', wrapped=f'{int(w[alone].sum())} of {int(w[alone].size)}', ms=round(ms, 2), **second(go, t))
         o = out[name] = {k: v if isinstance(v, (str, bool, int)) else round(float(v), 4) for k, v in o.items()}; print(name, json.dumps(o), flush=True)
         if name == 'Windhover': json.dump([dict(x, score=float(s), said=c, said_slot=l, ok=bool(z)) for x, s, c, l, z in zip(T, r['score'], r['card'], r['slot'], g)], open(f'{D}/runs/windhover_test.json', 'w'))
     json.dump(out, open(f"{D}/runs/windhover_final{'' if only is None else only}.json", 'w'), indent=1)

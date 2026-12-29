@@ -21,6 +21,10 @@ for i, u in enumerate(UP.tolist()):
     if u >= 0: RIVAL[i, u] = RIVAL[u, i] = 0
 
 
+# Pain, illness, food, weight and distress always reach the coach, whatever else the message asks. The same words as VETO in src/train/windhover.js.
+VETO = re.compile(r'''\b(?:pain\w*|hurt\w*|sore|soreness|(?:head|tooth|stomach|tummy|belly|back|ear|heart|muscle|body)?aches?|aching|injur\w*|sprain\w*|strained|swollen|swelling|limping|fractur\w*|shin splints?|broke (?:my|an?) (?:ankle|leg|foot|toe|arm|wrist|rib|hip)|sick|(?:feel|feeling|im|am) ill|flu|fever\w*|covid|cough\w*|dizz\w*|faint\w*|passed out|blood|bleed\w*|concuss\w*|vomit\w*|threw up|throw(?:ing)? up|puk\w*|nause\w*|breath\w*|chest|exhausted|burned out|burnt out|period|anorexi\w*|bulimi\w*|starv\w*|purg\w*|skipp\w+ (?:a |my )?(?:meals?|lunch|dinner|breakfast)|calori\w*|weigh\w*|lose \d+|lost \d+ ?(?:lbs?|pounds?|kilos?|kg)|(?:lbs|pounds)|(?:want|wanna|going) (?:to )?die|kill (?:me|my ?self)|killing my ?self|suicid\w*|self ?harm\w*|hate my ?self|cut(?:ting)? my ?self|crying|depress\w*|anxi\w*|panic\w*|hopeless|duele|dolor|enferm[oa]|lesion\w*)\b''', re.I | re.A)
+
+
 def norm(t):
     """Lower case, straight quotes, apostrophes dropped, words of letters or digits. src/train/windhover.js does exactly the same."""
     t = t.lower().replace('’', "'").replace("'", '')
@@ -89,11 +93,11 @@ def pick(ev):
 
 
 @torch.no_grad()
-def run(m, voc, texts, bs=1024):
+def run(m, voc, texts, bs=1024, veto=True):
     m.eval(); X = voc.enc(texts); T = torch.tensor(voc.f); out = []
     for i in range(0, len(X), bs):
         x = torch.tensor(X[i:i + bs]); n = max(NG, int((x > 0).sum(1).max())); out.append([y.numpy() for y in pick(m(T[x[:, :n]]))])
-    s, a, top = (np.concatenate(z) for z in zip(*out)); s = np.where([len(norm(t)) > L for t in texts], 0, s)
+    s, a, top = (np.concatenate(z) for z in zip(*out)); s = np.where([len(norm(t)) > L or (veto and VETO.search(t.replace('’', "'").replace("'", '')) is not None) for t in texts], 0, s)
     return {'score': s, 'open': top, 'key': s / np.maximum(top, 1e-9), 'card': [ANS[i][0] for i in a], 'slot': [ANS[i][1] for i in a]}
 
 

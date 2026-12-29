@@ -36,7 +36,7 @@ const pace = (m) => { const s = Math.round(m * 60); return `${Math.floor(s / 60)
 
 export async function cohortReport(db, personId, goalText) {
   const today = todayInTz();
-  const since = new Date(Date.parse(today + 'T12:00:00Z') - 120 * 86400000).toISOString().slice(0, 10);
+  const since = new Date(Date.parse(today + 'T12:00:00Z') - 190 * 86400000).toISOString().slice(0, 10);
   const { results } = await db.prepare('SELECT date, distance_mi, moving_sec, category FROM workouts WHERE person_id = ? AND date >= ?').bind(personId, since).all();
   const person = await db.prepare('SELECT settings, sex FROM people WHERE id = ?').bind(personId).first();
   const mar = modelSet(await pickedModels(db, personId, person?.settings), person?.sex).marathon(results, today);

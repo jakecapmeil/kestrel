@@ -644,11 +644,13 @@ export function modelSet(picked = {}, sex = '') {
   const shortEvents = short.kind === 'short-pairs' ? short.weights.events : SHORT_METERS;
   const label = (m) => ({ name: m.name, version: m.version || '' });
 
+  // One race can be listed twice, as a watch run and as the PR it set. The curve adds every result up as evidence, so it gets each race once.
+  const onceEach = (rs) => rs.filter((r, i) => r.days == null || !rs.some((q, j) => j !== i && q.days === r.days && Math.abs(q.m / r.m - 1) < 0.015 && (q.sec / q.m < r.sec / r.m || (q.sec / q.m === r.sec / r.m && j < i))));
   // One curve per set of results, whichever distance it is asked for.
   let fitted = null;
   const curveOf = (model, results, male) => {
     if (fitted?.results !== results || fitted.model !== model) fitted = { results, model, by: [] };
-    return (fitted.by[male] ??= fitCurve(model.weights, results, male));
+    return (fitted.by[male] ??= fitCurve(model.weights, onceEach(results), male));
   };
 
   // results: [{ m, sec, surf, days? }]  target: { m, surf }  event: Fitness event key -> { sec, lo, hi, buckets } | null

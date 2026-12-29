@@ -1345,6 +1345,9 @@ async function syncBudget(db, me) {
   if (use.calls > 30) throw new BadRequest('That is today\'s 30 imports and exports. Try again tomorrow.');
 }
 
+// How many days ago a result was, or null. Only the speed curve reads it.
+const ageOf = (date) => { const n = isDate(date) ? Math.round((Date.parse(todayInTz()) - Date.parse(date)) / 864e5) : -1; return n >= 0 ? n : null; };
+
 // Leave-one-out on your own PRs: hide each result, ask the model for it from the others, compare. Nothing is saved.
 async function workbench(db, me, ids) {
   const prs = await getPrs(db, me.id);
@@ -1352,7 +1355,8 @@ async function workbench(db, me, ids) {
   const PR_TO_EVENT = { '100': '100', '200': '200', '400': '400', '600': '600', '800': '800', '1000': '1000', '1600': '1600', '3200': '3200', '5K': '5000', '2000 SC': 'S2000', '3000 SC': 'S3000' };
   const have = Object.entries(PR_TO_EVENT).filter(([k]) => prs[k]?.time).map(([k, key]) => {
     const e = EVENT.get(key);
-    return { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, sec: parseTime(prs[k].time), ev: e };
+    const days = ageOf(prs[k].date);
+    return { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, sec: parseTime(prs[k].time), ev: e, ...(days === null ? {} : { days }) };
   }).filter((p) => p.sec > 0);
   const out = [];
   for (const id of ids.slice(0, 4)) {
@@ -1419,14 +1423,15 @@ async function apiPredict(db, viewerId, b) {
   const prs = (Array.isArray(b.prs) ? b.prs : []).slice(0, 30).map((p) => {
     const e = EVENT.get(str(p?.event, 20));
     const sec = typeof p?.sec === 'number' ? p.sec : parseTime(p?.time);
-    const days = isDate(p?.date) ? Math.round((Date.parse(todayInTz()) - Date.parse(p.date)) / 864e5) : null; // how old: only the speed curve reads it
-    return e && sec > 0 ? { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, sec, ...(days >= 0 && days !== null ? { days } : {}) } : null;
+    const days = ageOf(p?.date);
+    return e && sec > 0 ? { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, sec, ...(days === null ? {} : { days }) } : null;
   }).filter(Boolean);
   if (!prs.length) throw new BadRequest('Send at least one PR: { "event": "1600", "time": "5:05.3" }.');
   const sex = ['f', 'm'].includes(b.sex) ? b.sex : '';
   const r = predictEvent(model, prs, ev, sex);
   // A speed curve can also show itself: its numbers and the pace it gives at every distance.
-  const curve = model.kind === 'speed-curve' && sex ? modelSet({ race: model }, sex).curveNumbers(prs.filter((p) => !p.steeple), true) : null;
+  // Fitted to the same results as the prediction above it, which leaves out the event being predicted.
+  const curve = model.kind === 'speed-curve' && sex ? modelSet({ race: model }, sex).curveNumbers(prs.filter((p) => !p.steeple && p.key !== ev.key), true) : null;
   return { model: model.id, event: ev.key, prediction: r && { sec: r.sec, lo: r.lo, hi: r.hi, range: '80%' }, ...(curve ? { curve } : {}), note: r ? undefined : 'This model cannot predict that event from those results.' };
 }
 
@@ -2919,7 +2924,7 @@ async function route(request, env, url) {
   // browser with the same prompt and schema, then its answer is checked and saved the same way.
   // Instant answers, when turned on: a card with the runner's own numbers, or cards to look at while the coach writes.
   if (path === '/api/coach/quick') {
-    const history = Array.isArray(b.history) ? b.history.slice(-3) : [];
+    const history = Array.isArray(b.history) ? b.history.slice(-7) : [];
     const text = str(history.at(-1)?.text, 1000);
     if (!prefsOf(settingsOf(me)).quick_answers || !text) return json({ hints: [] });
     const r = quickRoute(text, history.slice(0, -1));

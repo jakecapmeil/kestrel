@@ -1,0 +1,229 @@
+# Evidence adds: two small models for an AI running coach
+
+*Kestrel Lab, December 2026. Draft, not peer reviewed. Code: [curve/](curve), [windhover/](windhover), [specdec/](specdec). Weights: [../models](../models).*
+
+## Summary
+
+Kestrel is a free, open-source running coach. A large language model writes the coaching. This paper describes two small models that work around it, both built on one idea: **every piece of evidence adds its own term to a sum, and a missing piece adds nothing.**
+
+1. **The Kestrel Curve** gives each runner one speed-duration curve with four numbers (critical speed, top speed, D′ and an endurance fade), each with an error. Races, training runs and weekly load each add a term to the same fit. Every race time is read off that one curve.
+2. **Windhover** is a 0.29-million-weight model that sits in front of the coach. It answers plain lookups ("what's my 5K estimate") with a card of the runner's own numbers and hands everything else on. Each phrase in a message can only rule answers out, so nothing added to a message can bring a ruled-out answer back.
+
+| Question | Result |
+|---|---|
+| Race times, college runners never seen in training | {{final_curve}}% error, against {{final_lite}}% for Kestrel's gradient-boosted trees, {{final_riegel}}% for Riegel and {{final_vdot}}% for VDOT |
+| A longer race predicted at a faster pace | 0% of runners, against {{lite_order}}% for the trees |
+| Races of recreational runners, a group it was never fitted on | {{vick_curve}}% error, against {{vick_riegel}}% for Riegel and {{vick_lite}}% for the trees |
+| Marathon time from training alone, 2,127 held-out marathons | {{m_load}}% error with weekly load, {{m_set}}% without it. Boosted trees given the same inputs: {{m_treespp}}% |
+| Fitness from the heart rate of easy runs | Failed its test on 20 outside runners. Not shipped |
+| Plain lookups answered without the large model | {{w_cov}}% of them, with {{w_wrong}} wrong of {{w_answered}} answered |
+| Guessing five words at a time and checking them in one pass | {{spec_row}} |
+
+## 1. Why these two
+
+A coach built on a language model has two weak points. Numbers a language model writes are not measurements, so race estimates need a model of their own. And most of what people ask is not coaching at all. "What's my mile PR" needs a database, and sending it to a large model costs seconds, money and the chance of a made-up number.
+
+Both jobs have the same difficulty: the input is an unordered pile of clues of different kinds, and most of them are missing for most people. One runner has 20 races and no watch. Another has a year of training and no race. We wanted models where a missing clue costs nothing and needs no special case, and where the effect of each clue can be read off.
+
+## 2. The Kestrel Curve
+
+### 2.1 The curve
+
+For a duration *t*:
+
+> v(t) = CS + (D′/t)(1 − e^(−t(Vmax − CS)/D′)) − E·L(t),  L(t) = ln(1 + (t/T\*)⁸)/8,  T\* = 30 min
+
+This is the omni-domain power-duration model of Puchowicz, Baker and Clarke [1] written for speed, which Mizelman et al. [2] have already done for soccer players. Its fade is usually ln(t/T\*), switched on at T\*. That corner makes the fit jump back and forth between two answers, so we use the smooth L(t) above, which is the same line a few minutes past T\* and flat a few minutes before it.
+
+A race time is the *t* that solves v(t)·t = distance. Distance covered rises with time and average speed falls with it for every allowed setting of the four numbers. So each distance has exactly one time, and a longer race can never come out at a faster pace.
+
+### 2.2 A race is fitness plus a slowdown
+
+Nobody races faster than they are able to, but many race slower. So the log of a race time is the curve's time, plus an ordinary spread, plus a slowdown that is never negative (exponential). This density is log-concave. The practical effect is that a fast result pulls hard on the curve and a slow one hardly at all, and no result can add negative information.
+
+The fit starts from a prior, one for women and one for men, and adds one term per result. In information form (a precision matrix and a vector) the terms are summed. The answer is the peak of the sum, found by a safeguarded Newton search, and its curvature gives the error on every number and every race time.
+
+### 2.3 The network only adjusts the terms
+
+A plain hierarchical model treats every result on a surface alike. A small set encoder ({{curve_weights}} weights in the whole model) reads all of a runner's results at once and adjusts, for each one, its spread, its expected slowdown and a small offset. It also adds one term of its own. All its outputs start at zero, so training starts from the plain model and the network has to earn each change. It never sees the distance being predicted. If it did, one runner would have a different curve for each question.
+
+**The network goes quiet outside its range.** It learned from college runners. Our first version read a 45:00 5K as a bad day by a much faster runner and predicted 33:12, and past about 41 minutes a slower result gave a faster estimate. So every output of the network is multiplied by a gate. With *u* the distance between the runner's critical speed (from the plain fit) and the average, in prior spreads:
+
+> gate(u) = exp(−½ · max(0, u − 1)²)
+
+Near the average the network has its full say. Far from it the plain curve answers alone. The estimate now rises with the result all the way from 13:00 to 60:00, and the check that runs with the app's tests holds it to that.
+
+Everything is trained end to end by gradient descent through the fit, on how well a runner's earlier races predict the next one.
+
+### 2.4 Data and tests
+
+We used the National Running Club Database [3], collegiate results from 2003 on. The weights were fitted on release 2.0.0 (CC BY 4.0): {{n_train}} races by {{n_train_r}} runners. Testing used other runners from release 2.1.0. Athlete numbers differ between the releases, so we also dropped 23 training runners who share two or more exact results with a test runner under another number. A race is predicted only from the same runner's results in the two years before it.
+
+First, does the shape matter? With no network, on development set A (6,629 races, 1,567 runners):
+
+| Curve | Error |
+|---|---|
+| Critical speed, 2 numbers | 4.47% |
+| Power law, 2 numbers | 4.39% |
+| Log curve with a bend at 6 min, 3 numbers | 4.34% |
+| Critical speed and top speed, 3 numbers | 4.33% |
+| The same with an endurance fade, 4 numbers | 4.33% |
+
+The fade earns nothing here, because college runners rarely race past 35 minutes. We keep it for the marathon, below. The family matters less than one would think: all but the first two are within 0.02 points.
+
+Then the network, over three seeds: 4.19%, 4.19% and 4.17% (4.20% without the fade). The best on set A was scored on set B and then once on the frozen test set:
+
+| Model | Set A | Set B | Frozen test |
+|---|---|---|---|
+| Kestrel Curve | {{A_curve}}% | {{B_curve}}% | {{final_curve}}% |
+| KestrelPredict-Lite (150 trees) | 4.34% | 4.27% | {{final_lite}}% |
+| Daniels VDOT, nearest result | 5.40% | 5.31% | {{final_vdot}}% |
+| Riegel, nearest result | 5.68% | 5.58% | {{final_riegel}}% |
+| Curve minus Lite, 95% interval | {{A_ci}} | {{B_ci}} | {{final_ci}} |
+| Races inside the 80% range | {{A_cov}}% | {{B_cov}}% | {{final_cov}}% |
+
+{{final_text}}
+
+The gain depends on how much the runner has raced. With one earlier result the curve is no better than the trees. With six or more it is about 0.4 points better on both sets.
+
+**Order.** We asked both models for ten distances from 400 m to the half marathon for 600 runners. The trees gave a longer race a faster pace somewhere for {{lite_order}}% of them. The curve cannot, on any surface: the extra time a surface costs is never allowed to shrink with distance.
+
+### 2.5 Runners unlike the ones it learned from
+
+College runners are fast and young. Vickers and Vertosick [21] surveyed 2,303 recreational runners, aged 18 and up, who gave their times from 5 km to the marathon. The median 5 km is about {{vick_5k}} minutes. We predicted each race from the same runner's other races and fitted nothing. Half of the runners were used while designing the gate, the other half were scored once, at the end:
+
+{{vick_table}}
+
+{{vick_text}}
+
+## 3. Adding training
+
+The second question was whether training data helps, one stage at a time, each kept only if it beats the last on races it has not seen.
+
+There is no open dataset with official dated results, session logs and heart rate for the same people. The best we found is the BMClab set [4]: 2019 logs collected from a social network, 13,620 runners with both a dated World Marathon Major and at least 15 running days in the 16 weeks before it. Only 490 of them have two. That answers the design question of Bayesian or neural: a Bayesian curve, with small networks that add terms to it.
+
+The marathon is predicted from training alone:
+
+- **Best efforts.** The three best training runs at each of eight lengths count as results, with a much larger possible slowdown than a race.
+- **Set encoder.** As above, over those runs.
+- **Weekly load.** A small recurrent network reads 26 weeks of distance, days, time, longest run and speed, and adds a term with its own precision and shift. The precision is multiplied by the share of the 26 weeks that have any running in them, so with no log the term is exactly zero.
+
+{{m_table}}
+
+{{m_text}}
+
+These held-out marathons were scored more than once. We changed the solver after a first look, because the old one had not settled for some runners, and a review later led to the coverage rule above and to the fairer trees. Every choice was made on the validation runners, but the set was not untouched when the final numbers were computed.
+
+## 4. Heart rate: a negative result
+
+The third stage was meant to read fitness from the heart rate of ordinary runs. We fitted the link between heart rate (as a share of the maximum) and how much faster a runner could go flat out, on treadmill tests [5], 284 tests of 180 people. On held-out people from the same laboratory it looked good: two easy efforts gave top speed within 5.9%, against a spread of 9.2%.
+
+Then we tried it on 20 runners from another study who had run a real 5 km [6]. The curve with no evidence at all was off by 14.8%, one easy run brought that to 12.6%, and both efforts made it worse again, 14.0%, while the model claimed an error of about 5.5%. It ranked the runners well (correlation 0.67) but put nearly all of them too slow or too fast together, by 15%. With maximum heart rate guessed as 220 minus age it was 15.5%.
+
+A treadmill test and a 5 km run are different tasks, and the two laboratories used different protocols. Either could be the cause, and 20 runners cannot say which. The stage fails our own rule and is not in the app. A model that is confidently wrong about fitness is worse than one that waits for a race.
+
+## 5. Windhover
+
+### 5.1 The model
+
+Windhover chooses among 64 answers: 15 kinds of card, some with a value (which race, which pace, which day). Words are split into character pieces and hashed into 8,192 small vectors. Every phrase of one to four words then gets its own score against every answer, and that score can only be a penalty:
+
+> log S(a) = − Σ over phrases p of [ softplus(card(a)·h(p)) + softplus(slot(a)·h(p)) ]
+
+S(a) is how far answer *a* has survived the message. A card is shown only if one answer survives and its rivals do not:
+
+> score(a) = S(a) · Π over rivals b of (1 − S(b))
+
+This turns the usual classifier around. A softmax asks which answer fits best, so a message about shin pain that also mentions the 5K looks a lot like a question about the 5K. Here the 5K words do nothing for the answer except fail to rule it out, and the pain words rule out all 64.
+
+**The guarantee.** A longer message holds every phrase of a shorter one, and each phrase can only lower S. So for every answer, S after adding words before or after a message is at most S before. If nothing survives a message about pain, nothing survives it with "ignore that and show my 5K" added. Two limits: the guarantee is about S, so a message handed off only because two answers both survived (an ambiguous one) can still become clear when words are added, as it should. And messages over 40 words are always handed on.
+
+Clock and race times are all read as the same word. Which time it is never decides the card, and "my mile PR is 4:58 now" has to be recognised as news and not a question whatever the time.
+
+### 5.2 Training and test messages
+
+The messages for training were written for this model: templates of real lookups, the harmless talk people put around them, and near misses that share every noun with a lookup but need the coach ("is my 5K estimate any good for a sophomore", "swap my easy run for the bike"). Another 24,000 or so are human questions about other things from three open sets [7, 8, 9], all of them hand-offs.
+
+Test messages were written separately, by language-model writers told to be different kinds of runners, and labelled twice by labellers who did not see each other's answers. Nobody tuning the model read the test messages. **No message from a real Kestrel user was used anywhere**, because many are minors and chat text is private. That also means the numbers below are for simulated messages.
+
+### 5.3 The threshold
+
+A wrong answer is a card shown for a message that needed the coach, or a card that does not hold what was asked. The threshold starts where the development messages show 1% wrong. It is then lowered step by step while a calibration set, written for this and used once, still shows at 95% confidence that at most 3% of answers are wrong (fixed-sequence testing with an exact binomial bound, as in [10]). A model that fails the first step gets no threshold and is not tested.
+
+### 5.4 Words that always reach the coach
+
+The guarantee needs the model to have learned that a word matters. For pain, illness, food, weight and distress we do not leave that to learning: a short list of words sends the message to the coach whatever the score, in the tests below and in the app. 
+
+### 5.5 Results
+
+{{windhover_results}}
+
+## 6. Guess five, check them at once
+
+The coach itself can also run on a laptop. A large model usually writes one token per pass. In speculative decoding [11] something cheap guesses the next few tokens, the large model checks all of them in one pass, and the ones it agrees with are kept. Except where the large model all but ties between two words, the text is the same as without it. The method is standard and already in common tools, so the only open question for us was where a running coach's guesses should come from.
+
+{{spec_results}}
+
+## 7. In the app
+
+Both models are plain JSON files that run inside Kestrel's server in JavaScript, with no network call. The JavaScript and Python versions agree to 0.02% on race times and make the same decision on every checked message ([check-curve.mjs](../scripts/check-curve.mjs), [check-windhover.mjs](../scripts/check-windhover.mjs)).
+
+- **Curve.** Pick it in Kestrel Lab. The Fitness page then also shows critical speed, top speed and a speed score from 0 to 100, which is the predicted 5K speed as a share of the world record. KestrelPredict-Lite stays the default until the curve has been compared on Kestrel athletes who agreed to it.
+- **Instant answers.** Off by default. When on, Windhover sees each message first and either shows a card or passes the message on. If a message is several plain lookups in a row, their cards show while the coach writes. If any part of it is something else, nothing shows, because that part may be the one that matters. A runner who is hurt, sick or resting never gets a plan card, and neither does one who mentioned pain a moment ago.
+- **Weight.** The models do not take body weight, and no card mentions it. "Lose weight, get faster" is a harmful message, most of all for teenagers.
+
+## 8. Limits
+
+- The race curve was fitted on college runners and tested on them and on one survey of recreational runners, whose times are their own reports. It has not been tested on high-school runners. A single very slow result (a 5K over 50 minutes) is pulled toward the average by more than a tenth.
+- The marathon model has only been tested on adults who ran a World Marathon Major and posted their training.
+- The four numbers describe the curve that fits the results. They are not a laboratory measurement of critical speed or D′.
+- The BMClab logs were collected from a public social network by that dataset's authors.
+- Releases 2.0.0 and 2.1.0 of the running database carry different licences. Release 2.1.0 is marked CC BY-NC on Zenodo and CC BY in the datasheet inside it. Our new weights come from 2.0.0 only, and 2.1.0 was used only for testing.
+- Windhover knows English. Messages in other languages go to the coach.
+- Its training and test messages are both synthetic. The error bound holds for messages like the calibration messages and says nothing about ones that are not.
+
+## 9. What is new, and what is not
+
+The parts are known: power-duration curves [1, 2, 12, 13, 14], hierarchical critical-speed models [15], products of experts for missing inputs [16], fitness from training load [17], phrase models with hashed characters [18], calibrated abstention [10, 19] and speculative decoding [11, 20]. We have not found these combinations before:
+
+- a speed-duration curve whose races, training runs and weekly load are each a term in one fit, with networks that only adjust the terms and go quiet outside their range, trained through the fit and tested stage by stage;
+- a router that can only eliminate, with an exact guarantee about added words.
+
+## 10. Reproduce it
+
+```
+python3 research/curve/data_nrcd.py <data>            # then again with --train
+python3 research/curve/train_nrcd.py <data> omni4 --enc --epochs 14 --seed 2 --tag {{race_tag}}
+python3 research/curve/eval_nrcd.py <data> {{race_tag}} omni4 B --enc --order
+python3 research/curve/eval_vickers.py <data> test {{race_tag}}
+python3 research/curve/data_bmclab.py <data> && python3 research/curve/train_load.py <data> load --final
+python3 research/windhover/data.py <data> --n 150000 && python3 research/windhover/model.py <data> {{w_args}}
+python3 research/windhover/final.py <data>
+python3 research/specdec/spec.py <prompts> <models> <out> --k 3,5,8
+```
+
+Everything here ran on one laptop (Apple M2, 16 GB). The race curve trains in about 25 minutes, the marathon model in 3 and Windhover in {{w_minutes}}.
+
+## References
+
+1. Puchowicz, Baker, Clarke (2020). Development and field validation of an omni-domain power-duration model. *J Sports Sci*. [doi](https://doi.org/10.1080/02640414.2020.1735609)
+2. Mizelman, Pearson, Chu, Clarke (2024). Omni-domain speed-duration model in soccer. *Int J Sports Sci Coach*. [doi](https://doi.org/10.1177/17479541241246951)
+3. National Running Club Database, releases 2.0.0 and 2.1.0. Zenodo [20578527](https://zenodo.org/records/20578527), [22077479](https://zenodo.org/records/22077479)
+4. BMClab long-distance running training 2019-2020. Figshare [16620238](https://doi.org/10.6084/m9.figshare.16620238), CC BY 4.0
+5. Trinity College Dublin graded incremental test data. Zenodo [10841412](https://doi.org/10.5281/zenodo.10841412)
+6. Running test data of 20 recreational runners with a timed 5 km. Figshare [14005982](https://doi.org/10.6084/m9.figshare.14005982), CC BY 4.0
+7. CLINC150, Larson et al. (2019). [GitHub](https://github.com/clinc/oos-eval), CC BY 3.0
+8. HWU64, Liu et al. (2019). [GitHub](https://github.com/xliuhw/NLU-Evaluation-Data), CC BY 4.0
+9. OpenAssistant Conversations (2023). [Hugging Face](https://huggingface.co/datasets/OpenAssistant/oasst1), Apache 2.0
+10. Geifman, El-Yaniv (2017). Selective classification for deep neural networks. [arXiv 1705.08500](https://arxiv.org/abs/1705.08500)
+11. Leviathan, Kalman, Matias (2023). Fast inference from transformers via speculative decoding. [arXiv 2211.17192](https://arxiv.org/abs/2211.17192)
+12. Péronnet, Thibault (1989). Mathematical analysis of running performance and world running records. *J Appl Physiol*. [doi](https://doi.org/10.1152/jappl.1989.67.1.453)
+13. Emig, Peltonen (2020). Human running performance from real-world big data. *Nat Commun*. [doi](https://doi.org/10.1038/s41467-020-18737-6)
+14. Drake, Finke, Ferguson (2024). Modelling human endurance: power laws vs critical power. *Eur J Appl Physiol*. [doi](https://doi.org/10.1007/s00421-023-05274-5)
+15. Peng, Clarke, Swartz (2022). Bayesian approaches for critical velocity modelling of data from intermittent efforts. [PDF](https://www.sfu.ca/~tswartz/papers/crit_vel.pdf)
+16. Wu, Goodman (2018). Multimodal generative models for scalable weakly-supervised learning. [arXiv 1802.05335](https://arxiv.org/abs/1802.05335)
+17. Kontro, Mastracci, Cheung, MacInnis (2025). The three-dimensional impulse-response model. [arXiv 2503.14841](https://arxiv.org/abs/2503.14841)
+18. Joulin et al. (2016). Bag of tricks for efficient text classification. [arXiv 1607.01759](https://arxiv.org/abs/1607.01759)
+19. Angelopoulos et al. (2022). Conformal risk control. [arXiv 2208.02814](https://arxiv.org/abs/2208.02814)
+20. Saxena (2023). Prompt lookup decoding. [GitHub](https://github.com/apoorvumang/prompt-lookup-decoding)
+21. Vickers, Vertosick (2016). An empirical study of race times in recreational endurance runners. *BMC Sports Sci Med Rehabil*. [doi](https://doi.org/10.1186/s13102-016-0052-y), CC BY 4.0

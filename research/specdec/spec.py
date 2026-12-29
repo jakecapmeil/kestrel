@@ -4,13 +4,15 @@ The loop is standard (Leviathan et al. 2023; prompt lookup, Saxena 2023) and alr
   model    Qwen3-0.6B guesses for Qwen3-4B
   lookup   the last few tokens are looked up in the prompt (the runner's own data) and what followed them is the guess
   cards    the same lookup, over the sentences Kestrel's cards already wrote for this runner and the answer's fixed JSON shape, then the prompt
-Every run is greedy, so the text should equal plain decoding token for token; any difference is counted, with how close the two words were."""
+Every run is greedy, so the text should equal plain decoding token for token; any difference is counted, with how close the two words were.
+stock is mlx-lm's own loop, the time to beat. Run it on an idle machine; the passes do not depend on that, the seconds do."""
 import argparse, json, time
 import mlx.core as mx
 from mlx_lm import load
+from mlx_lm.generate import generate_step
 from mlx_lm.models.cache import make_prompt_cache, trim_prompt_cache
 
-a = argparse.ArgumentParser(); a.add_argument('prompts'); a.add_argument('models'); a.add_argument('out'); a.add_argument('--n', type=int, default=96); a.add_argument('--k', default='5'); a.add_argument('--cases', type=int, default=24); a.add_argument('--from', dest='start', type=int, default=0); a.add_argument('--methods', default='plain,model,lookup,cards'); a = a.parse_args()
+a = argparse.ArgumentParser(); a.add_argument('prompts'); a.add_argument('models'); a.add_argument('out'); a.add_argument('--n', type=int, default=96); a.add_argument('--k', default='5'); a.add_argument('--cases', type=int, default=24); a.add_argument('--from', dest='start', type=int, default=0); a.add_argument('--methods', default='plain,stock,model,lookup,cards'); a = a.parse_args()
 big, tok = load(f'{a.models}/Qwen3-4B-4bit'); small = load(f'{a.models}/Qwen3-0.6B-4bit')[0] if 'model' in a.methods else None; eos = set(tok.eos_token_ids)
 
 
@@ -69,19 +71,38 @@ def decode(ids, cb, cs, n, k, corpora=None):
     return out[:n], time.perf_counter() - t0, passes, off, kept
 
 
-R = json.load(open(a.prompts))[a.start:a.start + a.cases]; res = []; cb = cs = None; seen = []
-for q in R:
+def stock(ids, cb, n):
+    """mlx-lm's own greedy loop, which starts the next pass before the last word is read back: the honest time to beat."""
+    t0 = time.perf_counter(); o = []
+    for t, _ in generate_step(mx.array([ids[-1]]), big, max_tokens=n, prompt_cache=cb):
+        o.append(int(t))
+        if o[-1] in eos: break
+    return o, time.perf_counter() - t0, len(o), 0, 0
+
+
+R = json.load(open(a.prompts))[a.start:a.start + a.cases]; res = []; cb = cs = None; seen = []; K = [int(x) for x in a.k.split(',')]
+runs = [(me, k) for me in a.methods.split(',') for k in ([0] if me in ('plain', 'stock') else K)]
+for num, q in enumerate(R):
     ask = q['prompt'] + '\n\nReply with one JSON object only, no other text. "answer" is your reply to the runner. Leave out keys that do not apply. Keys: ' + ', '.join(q['keys'])
-    ids = tok.apply_chat_template([{'role': 'system', 'content': q['system']}, {'role': 'user', 'content': ask}], add_generation_prompt=True, enable_thinking=False); ids = list(ids); t0 = time.perf_counter(); cb = prefill(big, ids, cb, seen); pre = time.perf_counter() - t0; cs = prefill(small, ids, cs, seen) if small else None; seen = ids[:-1]
-    base = cb[0].offset; pl = (ids, index(ids)); shape = tok.encode('{"answer": "' + ' '.join(q['cards']) + '"}'); cd = (shape, index(shape)); row = {'id': q['id'], 'prompt_tokens': len(ids), 'prefill': round(pre, 2)}; ref = None
-    for me in a.methods.split(','):
-        for k in ([0] if me == 'plain' else [int(x) for x in a.k.split(',')]):
-            o, t, p, off, kept = decode(ids, cb, cs if me == 'model' else None, a.n, k, {'lookup': [pl], 'cards': [cd, pl]}.get(me))
-            trim_prompt_cache(cb, cb[0].offset - base)
-            if small: trim_prompt_cache(cs, cs[0].offset - base)
-            if me == 'plain': ref = o; row['text'] = tok.decode(o)
-            row[f'{me}{k or ""}'] = dict(tokens=len(o), sec=round(t, 3), passes=p, offered=off, kept=kept, same=o == ref, first_diff=None, gap=None)
-            if o != ref:
-                d = next((i for i, (x, y) in enumerate(zip(o, ref)) if x != y), None)
-                if d is not None: row[f'{me}{k or ""}'].update(first_diff=d, gap=near_tie(ids, ref, o, d, cb))
-    res.append(row); print(row['id'], len(ids), f'{pre:.1f}s prefill', {m: (round(v['tokens'] / v['sec'], 1), round(v['tokens'] / v['passes'], 2), v['same']) for m, v in row.items() if isinstance(v, dict)}, flush=True); json.dump(res, open(a.out, 'w'), indent=1)
+    ids = list(tok.apply_chat_template([{'role': 'system', 'content': q['system']}, {'role': 'user', 'content': ask}], add_generation_prompt=True, enable_thinking=False)); t0 = time.perf_counter(); cb = prefill(big, ids, cb, seen); pre = time.perf_counter() - t0
+    t0 = time.perf_counter(); cs = prefill(small, ids, cs, seen) if small else None; pres = time.perf_counter() - t0; seen = ids[:-1]
+    base = cb[0].offset; pl = (ids, index(ids)); shape = tok.encode('{"answer": "' + ' '.join(q['cards']) + '"}'); cd = (shape, index(shape)); row = {'id': q['id'], 'prompt_tokens': len(ids), 'read': round(pre, 2), 'small_read': round(pres, 2)}; out = {}
+    def go(me, k, n=a.n):
+        r = stock(ids, cb, n) if me == 'stock' else decode(ids, cb, cs if me == 'model' else None, n, k, {'lookup': [pl], 'cards': [cd, pl]}.get(me))
+        trim_prompt_cache(cb, cb[0].offset - base)
+        if small: trim_prompt_cache(cs, cs[0].offset - base)
+        return r
+    if num == 0: [go(me, k, 12) for me, k in runs]                          # warm up: the first passes compile
+    for me, k in runs[num % len(runs):] + runs[:num % len(runs)]: out[me, k] = go(me, k)      # a new order each time, so heat and other programs favour nobody
+    ref = out['plain', 0][0]; row['text'] = tok.decode(ref)
+    for me, k in runs:
+        o, t, p, off, kept = out[me, k]; v = row[f'{me}{k or ""}'] = dict(tokens=len(o), sec=round(t, 3), passes=p, offered=off, kept=kept, same=o == ref, first_diff=None, gap=None)
+        if o != ref:
+            d = next((i for i, (x, y) in enumerate(zip(o, ref)) if x != y), None)
+            if d is not None: v.update(first_diff=d, gap=near_tie(ids, ref, o, d, cb))
+    res.append(row); print(row['id'], len(ids), f'{pre:.1f}s read', {m: (round(v['tokens'] / v['sec'], 1), round(v['tokens'] / v['passes'], 2), v['same']) for m, v in row.items() if isinstance(v, dict)}, flush=True); json.dump(res, open(a.out, 'w'), indent=1)
+med = lambda x: sorted(x)[len(x) // 2]
+for me, k in runs:
+    n = f'{me}{k or ""}'; v = [r[n] for r in res]; sec = [x['sec'] + (r['small_read'] if me == 'model' else 0) for x, r in zip(v, res)]     # the small model has to read the prompt too
+    T = sum(x['tokens'] for x in v)
+    print(f"{n:9s} words per pass {T / sum(x['passes'] for x in v):.2f}  guesses kept {100 * sum(x['kept'] for x in v) / max(1, sum(x['offered'] for x in v)):.0f}%  {T / sum(sec):.1f} tokens/s  median speed against stock x{med([x['tokens'] / t / (r['stock']['tokens'] / r['stock']['sec']) for x, t, r in zip(v, sec, res)]):.2f}  differs from plain in {sum(not x['same'] for x in v)} of {len(v)}, largest gap {max([x['gap'] or 0 for x in v])}")

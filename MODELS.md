@@ -88,6 +88,36 @@ The KestrelPredict-Short format: one line per ordered event pair, `ln t_target =
 
 The KestrelPredict-Marathon format. The tree rules are the same as `lite-trees`, with these 15 features in this order: `wk_mean, wk_max, wk_last6, longest, long_n, long16_n, runs_wk, weeks_active, pace_med, pace_p10, pace_long, best_riegel, n_eff, best_recent, vol_trend`. Trees predict log seconds directly; there's no baseline. `interval` keys are `g0` (no steady effort found), then `g1`, `g2` and `g3` for under 40, 40-70 and 70+ km a week.
 
+### `speed-curve` (task `race`)
+
+One speed-duration curve per athlete, fitted to all their results at once, with every race time read off it (`src/curve.js`; method and tests in [research/evidence-adds.md](research/evidence-adds.md)). For a duration `t`:
+
+`v(t) = CS + (D'/t)(1 - e^(-t (Vmax - CS)/D')) - E L(t)`, with `L(t) = ln(1 + (t / 30 min)^8) / 8`
+
+The fit starts from a prior for women or men and adds one term per result. A result is fitness plus a slowdown that is never negative, so a slow race says little and a fast one a lot. Results older than two years are left out and undated ones count as a year old. Each time comes with an 80% range.
+
+- `mu`: two rows (women, men) of `ln CS`, `ln((Vmax - CS)/CS)`, `ln D'` and the logit of the endurance fade. Leave the fourth number out for a curve with no fade.
+- `cov`: the prior's covariance, 4 x 4 (or 3 x 3).
+- `off`, `offd`: for cross country, track, indoor and road, how much slower a race is than track (log time), and how that changes with ln distance.
+- `s`, `tau`: spread of a normal day and mean slowdown of a race on each surface (log time). `q`: extra spread per square-root year of age. `trend`: change per year (women, men).
+- `enc` (optional): the set encoder. `tok` reads each result (13 numbers), `out` adjusts how far to trust it (3 numbers), `glob` adds one more term to the fit. Each is two layers `{ "w": [[...]], "b": [...] }`.
+
+### `load-curve` (task `marathon`)
+
+The same curve from training alone. The best runs of the last 26 weeks at eight lengths count as results with a large possible slowdown, and a small recurrent network reads weekly load and adds its own term to the fit. With no usable training it has no estimate.
+
+- `mu`, `cov`, `q`: as above. `age`: one row per age group (18-34, 35-54, 55 and over, unknown), added to `mu`.
+- `b`, `t`, `sg`: offset, slowdown and spread of a training run, `sm`, `tm`: spread and slowdown of the marathon itself.
+- `tok`, `out`: the encoder over training runs. `inp`, `gru`, `head`: the network over the 26 weeks (8 numbers a week, oldest first).
+
+### `router` (task `route`)
+
+Windhover, the small model that decides whether a message can be answered with a card (`src/train/windhover.js`). It is not something an athlete picks for predictions. It runs only for people who turn on **Instant answers**. The Lab can run it on any text.
+
+- `cards`, `slots`, `answers`: the cards, the values they can take, and the allowed pairs. `whole`: for a card about one value, the card that shows them all.
+- `buckets`, `dim`, `hidden`: sizes. `threshold`: the lowest score that shows a card.
+- `tensors`: 8-bit numbers in base64, with one scale per row.
+
 ### `llm` (task `coach`)
 
 A card for an open-weight **language model** that can power the coach. It is not a predictor and is never used for a race, sprint, marathon or course time: the weights live on Hugging Face or Ollama, and the Lab keeps only the card (a Lab file is at most 1 MB). It cannot be picked on the Purposes page, tried, tested in the Workbench or called through the prediction API. An athlete uses one by running it with Ollama or LM Studio and pressing **Use as my coach**, which sets the provider in that browser only.

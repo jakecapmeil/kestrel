@@ -76,7 +76,8 @@ body.lab{margin:0;font:400 var(--fs-md)/1.5 var(--font-ui);}
 .lab-kv dt{color:var(--text-2);font-weight:600;}
 .lab-kv dd{margin:0;word-break:break-word;}
 .lab-result{font:800 var(--fs-display) var(--font-display);letter-spacing:-.04em;margin:var(--s-3) 0 2px;font-variant-numeric:tabular-nums;}
-.lab-prs{display:grid;grid-template-columns:1fr 1fr auto;gap:var(--s-2);align-items:end;}
+.lab-prs{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:var(--s-2);align-items:end;}
+@media (max-width:560px){.lab-prs{grid-template-columns:1fr 1fr;}.lab-prs>:nth-child(3){grid-column:1/-1;}}
 .lab-tabs,.lab-model-tabs{display:inline-flex;gap:2px;padding:4px;background:var(--surface-2);border-radius:var(--r-pill);margin:4px 0 var(--s-4);overflow-x:auto;max-width:100%;}
 .lab-tabs button,.lab-model-tabs button{border:0;border-radius:var(--r-pill);background:transparent;padding:0 var(--s-4);height:34px;font:600 var(--fs-sm) var(--font-ui);color:var(--text-2);cursor:pointer;white-space:nowrap;}
 .lab-tabs button.on,.lab-model-tabs button.on{background:var(--inverse);color:var(--on-inverse);}

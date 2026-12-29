@@ -5,9 +5,9 @@ import json, os, sys
 import numpy as np, torch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'weight-edits'))
 from common import boot_paired, ci, lite_feats, lite_pred, load_model
-from train_nrcd import CurveModel, load, mae, predict, take
+from train_nrcd import CurveModel, load, mae, predict, restore
 import pandas as pd
-D, tag, fam, split = sys.argv[1:5]; torch.set_num_threads(2); T, b = load(D); m = CurveModel(fam, '--enc' in sys.argv); m.load_state_dict(torch.load(f'{D}/runs/{tag}.pt')); i = np.where(T.split == split)[0]; t = T.iloc[i].reset_index(drop=True)
+D, tag, fam, split = sys.argv[1:5]; torch.set_num_threads(2); T, b = load(D); m = restore(CurveModel(fam, '--enc' in sys.argv), f'{D}/runs/{tag}.pt'); i = np.where(T.split == split)[0]; t = T.iloc[i].reset_index(drop=True)
 P = predict(m, b, torch.tensor(i)); y = t.y.values; p = P[:, 1]; a = t.athlete_id.values; cov = lambda lo, hi: round(100 * float(((y >= lo) & (y <= hi)).mean()), 1)
 print(f'{tag} on {split}: {len(t)} races, {t.athlete_id.nunique()} runners'); print(f'  curve {mae(y, p):.3f}%  80% range holds {cov(P[:, 2], P[:, 3])}%, mean width {100 * np.mean(P[:, 3] - P[:, 2]):.1f}%')
 for k in ('lite', 'riegel', 'vdot'): print(f"  {k:7s}{mae(y, t[k].values):.3f}%  curve minus {k}: {ci(*boot_paired(y, p, t[k].values, a))}" + (f"  range holds {cov(t.lite_lo, t.lite_hi)}%, width {100 * np.mean(t.lite_hi - t.lite_lo):.1f}%" if k == 'lite' else ''))
@@ -18,5 +18,6 @@ for n, g in (('same distance raced before', r < .1), ('nearest result 1.1 to 2x 
 if '--order' in sys.argv:
     M = np.array([400, 800, 1000, 1609.34, 3000, 3200, 5000, 8000, 10000, 21097.5]); j = np.random.default_rng(1).choice(i, 600, replace=False); H = np.load(f'{D}/nrcd/hist.npy')[j]; q = T.iloc[j]; w = load_model('kestrelpredict-lite')['weights']; S = ['xc', 'track', 'indoor', 'road']
     F = pd.DataFrame([dict(lite_feats(h[k, 0], h[k, 1], [S[int(s)] for s in h[k, 2]], x, 'track', ml), target_m=x) for h, ml in zip(H, q.male) for k in [~np.isnan(h[:, 0])] for x in M]); L = np.exp(lite_pred(w, F)[0]).reshape(len(j), -1)
-    c = {k: v[torch.tensor(j)].repeat_interleave(len(M), 0) for k, v in b.items()}; c['d'] = torch.tensor(np.tile(np.log(M), len(j))); c['surf'] = torch.ones_like(c['surf']); C = np.exp(predict(m, c, torch.arange(len(c['d'])))[:, 1]).reshape(len(j), -1)
-    for n, Z in (('Lite', L), ('curve', C)): v = M / Z; bad = np.diff(v, axis=1) > 1e-9; print(f'  {n}: a longer race predicted at a faster pace for {100 * bad.any(1).mean():.1f}% of runners ({100 * bad.mean():.1f}% of neighbouring pairs); not even slower in time {100 * (np.diff(Z, axis=1) <= 0).any(1).mean():.1f}%')
+    c = {k: v[torch.tensor(j)].repeat_interleave(len(M), 0) for k, v in b.items()}; c['d'] = torch.tensor(np.tile(np.log(M), len(j))); C = []
+    for s in range(4): c['surf'] = torch.full_like(c['surf'], s); C.append(np.exp(predict(m, c, torch.arange(len(c['d'])))[:, 1]).reshape(len(j), -1))
+    for n, Z in (('Lite, track', L), *((f'curve, {k}', z) for k, z in zip(S, C))): v = M / Z; bad = np.diff(v, axis=1) > 1e-9; print(f'  {n}: a longer race predicted at a faster pace for {100 * bad.any(1).mean():.1f}% of runners ({100 * bad.mean():.1f}% of neighbouring pairs); not even slower in time {100 * (np.diff(Z, axis=1) <= 0).any(1).mean():.1f}%')

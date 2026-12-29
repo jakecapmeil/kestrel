@@ -9,11 +9,19 @@ from curve import FAMILIES, emg_nll, emg_quantile, fit, log_time
 
 sp = nn.functional.softplus
 inv = lambda x: math.log(math.expm1(x))
+GATE = (1.0, 1.0)       # the network is fully on within one prior spread of the average runner's critical speed and fades out beyond
+
+OPEN = (1e6, 1.0)       # no gate
+
+
+def inside(z0, mu0, C, gate):
+    """1 for runners like the ones the network was fitted on, falling to 0 outside: there the plain curve answers."""
+    u = (z0[:, 0] - mu0[:, 0]).abs() / C[0, 0].sqrt(); return torch.exp(-.5 * ((u - gate[0]).clamp_min(0) / gate[1]) ** 2).unsqueeze(-1)
 
 
 class CurveModel(nn.Module):
-    def __init__(self, fam, enc=False):
-        super().__init__(); self.fam = fam; p, _, m, sd = FAMILIES[fam]; self.p = p
+    def __init__(self, fam, enc=False, gate=GATE):
+        super().__init__(); self.fam = fam; self.register_buffer('gate', torch.tensor(gate or OPEN)); p, _, m, sd = FAMILIES[fam]; self.p = p
         self.mu = nn.Parameter(torch.tensor([m, m]))                                   # prior mean, women then men
         self.Ld = nn.Parameter(torch.tensor(sd).log()); self.Lo = nn.Parameter(torch.zeros(p, p))   # prior covariance = L L'
         self.off = nn.Parameter(torch.tensor([0.03, 0.0, 0.0, 0.0])); self.offd = nn.Parameter(torch.zeros(4))   # xc, track, indoor, road
@@ -31,7 +39,8 @@ class CurveModel(nn.Module):
         L = torch.tril(self.Lo, -1) + torch.diag(self.Ld.exp()); return L @ L.T
 
     def offsets(self, surf, logd):
-        fix = torch.tensor([1., 0., 1., 1.]); return (self.off * fix)[surf] + (self.offd * fix)[surf] * (logd - math.log(5000.))
+        # The slope is never negative, so a longer race is never predicted at a faster pace on any surface.
+        fix = torch.tensor([1., 0., 1., 1.]); return (self.off * fix)[surf] + (self.offd.clamp_min(0) * fix)[surf] * (logd - math.log(5000.))
 
     def noise(self, surf, age):
         s = torch.sqrt((sp(self.s)[surf] / 100) ** 2 + (sp(self.q) / 100) ** 2 * age); return s, 100 / sp(self.tau)[surf]
@@ -46,10 +55,10 @@ class CurveModel(nn.Module):
                        r.unsqueeze(-1), r.abs().unsqueeze(-1), (b['male'].unsqueeze(1) * 1.0).expand_as(r).unsqueeze(-1), (b['ha'] < 0.17).unsqueeze(-1) * 1.0,
                        (b['mask'].sum(1, keepdim=True).log().expand_as(r)).unsqueeze(-1), ((z0[:, :1] - mu0[:, :1]) * 5).expand_as(r).unsqueeze(-1)], -1)
         m = b['mask'].unsqueeze(-1); h = self.enc['tok'](x) * m; mean = h.sum(1) / m.sum(1); mx = (h - 1e9 * (1 - m)).amax(1); ctx = torch.cat([mean, mx], -1)
-        o = self.enc['out'](torch.cat([h, ctx.unsqueeze(1).expand(-1, h.shape[1], -1)], -1)); g = self.enc['glob'](ctx)
-        s = s * torch.exp(o[..., 0].clamp(-2, 2)); lam = lam * torch.exp(o[..., 1].clamp(-2, 2)); bias = bias + 0.05 * torch.tanh(o[..., 2])
+        o = self.enc['out'](torch.cat([h, ctx.unsqueeze(1).expand(-1, h.shape[1], -1)], -1)); g = self.enc['glob'](ctx); on = inside(z0, mu0, self.cov(), self.gate)
+        s = s * torch.exp(on * o[..., 0].clamp(-2, 2)); lam = lam * torch.exp(on * o[..., 1].clamp(-2, 2)); bias = bias + 0.05 * on * torch.tanh(o[..., 2])
         # The set's own factor: diagonal precision (relative to the prior's) and a mean shift, both zero at the start.
-        d = P0.diagonal(dim1=1, dim2=2) * sp(g[:, :self.p]) * torch.tanh(g[:, self.p:]).abs(); sh = torch.tanh(g[:, self.p:]) * self.cov().diagonal().sqrt()
+        d = on * P0.diagonal(dim1=1, dim2=2) * sp(g[:, :self.p]) * torch.tanh(g[:, self.p:]).abs(); sh = torch.tanh(g[:, self.p:]) * self.cov().diagonal().sqrt()
         ex = (torch.diag_embed(d), d * sh)
         return fit(self.fam, mu0, P0, b['hd'], b['hy'], s, lam, b['mask'], bias, ex, iters)
 
@@ -68,6 +77,11 @@ def batch(h, m, surf, male, y):
 
 def load(D, rel='nrcd'):
     T = pd.read_pickle(f'{D}/{rel}/targets.pkl').reset_index(drop=True); return T, batch(np.load(f'{D}/{rel}/hist.npy'), T.m.values, T.surf.values, T.male.values, T.y.values)
+
+
+def restore(m, path):
+    """Weights with the gate they were trained with; files from before the gate have none."""
+    sd = torch.load(path); sd.setdefault('gate', torch.tensor(OPEN, dtype=sd['mu'].dtype)); m.load_state_dict(sd); return m
 
 
 def take(b, i): return {k: v[i] for k, v in b.items()}

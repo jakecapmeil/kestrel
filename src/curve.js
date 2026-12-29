@@ -120,6 +120,10 @@ export const speedScore = (sec5k, male) => Math.round(1000 * ((male ? 755.36 : 8
 const answer = (m, s, lam) => ({ sec: Math.exp(m + emgQuantile(0.5, s, lam)), lo: Math.exp(m + emgQuantile(0.1, s, lam)), hi: Math.exp(m + emgQuantile(0.9, s, lam)) });
 const SURF = { xc: 0, track: 1, indoor: 2, road: 3 };
 
+// The networks were fitted on college runners (race curve) and World Marathon Major runners (load curve). For anyone far from their
+// average the plain curve answers alone: this is 1 up to `gate[0]` prior spreads of critical speed away and falls to 0 beyond.
+const inside = (z0, mu, w) => { const u = Math.abs(z0[0] - mu[0]) / Math.sqrt(w.cov[0][0]); return Math.exp(-0.5 * (Math.max(0, u - w.gate[0]) / w.gate[1]) ** 2); };
+
 /** Fit one runner's curve from results [{ m, sec, surf, days }] (days before today). null with no usable result. */
 export function fitCurve(w, results, male) {
   let rs = results.filter((r) => r.m > 0 && r.sec > 0 && (r.days ?? 365) <= 730).map((r) => ({ m: r.m, sec: r.sec, surf: SURF[r.surf] ?? 1, days: Math.max(1, r.days ?? 365) }));
@@ -134,11 +138,11 @@ export function fitCurve(w, results, male) {
   let o = rs.map((r) => { const d = Math.log(r.m), a = r.days / 365; return { d, a, surf: r.surf, y: Math.log(r.sec), s: Math.sqrt(w.s[r.surf] ** 2 + w.q ** 2 * a), lam: 1 / w.tau[r.surf], bias: off(r.surf, d) + w.trend[g] * a }; });
   let extra = null;
   if (w.enc) {
-    const { z } = fit(mu, P0, o, null, 8), n = Math.log(o.length);
+    const { z } = fit(mu, P0, o, null, 8), n = Math.log(o.length), on = inside(z, mu, w);
     const H = o.map((r) => { const e = clamp((r.y - r.bias - logTime(r.d, z)[0]) * 20, -4, 4); return mlp(w.enc.tok, [r.d - 8.5, ...[0, 1, 2, 3].map((k) => (k === r.surf ? 1 : 0)), r.a, Math.sqrt(r.a), e, Math.abs(e), g, r.a < 0.17 ? 1 : 0, n, (z[0] - mu[0]) * 5], true); });
     const c = pool(H), gl = mlp(w.enc.glob, c), p = mu.length;
-    o = o.map((r, i) => { const v = mlp(w.enc.out, [...H[i], ...c]); return { ...r, s: r.s * Math.exp(clamp(v[0], -2, 2)), lam: r.lam * Math.exp(clamp(v[1], -2, 2)), bias: r.bias + 0.05 * Math.tanh(v[2]) }; });
-    const d = mu.map((_, i) => P0[i][i] * sp(gl[i]) * Math.abs(Math.tanh(gl[p + i])));
+    o = o.map((r, i) => { const v = mlp(w.enc.out, [...H[i], ...c]); return { ...r, s: r.s * Math.exp(on * clamp(v[0], -2, 2)), lam: r.lam * Math.exp(on * clamp(v[1], -2, 2)), bias: r.bias + 0.05 * on * Math.tanh(v[2]) }; });
+    const d = mu.map((_, i) => on * P0[i][i] * sp(gl[i]) * Math.abs(Math.tanh(gl[p + i])));
     extra = { P: d.map((v, i) => d.map((_, j) => (i === j ? v : 0))), h: d.map((v, i) => v * Math.tanh(gl[p + i]) * Math.sqrt(w.cov[i][i])) };
   }
   const f = fit(mu, P0, o, extra);
@@ -161,12 +165,13 @@ export function loadCurve(w, days, male, age = 3, span = 7 * NW) {
     const l = Math.log(d.km * 1000), x = l - 9.4, a = d.ago / 365; o.push({ d: l, x, a, y: Math.log(d.min * 60), s: Math.sqrt(w.sg ** 2 + w.q ** 2 * a), lam: 100 / sp(w.t[0] + w.t[1] * x), bias: w.b[0] + w.b[1] * x });
   }
   if (!o.length) return null;
-  const z0 = fit(mu, P0, o, null, 8).z;
+  const z0 = fit(mu, P0, o, null, 8).z, on = inside(z0, mu, w);
   const H = o.map((r) => { const e = clamp((r.y - r.bias - logTime(r.d, z0)[0]) * 10, -4, 4); return mlp(w.tok, [r.x, r.a * 2, e, Math.abs(e), r.a < 0.12 ? 1 : 0, g, (z0[0] - mu[0]) * 5], true); }), c = pool(H);
-  o = o.map((r, i) => { const v = mlp(w.out, [...H[i], ...c]); return { ...r, s: r.s * Math.exp(clamp(v[0], -2, 2)), lam: r.lam * Math.exp(clamp(v[1], -2, 2)), bias: r.bias + 0.1 * Math.tanh(v[2]) }; });
+  o = o.map((r, i) => { const v = mlp(w.out, [...H[i], ...c]); return { ...r, s: r.s * Math.exp(on * clamp(v[0], -2, 2)), lam: r.lam * Math.exp(on * clamp(v[1], -2, 2)), bias: r.bias + 0.1 * on * Math.tanh(v[2]) }; });
   const xs = W.map((r) => [r[0] / 50, r[1] / 5, r[2] / 300, r[3] / 20, r[4] > 0 ? r[4] - 3.4 : 0, r[5] > 0 ? r[5] - 3.1 : 0, r[6], r[7]]).reverse().map((x) => lin(w.inp, x).map(Math.tanh));
   const G = gru(w.gru, xs, Array(w.inp.w.length).fill(0)), hd = mlp(w.head, [...G.at(-1), ...G[0].map((_, i) => G.reduce((a, h) => a + h[i], 0) / G.length), ...z0.map((v, i) => (v - mu[i]) * 3)]);
-  const d = mu.map((_, i) => 3 * P0[i][i] * sp(hd[i])), extra = { P: d.map((v, i) => d.map((_, j) => (i === j ? v : 0))), h: d.map((v, i) => v * 2 * Math.tanh(hd[p + i]) * Math.sqrt(w.cov[i][i])) };
+  const seen = W.filter((r) => r[1] > 0).length / NW; // share of the 26 weeks with any running: no log, no evidence
+  const d = mu.map((_, i) => 3 * on * seen * P0[i][i] * sp(hd[i])), extra = { P: d.map((v, i) => d.map((_, j) => (i === j ? v : 0))), h: d.map((v, i) => v * 2 * Math.tanh(hd[p + i]) * Math.sqrt(w.cov[i][i])) };
   const f = fit(mu, P0, o, extra), [lt, J] = logTime(Math.log(42195), f.z);
   return { ...answer(lt, Math.sqrt(w.sm ** 2 + quad(f.P, J)), 1 / w.tm), z: f.z, P: f.P };
 }
@@ -194,15 +199,22 @@ export function curveProblem(kind, w) {
   if (!((p === 3 || p === 4) && mat(w.mu, 2, p))) return 'weights.mu: 2 rows (women, men) of 3 or 4 curve numbers';
   if (w.mu.some((r) => Math.exp(r[0]) < 1 || Math.exp(r[0]) > 9 || Math.abs(r[1]) > 4 || Math.exp(r[2]) < 1 || Math.exp(r[2]) > 5000)) return 'weights.mu: not a running curve (ln critical speed in m/s, ln of the top-speed reserve, ln D\' in metres, endurance)';
   if (!covariance(w.cov, p)) return `weights.cov: a ${p} x ${p} covariance matrix`;
-  if (!(fin(w.q) && w.q >= 0)) return 'weights.q must be 0 or more';
+  // Limits a running model never comes near, so a hostile file cannot make a chart or a range with no end.
+  const small = (v, max) => [v].flat().every((x) => fin(x) && Math.abs(x) <= max);
+  if (w.cov.some((r, i) => r[i] > 4)) return 'weights.cov: a spread over 2 (log units) is not a running curve';
+  if (!(small(w.q, 0.5) && w.q >= 0)) return 'weights.q must be between 0 and 0.5';
+  if ((kind === 'load-curve' || w.enc) && !(vec(w.gate, 2) && w.gate[0] >= 0 && w.gate[1] > 0)) return 'weights.gate: how many prior spreads from average the networks stay on, and how fast they fade (2 numbers)';
   if (kind === 'speed-curve') {
     if (!vec(w.off, 4) || !vec(w.offd, 4) || !vec(w.trend, 2)) return 'weights.off and offd need 4 numbers (cross country, track, indoor, road), weights.trend 2';
-    if (!vec(w.s, 4, pos) || !vec(w.tau, 4, pos)) return 'weights.s and tau: 4 numbers above 0';
+    if (!small(w.off, 0.5) || !small(w.offd, 0.5) || !small(w.trend, 0.5)) return 'weights.off, offd and trend must be within 0.5';
+    if (w.offd.some((v) => v < 0)) return 'weights.offd must not be negative: a longer race would come out at a faster pace';
+    if (!vec(w.s, 4, pos) || !vec(w.tau, 4, pos) || !small(w.s, 0.5) || !small(w.tau, 0.5)) return 'weights.s and tau: 4 numbers above 0 and at most 0.5';
     if (w.enc) { const h = w.enc.tok?.[1]?.b?.length; if (!(net(w.enc.tok, 13, h) && net(w.enc.out, 3 * h, 3) && net(w.enc.glob, 2 * h, 2 * p))) return 'weights.enc: tok (13 in), out (3 out) and glob networks with matching sizes'; }
     return null;
   }
   if (!mat(w.age, 4, p) || !vec(w.b, 2) || !vec(w.t, 2)) return 'weights.age (4 rows), b and t (2 numbers each) are required';
-  if (![w.sg, w.sm, w.tm].every(pos)) return 'weights.sg, sm and tm must be above 0';
+  if (!small(w.b, 1) || !small(w.t, 50) || w.age.some((r) => !small(r, 3))) return 'weights.b, t or age is out of range';
+  if (![w.sg, w.sm, w.tm].every(pos) || !small([w.sg, w.sm, w.tm], 0.5)) return 'weights.sg, sm and tm must be above 0 and at most 0.5';
   const h = w.tok?.[1]?.b?.length, g = w.inp?.b?.length;
   if (!(net(w.tok, 7, h) && net(w.out, 3 * h, 3))) return 'weights.tok (7 in) and out (3 out) networks with matching sizes';
   if (!(g > 0 && g <= 128 && layer(w.inp, 8, g) && layer(w.gru?.ih, g, 3 * g) && layer(w.gru?.hh, g, 3 * g) && net(w.head, 2 * g + p, 2 * p))) return 'weights.inp (8 in), gru and head networks with matching sizes';

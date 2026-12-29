@@ -25,14 +25,19 @@ def parse(t):
     s = 0
     for x in p: s = s * 60 + x
     return s
-df = pd.read_csv(glob.glob(f'{D}/raw/*/joined.csv')[0], low_memory=False,
-                 usecols=['sport_name', 'event_name', 'start_date', 'athlete_id', 'gender', 'result_time', 'relay_split', 'temperature', 'dew_point', 'altitude'])
-df = df[df.relay_split.isna() & df.athlete_id.notna() & df.event_name.isin(METERS)]
-df['m'] = df.event_name.map(METERS); df['sec'] = df.result_time.map(parse); df['date'] = pd.to_datetime(df.start_date)
-df = df.dropna(subset=['sec', 'date']); v = df.m / df.sec; df = df[(v > 2.0) & (v < 10.5)]
-df['surf'] = df.sport_name.map({'Cross Country': 'xc', 'Outdoor Track': 'track', 'Indoor Track': 'indoor', 'Road Race': 'road'})
-df['athlete_id'] = df.athlete_id.astype(int); df['male'] = (df.gender == 'M').astype(int)
-df = df.sort_values(['athlete_id', 'date', 'event_name', 'sec']).drop_duplicates(['athlete_id', 'date', 'event_name'], keep='first')
+def results(D):
+    df = pd.read_csv(glob.glob(f'{D}/raw/*/joined.csv')[0], low_memory=False,
+                     usecols=['sport_name', 'event_name', 'start_date', 'athlete_id', 'gender', 'result_time', 'relay_split', 'temperature', 'dew_point', 'altitude'])
+    df = df[df.relay_split.isna() & df.athlete_id.notna() & df.event_name.isin(METERS)]
+    df['m'] = df.event_name.map(METERS); df['sec'] = df.result_time.map(parse); df['date'] = pd.to_datetime(df.start_date)
+    df = df.dropna(subset=['sec', 'date']); v = df.m / df.sec; df = df[(v > 2.0) & (v < 10.5)]
+    df['surf'] = df.sport_name.map({'Cross Country': 'xc', 'Outdoor Track': 'track', 'Indoor Track': 'indoor', 'Road Race': 'road'})
+    df['athlete_id'] = df.athlete_id.astype(int); df['male'] = (df.gender == 'M').astype(int)
+    df = df.sort_values(['athlete_id', 'date', 'event_name', 'sec']).drop_duplicates(['athlete_id', 'date', 'event_name'], keep='first')
+    return df
+
+
+df = results(D)
 print(f'NRCD: {len(df)} results, {df.athlete_id.nunique()} athletes')
 
 lite, out, hist = [], [], []
@@ -63,6 +68,9 @@ L = pd.DataFrame(lite); T = pd.DataFrame(out, columns=['athlete_id', 'date', 'm'
 T['date'] = pd.to_datetime(T.date); L['target_m'] = T.m
 if TRAIN:
     R = pd.read_pickle(os.path.join(sys.argv[1], 'nrcd', 'targets.pkl')); held = set(R[R.split != 'pool'].athlete_id)
+    # The same runner can have another id in the other release: anyone who shares two exact results with a held-out runner is out too.
+    k = ['date', 'm', 'sec', 'male', 'surf']; n = results(os.path.join(sys.argv[1], 'nrcd')); n = n[n.athlete_id.isin(held)]; q = [x.assign(sec=x.sec.round(3))[k + ['athlete_id']] for x in (n, df)]
+    c = q[0].merge(q[1], on=k); c = c[c.athlete_id_x != c.athlete_id_y].groupby(['athlete_id_x', 'athlete_id_y']).size(); two = set(c[c >= 2].index.get_level_values(1)); print(f'{len(two - held)} more runners left out: they share two or more exact results with a held-out runner under another id'); held |= two
     k = ['athlete_id', 'date', 'm']; j = T.merge(R[k + ['y']], on=k, suffixes=('', '_new')); print(f'{len(j)} of {len(T)} rows are also in 2.1.0; same time in {100 * (abs(j.y - j.y_new) < 1e-6).mean():.1f}%')
     T['split'] = np.where(T.athlete_id.isin(held), 'held', 'pool'); print(T.split.value_counts().to_dict())
     T['lite'] = T['lite_lo'] = T['lite_hi'] = np.nan; T.to_pickle(f'{D}/targets.pkl'); np.save(f'{D}/hist.npy', np.array(hist, dtype=np.float64)); sys.exit()

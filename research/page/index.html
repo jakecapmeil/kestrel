@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Evidence adds</title>
+<meta name="claude:search" content="Research write-up from Kestrel Lab on two small models for an AI running coach: a speed-duration curve that predicts race times, and Windhover, a router that decides which chat questions need the large model. Both run live on the page: switch race results on and off to move the curve, or type a message to see which words rule answers out.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f2ea,#0d0d0f);--ink:light-dark(#0d0d0f,#f5f2ea);--soft:light-dark(#5f5f67,#a3a09a);--card:light-dark(#fff,#17171a);--fill:light-dark(#ebe7dd,#222226);--line:light-dark(#dcd8cf,#34343a);--red:light-dark(#c9301a,#ff5b3a);--band:light-dark(#fbe1da,#3a1a12);--on:light-dark(#fff,#17171a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+main,header>div,footer>div{max-width:1120px;margin:auto;padding-inline:clamp(16px,4vw,40px)}
+h1,h2,h3{font-family:"Bricolage Grotesque",Inter,sans-serif;line-height:1.08;letter-spacing:-.015em;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,5.4vw,52px);font-weight:800;max-width:19ch}h2{font-size:clamp(26px,3.4vw,34px);font-weight:800;max-width:26ch}h3{font-size:20px;font-weight:700}
+p{margin:0;max-width:66ch}a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px}
+small,.small{font-size:14px;color:var(--soft);line-height:1.5}
+header{background:#0d0d0f;color:#f5f2ea;color-scheme:dark}
+header>div{padding-block:clamp(28px,4vw,48px) clamp(24px,3vw,40px);display:grid;gap:24px}
+header .lede{color:#c9c5bb;max-width:60ch;font-size:17px}
+.by{font-size:14px;color:#a3a09a}
+.live{display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.live{grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);align-items:stretch}}
+.box{background:var(--card);color:var(--ink);border-radius:24px;padding:clamp(16px,2.4vw,24px);display:grid;gap:14px;align-content:start}
+svg{display:block;width:100%;height:clamp(280px,40vw,400px);font:13px Inter,system-ui,sans-serif}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+button{font:600 15px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid var(--line);background:none;color:inherit;cursor:pointer;text-align:start}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.big{font:800 clamp(38px,5vw,52px)/1 "Bricolage Grotesque",Inter,sans-serif;font-variant-numeric:tabular-nums}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr auto;gap:2px 14px;font-variant-numeric:tabular-nums}dl>div{display:contents}dt,dd{margin:0;padding:6px 0;border-top:1px solid var(--line)}dd+dd{color:var(--soft);text-align:end}
+main section{padding-block:clamp(44px,6vw,72px) 0;display:grid;gap:18px}
+.two{display:grid;gap:28px;grid-template-columns:minmax(0,1fr)}@media(min-width:820px){.two{grid-template-columns:repeat(2,minmax(0,1fr));gap:48px}}
+.two>div{display:grid;gap:14px;align-content:start}
+.bars{display:grid;gap:10px;margin:0;padding:0;list-style:none}
+.bars li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;font-size:15px}
+.bars b{font-variant-numeric:tabular-nums}.bars i{grid-column:1/-1;height:12px;border-radius:6px;background:var(--fill);overflow:hidden}.bars i::before{content:"";display:block;height:100%;width:var(--w);background:var(--soft);border-radius:6px}.bars .us i::before{background:var(--red)}
+label{font-weight:600;font-size:15px}
+input{width:100%;font:500 18px Inter,system-ui,sans-serif;min-height:52px;padding:0 18px;border-radius:14px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)}
+.words{display:flex;flex-wrap:wrap;gap:6px;font-size:clamp(18px,2.4vw,22px);font-weight:600;line-height:1.3}
+.words span{padding:4px 9px;border-radius:9px;background:color-mix(in srgb,var(--red) calc(var(--k)*1%),var(--fill))}.words span.hot{color:var(--on)}
+.verdict{font-weight:700;font-size:18px}
+table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}th,td{text-align:start;padding:9px 12px 9px 0;border-top:1px solid var(--line);vertical-align:top}thead th{border:0;color:var(--soft);font-weight:500}td:nth-child(n+2){white-space:nowrap}
+.eq{font:500 17px/1.6 ui-monospace,Menlo,monospace;background:var(--fill);border-radius:14px;padding:14px 18px;overflow-x:auto;white-space:nowrap}
+ul{margin:0;padding-inline-start:20px;display:grid;gap:8px;max-width:68ch}
+footer{margin-top:clamp(48px,7vw,80px);background:#0d0d0f;color:#f5f2ea}footer>div{padding-block:32px;display:grid;gap:10px}footer small{color:#a3a09a}
+@media(max-width:600px){table{font-size:14px}td:nth-child(n+2){white-space:normal}}
+</style></head><body>
+<header><div>
+<h1>Two small models that add up evidence for a running coach</h1>
+<p class="lede">Kestrel is a free, open-source running coach built on a large language model. These two models do the parts it should not: predicting race times, and deciding which questions never need it. In both, every clue adds one term to a sum, and a missing clue adds nothing.</p>
+<div class="live">
+ <div class="box"><h3>A made-up runner’s curve. Switch their results on and off.</h3>
+  <div class="chips" id="res" role="group" aria-label="Race results"></div>
+  <svg id="curve" role="img" aria-label="Pace against distance for the chosen results, with the 80% range"></svg></div>
+ <div class="box"><div><div class="small">5K today</div><div class="big" id="k5">–</div><div class="small" id="k5r"></div></div>
+  <dl id="times"></dl><p class="small" id="say"></p></div>
+</div>
+<div class="by">Kestrel Lab, December 2026. Not peer reviewed. The models on this page are the app’s own code and weights, running in your browser.</div>
+</div></header>
+<main>
+<section><h2>The Kestrel Curve: one curve per runner, and every race time read off it</h2>
+<div class="two"><div>
+<p>A curve has four numbers: critical speed, top speed, a reserve above critical speed (D′) and an endurance fade. Races, training runs and weekly load each add a term to the same fit, and the fit gives an error on every number.</p>
+<div class="eq">v(t) = CS + (D′/t)(1 − e<sup>−t(Vmax − CS)/D′</sup>) − E·L(t)</div>
+<p>Nobody races faster than they can, but many race slower. So each race is read as fitness plus a slowdown that is never negative. Switch on the bad day above: it barely moves the curve.</p>
+</div><div>
+<p>A small network ({{curve_weights}} weights in the whole model) reads all the results together and adjusts how much each one counts. It learned from college runners, and at first it read a 45-minute 5K as a bad day by a much faster runner. Now everything it says fades out as a runner gets further from the ones it learned from, and the plain curve answers alone.</p>
+<p>Because every time comes from one curve, a longer race is never predicted at a faster pace. Kestrel’s boosted trees do that somewhere for {{lite_order}}% of runners.</p>
+</div></div></section>
+<section><h2>{{race_headline}}</h2>
+<div class="two">
+<div><h3>College runners, frozen test</h3><p class="small">Average error in race time, {{final_n}} races, scored once</p><ul class="bars" data-b="final"></ul></div>
+<div><h3>Recreational runners</h3><p class="small">Average error, {{vick_n}} races from a survey. No model here was fitted on them</p><ul class="bars" data-b="vick"></ul></div>
+</div><p>{{race_note}}</p></section>
+<section><h2>{{m_headline}}</h2>
+<div class="two"><div><h3>Marathon from training logs alone</h3><p class="small">Average error, 2,127 held-out marathons, three seeds</p><ul class="bars" data-b="mara"></ul></div>
+<div><p>13,620 people in the open data have both a dated marathon and the training before it. Only 490 have two. That is why the model is a Bayesian curve with small networks adding terms to it, and not one large network.</p><p>{{m_note}}</p></div></div></section>
+<section><h2>Windhover: a model that can only rule answers out</h2>
+<div class="two"><div>
+<p>Most questions to a coach need the coach. Some, like “what’s my mile PR”, only need a number Kestrel already has. Windhover has {{w_size}} weights, takes about a millisecond, and picks out the second kind.</p>
+<p>Every phrase of one to four words is scored against 64 possible answers, and the score can only be a penalty. An answer is shown if it survives every phrase and no other answer does.</p></div><div>
+<p>That gives a guarantee a normal classifier cannot: adding words to a message can never bring back an answer the message had ruled out. “My shin hurts” stays with the coach whatever is written around it.</p>
+<p>{{w_note}}</p></div></div>
+<div class="box"><label for="msg">Type a message to the coach</label><input id="msg" autocomplete="off" maxlength="200" value="my shin hurts, what’s my 5k estimate">
+<div class="chips" id="eg"></div><div class="words" id="words" aria-live="polite"></div><div class="verdict" id="verdict"></div><p class="small" id="why"></p></div>
+</section>
+<section><h2>Guess five words, check them in one pass</h2><div class="two"><div>{{spec_html}}</div><div>{{spec_table}}</div></div></section>
+<section><h2>What did not work</h2><ul>
+<li><b>Fitness from heart rate.</b> It looked good on people from the same laboratory. On 20 runners from another study it was off by 14% while claiming 5.5%. It is not in the app.</li>
+<li><b>Beating trees on the marathon.</b> Our first comparison gave the trees fewer inputs than the curve. {{fair_note}}</li>
+<li><b>The network outside its range.</b> The slow-runner failure above passed every test on college runners. Only a different group of runners showed it.</li></ul></section>
+<section><h2>What this does not show</h2><ul>
+<li>The curve has not been tested on high-school runners, who are many of Kestrel’s users.</li>
+<li>Windhover was trained and tested on messages written by language models. No Kestrel user’s message was used, so how it does on real ones is unknown.</li>
+<li>The four curve numbers describe results. They are not laboratory measurements.</li>
+<li>Neither model uses body weight, and no card mentions it.</li></ul></section>
+</main>
+<footer><div><p>Data: National Running Club Database 2.0.0 and 2.1.0, BMClab running logs, Vickers and Vertosick’s survey, CLINC150, HWU64 and OpenAssistant.</p><small>The full method, tables, references and code are in Kestrel’s repository under research/evidence-adds.md.</small></div></footer>
+<script type="module">
+import { fitCurve } from './curve.js'; import { loadRouter, route, explain } from './windhover.js';
+const $ = (i) => document.getElementById(i), J = (f) => fetch(f).then((r) => r.json());
+const BARS = {{bars}};
+document.querySelectorAll('.bars').forEach((u) => { const d = BARS[u.dataset.b], top = Math.max(...d.map((x) => x[1])); u.innerHTML = d.map(([n, v, us]) => `<li class="${us ? 'us' : ''}"><span>${n}</span><b>${v.toFixed(2)}%</b><i style="--w:${100 * v / top}%"></i></li>`).join(''); });
+const [cf, wf] = await Promise.all([J('./kestrel-curve.json'), J('./windhover.json')]);
+const R = [['800 m in 2:14', 800, 134, 'track', 40, 1], ['Mile in 5:02', 1609.344, 302, 'track', 30, 1], ['5K in 17:50', 5000, 1070, 'track', 25, 1], ['5K in 20:40, a bad day', 5000, 1240, 'track', 12, 0], ['10K road in 37:20', 10000, 2240, 'road', 60, 0], ['Half in 1:23:30', 21097.5, 5010, 'road', 90, 0]].map(([n, m, sec, surf, days, on]) => ({ n, m, sec, surf, days, on: !!on }));
+const clock = (s) => { s = Math.round(s); const h = s / 3600 | 0, m = (s % 3600) / 60 | 0, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; }, MI = 1609.344;
+$('res').innerHTML = R.map((r, i) => `<button type="button" data-i="${i}" aria-pressed="${r.on}">${r.n}</button>`).join('');
+$('res').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const r = R[b.dataset.i]; r.on = !r.on; b.setAttribute('aria-pressed', r.on); draw(); };
+const D = [800, 1609.344, 3000, 5000, 10000, 21097.5, 42195], DN = ['800', 'Mile', '3K', '5K', '10K', 'Half', 'Marathon'];
+function draw() {
+  const on = R.filter((r) => r.on), f = fitCurve(cf.weights, on.length ? on : [{ m: 5000, sec: 1e9, surf: 'track', days: 1 }], 1), s = $('curve'), W = s.clientWidth, H = s.clientHeight;
+  if (!on.length) { s.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="currentColor">Switch on a result to fit a curve</text>`; $('k5').textContent = '–'; $('k5r').textContent = ''; $('times').innerHTML = ''; $('say').textContent = ''; return; }
+  const P = Array.from({ length: 60 }, (_, i) => 700 * (44000 / 700) ** (i / 59)).map((m) => ({ m, ...f.predict(m) })), pace = (x, m) => x / m * MI, L = 46, B = 30, y0 = 255, y1 = 500, X = (m) => L + (W - L - 14) * Math.log(m / 700) / Math.log(44000 / 700), Y = (p) => 12 + (H - B - 12) * (p - y0) / (y1 - y0), path = (k) => P.map((p) => `${X(p.m).toFixed(1)},${Y(pace(p[k], p.m)).toFixed(1)}`);
+  s.innerHTML = [270, 300, 330, 360, 390, 420, 450, 480].map((p) => `<line x1="${L}" x2="${W - 14}" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--line)"/><text x="${L - 8}" y="${Y(p) + 4}" text-anchor="end" fill="var(--soft)">${clock(p)}</text>`).join('')
+    + D.map((m, i) => (W < 420 && (i === 2 || i === 0) ? '' : `<text x="${X(m)}" y="${H - 8}" text-anchor="${i === 6 ? 'end' : 'middle'}" fill="var(--soft)">${DN[i]}</text>`)).join('')
+    + `<polygon points="${path('lo').join(' ')} ${path('hi').reverse().join(' ')}" fill="var(--band)"/><polyline points="${path('sec').join(' ')}" fill="none" stroke="var(--red)" stroke-width="3.5" stroke-linejoin="round"/>`
+    + on.map((r) => `<circle cx="${X(r.m)}" cy="${Y(pace(r.sec, r.m))}" r="7" fill="var(--ink)" stroke="var(--card)" stroke-width="2"/>`).join('') + `<text x="${L + 6}" y="${H - B - 8}" fill="var(--soft)">minutes per mile, faster at the top</text>`;
+  const k = f.predict(5000); $('k5').textContent = clock(k.sec); $('k5r').textContent = `80% range ${clock(k.lo)} to ${clock(k.hi)}`;
+  $('times').innerHTML = D.map((m, i) => { const p = f.predict(m); return `<div><dt>${DN[i]}</dt><dd>${clock(p.sec)}</dd><dd>${clock(p.lo)}–${clock(p.hi)}</dd></div>`; }).join('');
+  const bad = R[3].on && on.length > 1 && fitCurve(cf.weights, on.filter((r) => r !== R[3]), 1).predict(5000).sec;
+  $('say').textContent = bad ? `The bad day moved the 5K by ${Math.abs(Math.round(k.sec - bad))} seconds.` : on.length === 1 ? 'One result leaves a wide range. Add another and it narrows.' : `${on.length} results, ${on.length} terms in one fit.`;
+}
+new ResizeObserver(draw).observe($('curve'));
+const m = loadRouter(wf), EG = ['what’s my 5k estimate', 'my shin hurts, what’s my 5k estimate', 'why is my 5k estimate so slow', 'hey! what am i running tomorrow, thanks', 'can you swap tomorrow for the bike', 'what’s jordan’s mile pr'];
+const NAME = { race_estimate: 'race estimate', pr: 'PR', pace_zone: 'training pace', plan_day: 'planned run', plan_week: 'week’s plan', all_estimates: 'race estimates', all_prs: 'PRs', all_zones: 'training paces', weekly_miles: 'weekly miles', last_run: 'last run', next_meet: 'next meet', form: 'fitness and form', vo2max: 'VO2max', goals: 'goals', howto: 'help' };
+$('eg').innerHTML = EG.map((t) => `<button type="button">${t}</button>`).join(''); $('eg').onclick = (e) => { const b = e.target.closest('button'); if (b) { $('msg').value = b.textContent; read(); } };
+function read() {
+  const t = $('msg').value, r = route(m, t), x = explain(m, t), box = $('words'); box.textContent = '';
+  const ws = x.phrases.filter((p) => !p.text.includes(' ')).map((p) => p.text), heat = ws.map(() => 1); let k = 0;
+  for (let g = 1; g <= 4; g++) for (let i = 0; i + g <= ws.length; i++, k++) { const v = x.phrases[k].left ** (1 / g); for (let j = i; j < i + g; j++) heat[j] = Math.min(heat[j], v); }
+  ws.forEach((w, i) => { const s = document.createElement('span'), h = Math.round(100 * (1 - heat[i])); s.textContent = w; s.style.setProperty('--k', h); if (h > 55) s.className = 'hot'; box.append(s); });
+  const nm = (c, s) => `${NAME[c] || c}${s && c !== 'howto' ? ` (${s})` : ''}`;
+  $('verdict').textContent = !ws.length ? '' : r.act === 'answer' ? `Answered here with a card: ${nm(r.card, r.slot)}` : 'Goes to the coach';
+  const worst = x.phrases.reduce((a, b) => (b.left < (a?.left ?? 1) ? b : a), null);
+  $('why').textContent = !ws.length ? '' : r.act === 'answer' ? `Nothing in it rules that card out. Score ${r.score.toFixed(2)}, and it needs ${m.threshold.toFixed(2)}.` : worst ? `Redder words rule out more. The closest card was ${nm(x.near.card, x.near.slot)}, and “${worst.text}” alone left ${worst.left < 0.01 ? 'under 1' : Math.round(100 * worst.left)}% of it standing.` : '';
+}
+$('msg').oninput = read; read();
+</script></body></html>

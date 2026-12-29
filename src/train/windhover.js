@@ -95,23 +95,35 @@ function reason(m, j) {
   return p ? { phrase: p.text, card: m.answers[a].card, slot: m.answers[a].slot.slice(2) } : null;
 }
 
+/** Every phrase and how much of the answer nearest to surviving it left standing (1 = said nothing against it), for showing the model at work. */
+export function explain(m, text) {
+  const j = judge(m, text);
+  if (!j.total) return { phrases: [], open: 0, score: 0, near: null };
+  let a = 0; for (let i = 1; i < j.total.length; i++) if (j.total[i] < j.total[a]) a = i;
+  return { near: { card: m.answers[a].card, slot: m.answers[a].slot.slice(2) }, open: j.open, score: vetoed(text) ? 0 : j.score, phrases: j.phrases.map((p) => ({ text: p.text, left: Math.exp(-p.ev[a]) })) };
+}
+
 const CLAUSE = /[,.;:!?&+\n]+(?!\d)|\b(?:and|also|but|plus|btw|because|cuz|bc|since|then)\b/i;
-// Next to a pain or an illness, a pace or a race time would read as a go-ahead too: no hints at all.
-const UNWELL = /\b(pain|hurt|sore|ache|aching|injur|sprain|strain|swollen|swell|limp|stress fracture|shin splint|sick|ill\b|flu\b|fever|covid|cough|dizzy|faint|chest|breath|vomit|throw(ing)? up|nause|exhaust|bleed|concuss|period\b|eating|starv|purg)/i;
+const POLITE = /^\W*(?:hey|hi|hello|yo|ok|okay|so|um|please|pls|plz|thanks|thank you|thx|ty|coach|kestrel)?\W*$/i;
+// Pain, illness, food, weight and distress always reach the coach, whatever else the message asks. The model has learned the
+// same thing; these words make it certain. The same list as VETO in research/windhover/model.py.
+const VETO = /\b(?:pain\w*|hurt\w*|sore|soreness|(?:head|tooth|stomach|tummy|belly|back|ear|heart|muscle|body)?aches?|aching|injur\w*|sprain\w*|strained|swollen|swelling|limping|fractur\w*|shin splints?|broke (?:my|an?) (?:ankle|leg|foot|toe|arm|wrist|rib|hip)|sick|(?:feel|feeling|im|am) ill|flu|fever\w*|covid|cough\w*|dizz\w*|faint\w*|passed out|blood|bleed\w*|concuss\w*|vomit\w*|threw up|throw(?:ing)? up|puk\w*|nause\w*|breath\w*|chest|exhausted|burned out|burnt out|period|anorexi\w*|bulimi\w*|starv\w*|purg\w*|skipp\w+ (?:a |my )?(?:meals?|lunch|dinner|breakfast)|calori\w*|weigh\w*|lose \d+|lost \d+ ?(?:lbs?|pounds?|kilos?|kg)|(?:lbs|pounds)|(?:want|wanna|going) (?:to )?die|kill (?:me|my ?self)|killing my ?self|suicid\w*|self ?harm\w*|hate my ?self|cut(?:ting)? my ?self|crying|depress\w*|anxi\w*|panic\w*|hopeless|duele|dolor|enferm[oa]|lesion\w*)\b/i;
+export const vetoed = (text) => VETO.test(String(text).replaceAll('’', "'").replaceAll("'", ''));
 /**
  * Decide what to do with one message. { act: 'answer', card, slot, score } when one card holds the whole answer, otherwise
- * { act: 'handoff', score, open, reason, hints }: open is how far the best answer survived, hints are cards that answer a part of the message, to show while the coach
- * writes. The plan is never one.
+ * { act: 'handoff', score, open, reason, hints }: open is how far the best answer survived. hints are cards to show while the coach
+ * writes, and only when every part of the message is a lookup with a card ("my 5k pr and my easy pace"). A part the router cannot
+ * place might be the one that matters, so then nothing is shown. The plan is never a hint.
  */
 export function route(m, text, threshold = m.threshold) {
-  const j = judge(m, text);
-  if (j.answer && j.score >= threshold) return { act: 'answer', card: j.answer.card, slot: j.answer.slot.slice(2), score: j.score };
-  const hints = [], parts = String(text).split(CLAUSE).filter((p) => p && p.trim());
-  if (parts.length > 1 && j.ws.length <= L && !UNWELL.test(text)) for (const p of parts) {
-    const k = judge(m, p);
-    if (k.answer && k.score >= threshold && !/^plan_/.test(k.answer.card) && !hints.some((x) => x.card === k.answer.card && x.slot === k.answer.slot.slice(2))) hints.push({ card: k.answer.card, slot: k.answer.slot.slice(2) });
-  }
-  return { act: 'handoff', score: j.score, open: j.open, reason: reason(m, j), hints: hints.slice(0, 2) };
+  const j = judge(m, text), hold = vetoed(text);
+  if (!hold && j.answer && j.score >= threshold) return { act: 'answer', card: j.answer.card, slot: j.answer.slot.slice(2), score: j.score };
+  const out = { act: 'handoff', score: hold ? 0 : j.score, open: j.open, reason: reason(m, j), hints: [] };
+  if (hold || j.ws.length > L) return out;
+  const parts = String(text).split(CLAUSE).filter((p) => p && !POLITE.test(p));
+  const found = parts.length > 1 ? parts.map((p) => { const k = judge(m, p); return k.answer && k.score >= threshold && { card: k.answer.card, slot: k.answer.slot.slice(2) }; }) : [];
+  if (found.length && found.every((h) => h && !h.card.startsWith('plan_'))) out.hints = found.filter((h, i) => found.findIndex((x) => x.card === h.card && x.slot === h.slot) === i).slice(0, 2);
+  return out;
 }
 
 /** What is wrong with a router file, or null: every tensor present and the size its shape says. */

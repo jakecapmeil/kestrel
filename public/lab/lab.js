@@ -469,7 +469,7 @@ async function viewModel(id, tab = 'card') {
     $('tryAdd').onclick = () => { if (n < 5) $('tryPrs').insertAdjacentHTML('beforeend', prRow(n++).s); };
     $('tryForm').onsubmit = (e) => {
       e.preventDefault();
-      const prs = [...$('tryPrs').querySelectorAll('.lab-prs')].map((row) => ({ event: row.querySelector('select').value, time: row.querySelector('input').value.trim() })).filter((p) => p.time);
+      const prs = [...$('tryPrs').querySelectorAll('.lab-prs')].map((row) => ({ event: row.querySelector('select').value, time: row.querySelector('input').value.trim(), date: row.querySelector('input[type=date]')?.value || undefined })).filter((p) => p.time);
       attempt(async () => {
         const out = await api('/api/lab/try', { method: 'POST', body: JSON.stringify({ model: m.id, event: $('tryEvent').value, sex: $('trySex').value, prs }) });
         const ev = (L.cfg.labEvents || []).find((x) => x.key === out.event);
@@ -488,7 +488,8 @@ function curveView(c) {
   const lo = Math.min(...pts.map((p) => p[2])), hi = Math.max(...pts.map((p) => p[3])), x0 = pts[0][0], x1 = pts.at(-1)[0];
   const x = (v) => L0 + ((v - x0) / (x1 - x0)) * (W - L0 - R), y = (v) => T + ((v - lo) / (hi - lo)) * (H - T - B);
   const path = (k) => pts.map((p) => `${x(p[0]).toFixed(1)},${y(p[k]).toFixed(1)}`);
-  const step = hi - lo > 150 ? 60 : 30, ticks = [];
+  if (!(lo > 60 && hi < 7200)) return ''; // not a running pace: no chart
+  const step = [30, 60, 120, 300, 600, 1200].find((x) => (hi - lo) / x <= 6) || 1800, ticks = [];
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
   const names = { 400: '400', 800: '800', 1609.344: 'mile', 3200: '3200', 5000: '5K', 10000: '10K', 21097.5: 'half' };
   const pm = (v, sd, digits, unit) => `${v.toFixed(digits)} ± ${sd.toFixed(digits)} ${unit}`;
@@ -542,7 +543,7 @@ function pushDialog(m) {
 function prRow(i) {
   const evs = (L.cfg.labEvents || []);
   return html`<div class="lab-prs"><div><label class="k-label" for="tp${i}">Result</label><select class="k-input" id="tp${i}">${evs.map((e) => html`<option value="${e.key}" ${e.key === '1600' ? raw('selected') : ''}>${e.label}</option>`)}</select></div>
-    <div><label class="k-label" for="tt${i}">Time</label><input class="k-input" id="tt${i}" placeholder="5:05.3" inputmode="decimal"></div><span></span></div>`;
+    <div><label class="k-label" for="tt${i}">Time</label><input class="k-input" id="tt${i}" placeholder="5:05.3" inputmode="decimal"></div><div><label class="k-label" for="td${i}">Date (optional)</label><input class="k-input" id="td${i}" type="date" max="${new Date().toISOString().slice(0, 10)}"></div></div>`;
 }
 
 // ---------- publish
@@ -853,6 +854,9 @@ async function viewPurposes() {
   };
   const row = ([key, p]) => {
     if (key === 'course') return courseSection(p);
+    if (key === 'route') {
+      return html`<div class="lab-purpose"><div><h3>${p.label}</h3><p class="k-small"><a href="#/m/kestrel%2Fwindhover"><b>Windhover</b></a>, a small model built into Kestrel. It runs only if you turn on Instant answers above your chat with the coach, and there is no other model to pick yet.</p></div></div>`;
+    }
     if (p.model === false) {
       return html`<div class="lab-purpose"><div><h3>${p.label}</h3><p class="k-small">Powered by a provider, not a weights file: the free Kestrel model, your own key (OpenAI, Anthropic, Gemini, OpenRouter, Groq) or a model on your own computer. The plan rules and safety checks are the same whatever you choose.</p></div><a class="k-btn small" href="/?ai=add">Choose a model</a></div>`;
     }

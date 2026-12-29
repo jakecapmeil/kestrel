@@ -1449,6 +1449,7 @@
   .new-prs{background:var(--int-1-bg);color:var(--int-1-ink);border-radius:var(--r-control);padding:var(--sp-2) var(--sp-3);font-size:var(--fs-subhead);margin-bottom:var(--sp-3);}
   .stat .sub{display:block;font-size:var(--fs-caption2);color:var(--ink-soft);margin-top:2px;font-weight:600;}
   .fit-hero .stat b{font-size:var(--fs-title2);}
+  .fit-hero[hidden]{display:none;}
   .fit-table{display:flex;flex-direction:column;}
   .fit-row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr) 22px;gap:var(--sp-2);align-items:center;padding:var(--sp-2) 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums;}
   .fit-row:first-child{border-top:none;}
@@ -2193,7 +2194,7 @@
           <div class="new-prs" id="fitNewPrs" style="display:none;"></div>
           <div class="fit-hero" id="fitHero"></div>
           <div class="fit-table" id="fitTable"></div>
-          <div class="fit-hero u-mt2" id="fitCurve"></div>
+          <div class="fit-hero u-mt2" id="fitCurve" hidden></div>
           <div class="fit-trend" id="fitTrend"></div>
           <div class="hint u-mt2" id="predNote"></div>
         </section>
@@ -4531,8 +4532,7 @@ const ASK_SUGGESTIONS = ['How was my week?', 'What should I run tomorrow?', 'My 
 // 12 turns go to the server so Kestrel AI remembers what it just asked.
 let kaiChat = { personId: null, id: null, turns: [] };
 const newChatId = ()=> 'c_' + (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
-async function saveKaiChat(){
-  const c = kaiChat;
+async function saveKaiChat(c = kaiChat){
   if(!c.id || !c.turns.some(t=> t.role === 'user')) return;
   try{ await fetch('/api/chats/' + c.id, { method:'PUT', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ turns: c.turns }) }); }catch(e){}
   if(!$('kaiHist').hidden) renderKaiHistory();
@@ -4666,36 +4666,44 @@ function kaiCard(c, alone){
 async function askCoachNow(skipQuick){
   const q = $('askInput').value.trim();
   if(!q || !isRealPerson() || $('askBtn').disabled) return;
-  const personId = activePersonId;
+  // The runner can open another chat while this one waits: the answer is kept with the chat it belongs to and drawn only if that chat is open.
+  const personId = activePersonId, chat = kaiChat, here = ()=> kaiChat === chat && personId === activePersonId;
   $('askInput').value = '';
-  kaiChat.turns.push({ role: 'user', text: q });
+  chat.turns.push({ role: 'user', text: q });
   kaiBubble('user', escapeHtml(q));
   const typing = kaiBubble('kai typing', 'Kestrel AI is thinking…');
   $('askBtn').disabled = true; $('askStatus').textContent = '';
   // A plain lookup gets its card straight away; otherwise any card that helps shows while the coach writes.
-  const quick = skipQuick ? null : await window.kestrelQuick?.(kaiChat.turns.slice(-3));
+  const quick = skipQuick ? null : await window.kestrelQuick?.(chat.turns.slice(-7));
   if(personId !== activePersonId){ $('askBtn').disabled = false; typing.remove(); return; }
   if(quick?.card){
     $('askBtn').disabled = false; typing.remove();
-    kaiChat.turns.push({ role: 'kai', text: quick.card.answer, model: 'Instant answer' });
+    const turn = { role: 'kai', text: quick.card.text, model: 'Instant answer' };
+    chat.turns.push(turn);
+    saveKaiChat(chat);
+    if(!here()) return;
     const el = kaiBubble('kai', kaiCard(quick.card, true));
-    el.querySelector('[data-coach]').onclick = ()=>{ if($('askBtn').disabled) return; kaiChat.turns.splice(kaiChat.turns.length - 2, 2); el.previousElementSibling?.remove(); el.remove(); $('askInput').value = q; askCoachNow(true); };
-    saveKaiChat();
+    // Ask the same thing again, without this card and its question; anything said since stays.
+    el.querySelector('[data-coach]').onclick = ()=>{
+      const i = chat.turns.indexOf(turn);
+      if($('askBtn').disabled || !here() || i < 1) return;
+      chat.turns.splice(i - 1, 2); el.previousElementSibling?.remove(); el.remove(); $('askInput').value = q; askCoachNow(true);
+    };
     return;
   }
-  (quick?.hints || []).forEach(c=> $('kaiThread').insertBefore(kaiBubble('kai', kaiCard(c)), typing));
-  const res = await window.kestrelAsk(kaiChat.turns.slice(-12));
+  if(here() && typing.parentNode) (quick?.hints || []).forEach(c=> $('kaiThread').insertBefore(kaiBubble('kai', kaiCard(c)), typing));
+  const res = await window.kestrelAsk(chat.turns.slice(-12));
   $('askBtn').disabled = false;
   typing.remove();
   if(personId !== activePersonId) return;
   if(!res?.answer){
-    kaiChat.turns.pop();
-    kaiBubble('kai', escapeHtml(res?.error || 'Couldn’t reach Kestrel. Check your connection.'));
+    chat.turns.pop();
+    if(here()) kaiBubble('kai', escapeHtml(res?.error || 'Couldn’t reach Kestrel. Check your connection.'));
     return;
   }
-  kaiChat.turns.push({ role: 'kai', text: res.answer, model: window.kestrelChatModel?.() || '' });
-  kaiBubble('kai', miniMarkdown(res.answer), res.saved, res.refused);
-  saveKaiChat();
+  chat.turns.push({ role: 'kai', text: res.answer, model: window.kestrelChatModel?.() || '' });
+  if(here()) kaiBubble('kai', miniMarkdown(res.answer), res.saved, res.refused);
+  saveKaiChat(chat);
   // Anything Kestrel AI saved or changed shows up everywhere right away.
   if(res.saved?.length){
     kaiData = null; fitnessData = null;
@@ -6338,6 +6346,7 @@ async function renderFitness(refresh){
   drawFitTable();
   // Only with a speed-curve model picked in Kestrel Lab: the numbers of the curve behind the times above.
   const c = f.curve, perMi = (ms)=> { const x = Math.round(1609.344 / ms); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+  $('fitCurve').hidden = !c;
   $('fitCurve').innerHTML = c ? tileSub(c.score, 'speed score of 100', `${c.score_range[0]}–${c.score_range[1]}`) + tileSub(`${perMi(c.cs)}/mi`, 'critical speed', `${perMi(c.cs + 1.28 * c.cs_sd)}–${perMi(c.cs - 1.28 * c.cs_sd)}`) + tileSub(`${c.vmax.toFixed(1)} m/s`, 'top speed', `± ${(1.28 * c.vmax_sd).toFixed(1)}`) : '';
   const hist = (data.history || []).filter(h=>h.vo2r).map(h=>({ v: h.vo2r, d: h.date }));
   const trend = f.trend ? `5K estimate ${f.trend.five_k_sec_change <= 0 ? 'down' : 'up'} ${Math.abs(f.trend.five_k_sec_change)}s since ${new Date(f.trend.since + 'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'})}.` : '';

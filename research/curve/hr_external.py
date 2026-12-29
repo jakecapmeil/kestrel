@@ -7,9 +7,9 @@ import numpy as np, openpyxl, torch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from curve import fit, log_time
 from hr_factor import top
-from train_nrcd import CurveModel
+from train_nrcd import CurveModel, restore
 warnings.filterwarnings('ignore'); D = sys.argv[1]; tag = sys.argv[2] if len(sys.argv) > 2 else 'v3_omni4_enc'
-j = json.load(open(f'{D}/runs/hr_factor.json')); par = (np.array(j['mean']), np.array(j['cov']), j['noise2']); m = CurveModel('omni4', True); m.load_state_dict(torch.load(f'{D}/runs/{tag}.pt'))
+j = json.load(open(f'{D}/runs/hr_factor.json')); par = (np.array(j['mean']), np.array(j['cov']), j['noise2']); m = restore(CurveModel('omni4', True), f'{D}/runs/{tag}.pt')
 R = [r for r in list(openpyxl.load_workbook(f'{D}/fivek/f.xlsx', read_only=True).worksheets[0].iter_rows(values_only=True))[2:] if isinstance(r[0], (int, float)) and isinstance(r[10], (int, float))]
 age, hm, sec, v1, v2, h1, h2 = (np.array([float(r[i]) for r in R]) for i in (1, 4, 10, 25, 28, 33, 35)); V = np.c_[v1, v2] / 3.6; H = np.c_[h1, h2]
 

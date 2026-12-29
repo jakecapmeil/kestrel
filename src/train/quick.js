@@ -1,18 +1,26 @@
 // Instant answers: Windhover (windhover.js) reads one chat message and either shows a card with the runner's own numbers
 // (cards.js) or hands the message to the coach. Off unless the runner turns it on. The message is not stored or logged.
 import WINDHOVER from '../../models/windhover.json' with { type: 'json' };
-import { loadRouter, route } from './windhover.js';
+import { loadRouter, route, vetoed } from './windhover.js';
 import { buildCard } from './cards.js';
 
 let router = null;
 
-/** What the router says about one message, before any of the runner's data is read. */
+// A whole question of its own ("what's my 5K estimate"), not a bare "friday" or "the 5k one".
+const ASKS = /\b(?:what|whats|wats|when|whens|how|hows|where|wheres|who|show|tell|give|remind|pull up)\b/i;
+
+const REPLY = /\b(?:what|how) (?:about|if)\b/i;
+
+/** What the router says about one message, before any of the runner's data is read. history: the turns before it, oldest first. */
 export function quickRoute(text, history = []) {
-  // A reply to something the coach asked ("which race?" "5k") means what that question makes it mean: the coach's to read.
-  const last = [...history].reverse().find((t) => t?.role === 'kai');
-  if (last && /\?["')\s]*$/.test(String(last.text || ''))) return { act: 'handoff', hints: [] };
+  // After a question from the coach ("which race?"), a short reply means what that question makes it mean: the coach's to read.
+  const last = history.findLast((t) => t?.role === 'kai'), plain = String(text).replace(/['’]/g, '');
+  if (last && String(last.text || '').includes('?') && (!ASKS.test(plain) || REPLY.test(plain) || plain.trim().split(/\s+/).length < 3)) return { act: 'handoff', hints: [] };
   router ??= loadRouter(WINDHOVER);
-  return route(router, text);
+  const r = route(router, text);
+  // Pain or illness a moment ago: a planned run or a pace to run at would read as a go-ahead. That is the coach's question.
+  if (r.act === 'answer' && ['plan_day', 'plan_week', 'pace_zone', 'all_zones'].includes(r.card) && history.some((t) => vetoed(t?.text || ''))) return { act: 'handoff', hints: [] };
+  return r;
 }
 
 /** { card } when it answers the message, otherwise { hints }: cards to show while the coach writes. ctx is the coach's own context. */
