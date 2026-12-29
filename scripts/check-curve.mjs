@@ -2,7 +2,7 @@
 // runners), every curve behaves like a runner, and a damaged model file is refused.   node scripts/check-curve.mjs
 import { readFileSync } from 'node:fs';
 import { fitCurve, loadCurve, speedScore, curveProblem } from '../src/curve.js';
-import { validateModel, ModelError } from '../src/models.js';
+import { validateModel, marathonAny, ModelError } from '../src/models.js';
 
 let failed = 0, n = 0;
 const ok = (cond, msg) => { n++; if (!cond) { failed++; if (failed < 15) console.error('FAIL', msg); } };
@@ -51,7 +51,7 @@ for (const [file, bad] of [[race, [{ mu: [] }, { cov: [[1]] }, { enc: {} }, { s:
 // 6. A training row without a date is dropped, not counted as a day.
 {
   const log = Array.from({ length: 80 }, (_, i) => ({ date: new Date(Date.UTC(2026, 11, 28 - i)).toISOString().slice(0, 10), miles: i % 7 ? 5 : 12, minutes: (i % 7 ? 5 : 12) * 8.5 }));
-  const a = marathonAny(mara, log, '2026-12-29', 'm').sec; for (const date of ['', undefined, 'soon']) near(marathonAny(mara, [...log, { date, miles: 5, minutes: 40 }], '2026-12-29', 'm').sec, a, 1e-9, `a row dated ${date}`);
+  const a = marathonAny(mara, log, '2026-12-29', 'm').sec; for (const date of ['', undefined, 'soon']) ok(marathonAny(mara, [...log, { date, miles: 5, minutes: 40 }], '2026-12-29', 'm').sec === a, `a row dated ${date} changed the marathon`);
 }
 console.log(failed ? `${failed} of ${n} FAILED` : `ok: ${n} curve checks hold`);
 process.exit(failed ? 1 : 0);

@@ -1,8 +1,9 @@
-// What the app's own rules (quickRoute in src/train/quick.js) cost on top of the tested router, on the open message sets only.
+// What the app's own rules (src/train/lookup.js) cost on top of the tested router, on the open message sets only.
 //   node --no-warnings research/windhover/gate.mjs <data dir> [--show]
 import { readFileSync } from 'node:fs';
 import { loadRouter, route } from '../../src/train/windhover.js';
-import { quickRoute, plainLookup } from '../../src/train/quick.js';
+import { quickRoute } from '../../src/train/quick.js';
+import { plainLookup } from '../../src/train/lookup.js';
 const D = process.argv[2], show = process.argv.includes('--show'), m = loadRouter(JSON.parse(readFileSync(new URL('../../models/windhover.json', import.meta.url))));
 for (const n of ['dev', 'cal2', 'cal3', 'rehearsal']) {
   const R = JSON.parse(readFileSync(`${D}/intent/blind/${n}.json`)), looks = R.filter((x) => x.answer), missing = {}, one = (f) => {
