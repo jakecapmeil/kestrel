@@ -27,12 +27,12 @@ def parse(t):
     return s
 def results(D):
     df = pd.read_csv(glob.glob(f'{D}/raw/*/joined.csv')[0], low_memory=False,
-                     usecols=['sport_name', 'event_name', 'start_date', 'athlete_id', 'gender', 'result_time', 'relay_split', 'temperature', 'dew_point', 'altitude'])
+                     usecols=['sport_name', 'event_name', 'start_date', 'athlete_id', 'gender_1', 'result_time', 'relay_split', 'temperature', 'dew_point', 'altitude'])
     df = df[df.relay_split.isna() & df.athlete_id.notna() & df.event_name.isin(METERS)]
     df['m'] = df.event_name.map(METERS); df['sec'] = df.result_time.map(parse); df['date'] = pd.to_datetime(df.start_date)
     df = df.dropna(subset=['sec', 'date']); v = df.m / df.sec; df = df[(v > 2.0) & (v < 10.5)]
     df['surf'] = df.sport_name.map({'Cross Country': 'xc', 'Outdoor Track': 'track', 'Indoor Track': 'indoor', 'Road Race': 'road'})
-    df['athlete_id'] = df.athlete_id.astype(int); df['male'] = (df.gender == 'M').astype(int)
+    df['athlete_id'] = df.athlete_id.astype(int); df['male'] = (df.gender_1 == 'M').astype(int)   # the runner's own sex. `gender` is the race entry's: blank for over half the rows
     df = df.sort_values(['athlete_id', 'date', 'event_name', 'sec']).drop_duplicates(['athlete_id', 'date', 'event_name'], keep='first')
     return df
 

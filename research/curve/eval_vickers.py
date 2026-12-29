@@ -8,13 +8,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.insert(
 from common import boot_paired, ci, lite_feats, lite_pred, load_model, vdotOf, vdot_time
 from train_nrcd import CurveModel, batch, mae, predict, restore
 EV = {'k5': 5000., 'm5': 8046.7, 'k10': 10000., 'm10': 16093.4, 'mh': 21097.5, 'mf': 42195.}
+FAST = 755 / 5000        # seconds a metre: 12:35 for 5 km
 
 
 def rows(D, half):
     d = pd.read_excel(f'{D}/vickers/v.xlsx'); d = d[d.id % 2 == (1 if half == 'design' else 0)]; H, T = [], []
     for r in d.itertuples():
         g = [(m, float(getattr(r, k + '_ti'))) for k, m in EV.items() if getattr(r, k + '_ti') == getattr(r, k + '_ti')]
-        g = [(m, s) for m, s in g if 2.4 < s / m * 10 < 9]                       # 4:00 to 14:30 a km... anything else is a typing slip
+        g = [(m, s) for m, s in g if FAST < s / m < 0.9]                         # world record pace to 15:00 a km. Anything else is a typing slip
         for i, (m, s) in enumerate(g):
             h = g[:i] + g[i + 1:]
             if not h: continue

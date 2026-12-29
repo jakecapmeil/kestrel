@@ -1,1 +1,15 @@
+Race curve, first weights (v5_enc_s2), frozen before its sealed tests:
 ed5ab56c61f185aa5a3f2e34ab7399c1ee8816b1cbd1a1611ff45ed97b5bd56f  /Users/jakecapmeil/kestrel-lab-data/runs/v5_enc_s2.pt
+
+Refit (v6), written before any v6 score was read. A review found two faults in our own scripts:
+1. data_nrcd.py read the race entry's sex (blank for 58% of the training rows, and blank counted as a woman) and not the runner's own.
+   45% of the training rows had the wrong sex.
+2. eval_vickers.py dropped every survey time faster than 4:00 a km.
+Rules:
+- Same rows, same recipe: omni4 with the set encoder, 14 epochs, seeds 0 to 2, gate (1, 1), reach 3. Nothing is tuned again.
+- The seed with the lowest validation likelihood ships. v6 replaces v5 because its data is right, whether it scores better or worse.
+- Before the sealed sets: the made-up 5 km sweep (13 to 60 minutes, both sexes, every surface) and the order check, then sets A and B.
+- The survey's fast limit is the 5 km world record pace (12:35), set here and not from any score.
+- The frozen college test and the sealed survey half are then scored once each with v6. Both had been opened for v5, and the paper says so.
+- Trees that also see how old each result is (trees_nrcd.py) are fitted on the same rows, chosen on the same validation runners and scored
+  on the same sets. If they tie or beat the curve, the paper says that.
