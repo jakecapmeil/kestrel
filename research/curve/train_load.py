@@ -88,7 +88,7 @@ if __name__ == '__main__':
         sch = torch.optim.lr_scheduler.OneCycleLR(opt, [g['lr'] for g in opt.param_groups], total_steps=a.epochs * n, pct_start=.15); fn = f'{a.data}/runs/load_{tag}.pt'
         for ep in range(a.epochs):
             pm = I[torch.randperm(len(I))]
-            for i in range(n): c = take(b, pm[i * bs:(i + 1) * bs]); mm, s, l, _ = m(c); L = emg_nll(c['y'] - mm, s, l).clamp(max=20).mean(); opt.zero_grad(); L.backward(); nn.utils.clip_grad_norm_(m.parameters(), 1.); opt.step(); sch.step()
+            for i in range(n): c = take(b, pm[i * bs:(i + 1) * bs]); mm, s, l, _ = m(c); L = emg_nll(c['y'] - mm, s, l).clamp(max=20).mean(); opt.zero_grad(); L.backward(); gn = nn.utils.clip_grad_norm_(m.parameters(), 1.); opt.step() if torch.isfinite(gn) else None; sch.step()     # a step that is not finite is skipped
             v = predict(m, b, V); q = v[:, 3].mean(); print(f'{tag} ep{ep} train {L.item():.3f} val nll {q:.4f} mae {mae(y[V], v[:, 0]):.3f} {time.time() - t0:.0f}s', flush=True)
             if q < best: best = q; torch.save(m.state_dict(), fn)
         m.load_state_dict(torch.load(fn)); P = predict(m, b, torch.tensor(np.where(te)[0])); r = {'mae': mae(y[te], P[:, 0]), 'nll': float(P[:, 3].mean()), 'cover80': float(100 * ((y[te] >= P[:, 1]) & (y[te] <= P[:, 2])).mean())}

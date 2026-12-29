@@ -63,14 +63,14 @@ footer{margin-top:clamp(48px,7vw,80px);background:#0d0d0f;color:#f5f2ea}footer>d
 <div class="eq">v(t) = CS + (D′/t)(1 − e<sup>−t(Vmax − CS)/D′</sup>) − E·L(t)</div>
 <p>Nobody races faster than they can, but many race slower. So each race is read as fitness plus a slowdown that is never negative. Switch on the bad day above: it barely moves the curve.</p>
 </div><div>
-<p>A small network ({{curve_weights}} weights in the whole model) reads all the results together and adjusts how much each one counts. It learned from college runners, and at first it read a 45-minute 5K as a bad day by a much faster runner. Now everything it says fades out as a runner gets further from the ones it learned from, and the plain curve answers alone.</p>
-<p>Because every time comes from one curve, a longer race is never predicted at a faster pace. Kestrel’s boosted trees do that somewhere for {{lite_order}}% of runners.</p>
+<p>A small network (7,096 weights in the whole model) reads all the results together and adjusts how much each one counts. It learned from college runners, and at first the model read a 45-minute 5K as a bad day by a much faster runner. Now the network fades out as a runner gets further from the ones it learned from, and the average runner can only pull so hard on anyone. A slow 5K is read as a slow 5K.</p>
+<p>Because every time comes from one curve, a longer race is never predicted at a faster pace. Kestrel’s boosted trees did that somewhere on 51% of the race days we tried.</p>
 </div></div></section>
-<section><h2>{{race_headline}}</h2>
+<section><h2>Better than the trees, and on runners it never saw</h2>
 <div class="two">
-<div><h3>College runners, frozen test</h3><p class="small">Average error in race time, {{final_n}} races, scored once</p><ul class="bars" data-b="final"></ul></div>
-<div><h3>Recreational runners</h3><p class="small">Average error, {{vick_n}} races from a survey. No model here was fitted on them</p><ul class="bars" data-b="vick"></ul></div>
-</div><p>{{race_note}}</p></section>
+<div><h3>College runners, frozen test</h3><p class="small">Average error in race time, 2,594 races, scored once</p><ul class="bars" data-b="final"></ul></div>
+<div><h3>Recreational runners</h3><p class="small">Average error, 2,190 races from a survey. No model here was fitted on them</p><ul class="bars" data-b="vick"></ul></div>
+</div><p>College runners: 4.11% against 4.39% for our trees, a gap of 0.27 points (95% interval 0.12 to 0.45). With one earlier race the two are level. With six or more the curve is ahead by 0.42. Recreational runners: 0.62 points better than Riegel (0.41 to 0.83). There the curve does the work and the network adds little. It still runs fast at the marathon, where races of 5 to 21 km say too little.</p></section>
 <section><h2>{{m_headline}}</h2>
 <div class="two"><div><h3>Marathon from training logs alone</h3><p class="small">Average error, 2,127 held-out marathons, three seeds</p><ul class="bars" data-b="mara"></ul></div>
 <div><p>13,620 people in the open data have both a dated marathon and the training before it. Only 490 have two. That is why the model is a Bayesian curve with small networks adding terms to it, and not one large network.</p><p>{{m_note}}</p></div></div></section>

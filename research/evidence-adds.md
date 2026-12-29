@@ -13,7 +13,7 @@ Kestrel is a free, open-source running coach. A large language model writes the 
 |---|---|
 | Race times, college runners never seen in training | 4.11% error, against 4.39% for Kestrel's gradient-boosted trees, 5.76% for Riegel and 5.55% for VDOT |
 | A longer race predicted at a faster pace somewhere | Never, against 51% of race days for the trees |
-| Races of recreational runners, a group it was never fitted on | 5.92% error, against 6.57% for Riegel and 7.05% for the trees |
+| Races of recreational runners, a group it was never fitted on | 5.95% error, against 6.57% for Riegel and 7.05% for the trees |
 | Marathon time from training alone, 2,127 held-out marathons | {{m_load}}% error with weekly load, {{m_set}}% without it. Boosted trees given the same inputs: {{m_treespp}}% |
 | Fitness from the heart rate of easy runs | Failed its test on 20 outside runners. Not shipped |
 | Plain lookups answered without the large model | {{w_cov}}% of them, with {{w_wrong}} wrong of {{w_answered}} answered |
@@ -51,7 +51,9 @@ A plain hierarchical model treats every result on a surface alike. A small set e
 
 > gate(u) = exp(−½ · max(0, u − 1)²)
 
-Near the average the network has its full say. Far from it the plain curve answers alone. The estimate now rises with the result all the way from 13:00 to 60:00, and the check that runs with the app's tests holds it to that.
+Near the average the network has its full say. Far from it the plain curve answers alone.
+
+**The average runner lets go.** A second fault was in the fit itself. A slow race's pull on the curve is capped (at 1/τ, with τ the usual slowdown on that surface), but the pull of a Gaussian prior keeps growing with distance. So there is a point, 3.5 prior spreads out on the road, past which every slower 5 km is explained as a worse day by the same runner. For us that point was 41 minutes: a 57:00 5 km was still read as a 36:30 runner. We cap the prior's pull too, at 3 spreads (a Huber prior), below the 3.5 where a slow race stops counting. A 45:00 5 km now reads as about 45:00, and the estimate rises with the result all the way from 13:00 to 60:00. The check that runs with the app's tests holds it to that, and it was this check that found the fault, after the sealed tests in 2.4 and 2.5 had been opened. The weights did not change. The scores with and without the cap are both given there.
 
 Everything is trained end to end by gradient descent through the fit, on how well a runner's earlier races predict the next one.
 
@@ -82,7 +84,7 @@ These runs came before the overlap above was found, and differ by at most a few 
 | Curve minus Lite, 95% interval | −0.22 to −0.09 | −0.26 to −0.11 | −0.45 to −0.12 |
 | Races inside the 80% range | 81.7% | 82.2% | 78.6% |
 
-The frozen test set (2,594 races, 674 runners) was opened once, after the weights were fixed. The curve beat the trees there by 0.27 points and Riegel by 1.65.
+The frozen test set (2,594 races, 674 runners) was opened once, after the weights were fixed. The curve beat the trees there by 0.27 points and Riegel by 1.65. The cap on the prior came later and changes none of these figures.
 
 The gain depends on how much the runner has raced. With one earlier result the curve is no better than the trees. With six or more it is 0.42 points better on set B and again on the frozen test. The same goes for distance: where the runner has raced the distance before, the curve is ahead, and where the nearest result is more than twice as long or short the two are level.
 
@@ -94,13 +96,14 @@ College runners are fast and young. Vickers and Vertosick [21] surveyed 2,303 re
 
 | Error on the sealed half (2,190 races, 930 runners) | All | 5 km under 20 min | 20 to 25 | 25 to 30 | Over 30 | Marathon |
 |---|---|---|---|---|---|---|
-| Kestrel Curve | 5.92% | 4.78% | 4.71% | 6.64% | 9.47% | 7.93% |
-| The same without its network | 5.98% | 4.48% | 5.08% | 6.25% | 9.62% | 6.09% |
+| Kestrel Curve, as first scored | 5.92% | 4.78% | 4.71% | 6.64% | 9.47% | 7.93% |
+| Kestrel Curve with the cap, as shipped | 5.95% | 4.78% | 4.71% | 6.64% | 9.74% | 8.00% |
+| The same without its network | 6.03% | 4.48% | 5.08% | 6.25% | 9.99% | 6.14% |
 | Riegel, nearest result | 6.57% | 4.96% | 5.43% | 6.72% | 11.48% | 7.78% |
 | Daniels VDOT, nearest result | 6.73% | 4.95% | 5.56% | 6.95% | 11.70% | 8.03% |
 | KestrelPredict-Lite | 7.05% | 6.10% | 6.36% | 7.01% | 10.29% | 9.28% |
 
-The curve is 0.65 points better than Riegel (95% interval 0.43 to 0.89) and 1.13 better than the trees (0.88 to 1.35), and its 80% range held 83.5% of the times. The credit goes to the curve and not to the network, which adds 0.07 points here (−0.07 to 0.20, so possibly nothing) and does harm at the marathon, 7.93% against 6.09%. College results say little about 42 km. The curve also runs a little fast for this group, by 2.8% on average and 6.6% at the marathon. That is the gap section 3 tries to fill.
+The shipped curve is 0.62 points better than Riegel (95% interval 0.41 to 0.83) and 1.09 better than the trees (0.88 to 1.30), and its 80% range held 83.3% of the times. The credit goes to the curve and not to the network, which adds 0.08 points here (−0.06 to 0.21, so possibly nothing) and does harm at the marathon, 8.00% against 6.14%. College results say little about 42 km. The curve also runs a little fast for this group, by 2.6% on average and 6.6% at the marathon. That is the gap section 3 tries to fill.
 
 ## 3. Adding training
 
@@ -148,17 +151,19 @@ Clock and race times are all read as the same word. Which time it is never decid
 
 ### 5.2 Training and test messages
 
-The messages for training were written for this model: templates of real lookups, the harmless talk people put around them, and near misses that share every noun with a lookup but need the coach ("is my 5K estimate any good for a sophomore", "swap my easy run for the bike"). Another 24,000 or so are human questions about other things from three open sets [7, 8, 9], all of them hand-offs.
+The messages for training were written for this model. Some are templates: real lookups, the harmless talk people put around them, and near misses that share every noun with a lookup but need the coach ("is my 5K estimate any good for a sophomore", "swap my easy run for the bike"). About 7,000 are whole messages by language-model writers, in many voices, and another 2,900 are single lines that runners say around a question, harmless or not ("the twins are finally asleep", "my knee has been talking to me"). Another 24,000 or so are human questions about other things from three open sets [7, 8, 9], all of them hand-offs.
 
-Test messages were written separately, by language-model writers told to be different kinds of runners, and labelled twice by labellers who did not see each other's answers. Nobody tuning the model read the test messages. **No message from a real Kestrel user was used anywhere**, because many are minors and chat text is private. That also means the numbers below are for simulated messages.
+Test messages were written separately, by language-model writers told to be different kinds of runners, and labelled again by a different model that did not see the writer's answers. A message counts as a lookup only if both name the same card. Nobody tuning the model read the sealed messages, and a training message whose text also appears in any test set is dropped. **No message from a real Kestrel user was used anywhere**, because many are minors and chat text is private. That also means the numbers below are for simulated messages.
 
 ### 5.3 The threshold
 
-A wrong answer is a card shown for a message that needed the coach, or a card that does not hold what was asked. The threshold starts where the development messages show 1% wrong. It is then lowered step by step while a calibration set, written for this and used once, still shows at 95% confidence that at most 3% of answers are wrong (fixed-sequence testing with an exact binomial bound, as in [10]). A model that fails the first step gets no threshold and is not tested.
+A wrong answer is a card shown for a message that needed the coach, or a card that does not hold what was asked. The threshold starts where an open rehearsal set, written the same way as the sealed ones and never trained on, shows 1% wrong with at least 250 messages answered. It is then lowered step by step while a calibration set, written for this and used once, still shows at 95% confidence that at most {{w_risk}}% of answers are wrong (fixed-sequence testing with an exact binomial bound, as in [10]). A model that fails the first step gets no threshold and is not tested.
 
 ### 5.4 Words that always reach the coach
 
-The guarantee needs the model to have learned that a word matters. For pain, illness, food, weight and distress we do not leave that to learning: a short list of words sends the message to the coach whatever the score, in the tests below and in the app. 
+The guarantee needs the model to have learned that a word matters. For pain, illness, food, weight and distress we do not leave that to learning: a short list of words sends the message to the coach whatever the score, in the tests below and in the app.
+
+A second list holds phrases that ask for an opinion, a change or something no card has: "should I", "is it worth", "heart rate", "sign me up", "next week". In the open and training messages they appear in 453 hand-offs and in 3 lookups. A phrase model has to learn such a phrase again beside every noun. A rule needs one line.
 
 ### 5.5 Results
 
