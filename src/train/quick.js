@@ -1,5 +1,6 @@
-// Instant answers: Windhover (windhover.js) reads one chat message and either shows a card with the runner's own numbers
-// (cards.js) or hands the message to the coach. Off unless the runner turns it on. The message is not stored or logged.
+// Quick cards: Windhover (windhover.js) reads one chat message and picks a card with the runner's own numbers (cards.js), or
+// none. Off unless the runner turns it on. The message is not stored or logged. The card stands beside the coach's answer. Only a
+// router whose weights file says `certified: true` may answer in the coach's place, and Windhover v1 did not pass that test.
 import WINDHOVER from '../../models/windhover.json' with { type: 'json' };
 import { loadRouter, route, vetoed } from './windhover.js';
 import { buildCard } from './cards.js';
@@ -20,6 +21,8 @@ export function quickRoute(text, history = []) {
   const r = route(router, text);
   // Pain or illness a moment ago: a planned run or a pace to run at would read as a go-ahead. That is the coach's question.
   if (r.act === 'answer' && ['plan_day', 'plan_week', 'pace_zone', 'all_zones'].includes(r.card) && history.some((t) => vetoed(t?.text || ''))) return { act: 'handoff', hints: [] };
+  // Not certified: the coach answers every message, and the card shows beside that. The plan is never a hint.
+  if (r.act === 'answer' && !router.certified) return { act: 'handoff', score: r.score, hints: r.card.startsWith('plan_') ? [] : [{ card: r.card, slot: r.slot }] };
   return r;
 }
 

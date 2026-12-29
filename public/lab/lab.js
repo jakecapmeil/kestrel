@@ -164,7 +164,7 @@ async function viewLab() {
       <dl class="lab-kv">
         <dt>Speed-curve</dt><dd>One curve of speed against time for each runner, fitted to all their results. A longer race never comes out at a faster pace.</dd>
         <dt>Load-curve</dt><dd>The same curve for the marathon, from training days and 26 weeks of load.</dd>
-        <dt>Router</dt><dd>Sorts chat questions: an instant card, or the coach. Each phrase can only rule answers out.</dd>
+        <dt>Router</dt><dd>Sorts chat questions: a card with your numbers, or the coach alone. Each phrase can only rule answers out.</dd>
         <dt>Riegel</dt><dd>Exponent-based race time predictor from your nearest PR. Race and short events.</dd>
         <dt>Lite-trees</dt><dd>Gradient-boosted trees over 21 KestrelPredict-Lite features. The one to fine-tune for race predictions.</dd>
         <dt>Short-pairs</dt><dd>Log-log lines between event pairs, for sprints and steeplechase (100-1000 m).</dd>
@@ -328,7 +328,7 @@ async function viewModel(id, tab = 'card') {
           <div class="k-row"><button class="k-btn primary">Add version</button>${m.source_url ? html`<button type="button" class="k-btn" id="verPull">Update from source</button>` : ''}</div></form>` : ''}</section>`;
   } else if (tab === 'try') {
     body = isRoute
-      ? html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">Type something a runner might ask. The model either picks the card that answers it or sends it to the coach, and says which words decided it. Nothing you type is saved. To use it in your own chat, turn on Instant answers above the Kestrel AI chat.</p>
+      ? html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">Type something a runner might ask. The model either picks the card that answers it or sends it to the coach, and says which words decided it. Nothing you type is saved. To see these cards beside the coach’s answers, turn on Quick cards above the Kestrel AI chat.</p>
           <form id="routeForm">
             <label class="k-label" for="routeText">Message</label><input class="k-input" id="routeText" maxlength="300" placeholder="what's my 5k pr" required>
             <div class="k-row" style="flex-wrap:wrap">${['what’s my 5k estimate', 'what do i have tomorrow', 'my shin hurts, whats my easy pace', 'should i run tomorrow'].map((t) => html`<button type="button" class="k-btn small" data-route>${t}</button>`)}</div>
@@ -855,7 +855,7 @@ async function viewPurposes() {
   const row = ([key, p]) => {
     if (key === 'course') return courseSection(p);
     if (key === 'route') {
-      return html`<div class="lab-purpose"><div><h3>${p.label}</h3><p class="k-small"><a href="#/m/kestrel%2Fwindhover"><b>Windhover</b></a>, a small model built into Kestrel. It runs only if you turn on Instant answers above your chat with the coach, and there is no other model to pick yet.</p></div></div>`;
+      return html`<div class="lab-purpose"><div><h3>${p.label}</h3><p class="k-small"><a href="#/m/kestrel%2Fwindhover"><b>Windhover</b></a>, a small model built into Kestrel. It runs only if you turn on Quick cards above your chat with the coach, and there is no other model to pick yet.</p></div></div>`;
     }
     if (p.model === false) {
       return html`<div class="lab-purpose"><div><h3>${p.label}</h3><p class="k-small">Powered by a provider, not a weights file: the free Kestrel model, your own key (OpenAI, Anthropic, Gemini, OpenRouter, Groq) or a model on your own computer. The plan rules and safety checks are the same whatever you choose.</p></div><a class="k-btn small" href="/?ai=add">Choose a model</a></div>`;

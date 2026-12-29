@@ -1,5 +1,5 @@
-// Windhover, the small model in front of the coach. It answers plain lookups ("what's my 5K estimate") with a card built
-// from the runner's own numbers and hands everything else to the coach. Trained in research/windhover, 8-bit weights, no
+// Windhover, the small model in front of the coach. It finds plain lookups ("what's my 5K estimate") that a card built from
+// the runner's own numbers holds the answer to, and hands everything else to the coach. Trained in research/windhover, 8-bit weights, no
 // network call. Every phrase of one to four words can only rule answers out, so words added around a
 // message can never bring a ruled-out answer back: a pain word, another runner's name or a second request hands it off.
 const L = 40, NF = 16, NG = 4;
@@ -46,7 +46,7 @@ export function loadRouter(file) {
   const cards = w.cards, slots = w.slots, whole = w.whole;
   const answers = w.answers.map(([c, s]) => ({ card: cards[c], slot: s < 0 ? '' : slots[s], c, s }));
   const up = answers.map((a) => (a.slot && whole[a.card] ? answers.findIndex((b) => b.card === whole[a.card]) : -1));
-  return { T, B: w.buckets, d: w.dim, h: w.hidden, cards, slots, answers, up, threshold: w.threshold, name: file.name };
+  return { T, B: w.buckets, d: w.dim, h: w.hidden, cards, slots, answers, up, threshold: w.threshold, certified: w.certified === true, name: file.name };
 }
 
 /** Evidence against each answer: a total, and the share each phrase added. */
@@ -139,6 +139,7 @@ export function routerProblem(w) {
   if (!Array.isArray(w.answers) || !w.answers.length || w.answers.length > 1000 || !w.answers.every((a) => Array.isArray(a) && int(a[0], 0, w.cards.length - 1) && int(a[1], -1, w.slots.length - 1))) return 'weights.answers: pairs of a card and a slot (-1 for none)';
   if (!w.whole || typeof w.whole !== 'object') return 'weights.whole is required';
   if (!(w.threshold > 0 && w.threshold < 1)) return 'weights.threshold must be between 0 and 1';
+  if (w.certified !== undefined && typeof w.certified !== 'boolean') return 'weights.certified must be true or false';
   const C = w.cards.length, S = w.slots.length, size = { emb: (w.buckets + 1) * w.dim, b: NG * w.hidden, card: w.hidden * C, slot: w.hidden * S, cb: NG * C, sb: NG * S };
   for (let g = 1; g <= NG; g++) size[`A${g}`] = g * w.dim * w.hidden;
   for (const [k, n] of Object.entries(size)) {

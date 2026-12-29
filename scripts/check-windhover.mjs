@@ -34,6 +34,11 @@ for (const text of cases.handoff) { const r = route(m, text); ok(r.act === 'hand
 
 // 4. Hints never show the plan, and a reply to the coach's own question is the coach's to read.
 for (const text of cases.handoff) ok(route(m, text).hints.every((h) => !h.card.startsWith('plan_')), `plan hint on ${JSON.stringify(text)}`);
+// Not certified to answer alone: the app never lets a card replace the coach, and never puts the plan beside it.
+if (!file.weights.certified) for (const [text, card] of cases.answer) {
+  const r = quickRoute(text);
+  ok(r.act === 'handoff' && r.hints.length === (card.startsWith('plan_') ? 0 : 1) && !quickCards(r, {}).card, `an uncertified router answered alone: ${JSON.stringify(text)}`);
+}
 ok(quickRoute('5k', [{ role: 'kai', text: 'Which race do you want an estimate for?' }]).act === 'handoff', 'a reply to a question was answered by a card');
 
 // 5. Cards: numbers come from the context only, missing data builds nothing, hidden tools and unwell runners get no card.

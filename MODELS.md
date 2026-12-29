@@ -118,10 +118,10 @@ Limits: as above, with `b` up to 1, `t` up to 50 and `age` up to 3.
 
 ### `router` (task `route`)
 
-Windhover, the small model that decides whether a message can be answered with a card (`src/train/windhover.js`). It is not something an athlete picks for predictions. It runs only for people who turn on **Instant answers**. The Lab can run it on any text.
+Windhover, the small model that decides whether a message can be answered with a card (`src/train/windhover.js`). It is not something an athlete picks for predictions. It runs only for people who turn on **Quick cards**, and the card then shows beside the coach's answer. The Lab can run it on any text.
 
 - `cards`, `slots`, `answers`: the cards, the values they can take, and the allowed pairs. `whole`: for a card about one value, the card that shows them all.
-- `buckets`, `dim`, `hidden`: sizes. `threshold`: the lowest score that shows a card.
+- `buckets`, `dim`, `hidden`: sizes. `threshold`: the lowest score that shows a card. `certified` (optional, `false` if left out): `true` only for a router that has passed a calibration test for answering in the coach's place.
 - `tensors`: 8-bit numbers in base64, with one scale per row.
 
 ### `llm` (task `coach`)

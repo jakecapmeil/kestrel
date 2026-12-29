@@ -7,14 +7,14 @@
 Kestrel is a free, open-source running coach. A large language model writes the coaching. This paper describes two small models that work around it, both built on one idea: **every piece of evidence adds its own term to a sum, and a missing piece adds nothing.**
 
 1. **The Kestrel Curve** gives each runner one speed-duration curve with four numbers (critical speed, top speed, D′ and an endurance fade), each with an error. Races, training runs and weekly load each add a term to the same fit. Every race time is read off that one curve.
-2. **Windhover** is a 0.29-million-weight model that sits in front of the coach. It answers plain lookups ("what's my 5K estimate") with a card of the runner's own numbers and hands everything else on. Each phrase in a message can only rule answers out, so nothing added to a message can bring a ruled-out answer back.
+2. **Windhover** is a 0.31-million-weight model that sits in front of the coach. It picks out plain lookups ("what's my 5K estimate") that a card of the runner's own numbers answers. Each phrase in a message can only rule answers out, so nothing added to a message can bring a ruled-out answer back. It did not pass our test for answering without the coach, so in the app its cards only appear beside the coach's answer.
 
 | Question | Result |
 |---|---|
 | Race times, college runners never seen in training | 4.11% error, against 4.39% for Kestrel's gradient-boosted trees, 5.76% for Riegel and 5.55% for VDOT |
 | A longer race predicted at a faster pace somewhere | Never, against 51% of race days for the trees |
 | Races of recreational runners, a group it was never fitted on | 5.95% error, against 6.57% for Riegel and 7.05% for the trees |
-| Marathon time from training alone, 2,127 held-out marathons | {{m_load}}% error with weekly load, {{m_set}}% without it. Boosted trees given the same inputs: {{m_treespp}}% |
+| Marathon time from training alone, 2,127 held-out marathons | 5.86% error with weekly load, 6.28% without it, 6.30% for Kestrel's current trees. Trees given the same inputs reach 5.94%, a tie |
 | Fitness from the heart rate of easy runs | Failed its test on 20 outside runners. Not shipped |
 | Plain lookups answered without the large model | {{w_cov}}% of them, with {{w_wrong}} wrong of {{w_answered}} answered |
 | Guessing five words at a time and checking them in one pass | {{spec_row}} |
@@ -45,7 +45,7 @@ The fit starts from a prior, one for women and one for men, and adds one term pe
 
 ### 2.3 The network only adjusts the terms
 
-A plain hierarchical model treats every result on a surface alike. A small set encoder (7,096 weights in the whole model) reads all of a runner's results at once and adjusts, for each one, its spread, its expected slowdown and a small offset. It also adds one term of its own. All its outputs start at zero, so training starts from the plain model and the network has to earn each change. It never sees the distance being predicted. If it did, one runner would have a different curve for each question.
+A plain hierarchical model treats every result on a surface alike. A small set encoder (7,094 weights in the whole model) reads all of a runner's results at once and adjusts, for each one, its spread, its expected slowdown and a small offset. It also adds one term of its own. All its outputs start at zero, so training starts from the plain model and the network has to earn each change. It never sees the distance being predicted. If it did, one runner would have a different curve for each question.
 
 **The network goes quiet outside its range.** It learned from college runners. Our first version read a 45:00 5K as a bad day by a much faster runner and predicted 33:12, and past about 41 minutes a slower result gave a faster estimate. So every output of the network is multiplied by a gate. With *u* the distance between the runner's critical speed (from the plain fit) and the average, in prior spreads:
 
@@ -119,9 +119,22 @@ The marathon is predicted from training alone:
 
 Both networks are gated here too, more loosely, at gate(u) = exp(−½·(max(0, u − 2))²). Five settings of the gate were tried on the validation runners and came within 0.05 points of each other, so we took the one with the best likelihood.
 
-{{m_table}}
+| Model | All held-out marathons (2,127) | Autumn only (471) |
+|---|---|---|
+| KestrelPredict-Marathon's trees, 15 features | 6.30% | 6.85% |
+| The same with sex and age | 6.28% | 6.80% |
+| The same with everything the curve sees | 5.94% | 6.47% |
+| Curve, best efforts | 6.70% | 7.53% |
+| Curve, set encoder | 6.28% | 6.62% |
+| **Curve, set encoder and weekly load** | **5.86%** | **6.42%** |
 
-{{m_text}}
+The curve rows are means of three seeds and the tree rows are one run each. "Autumn only" is the stricter test: train on marathons up to 29 September, then predict the October and November races of runners who were held out.
+
+**Does each stage earn its place?** The set encoder does on both tests: −0.42 points (95% interval −0.54 to −0.31) and −0.91 on the autumn races (−1.25 to −0.61). Weekly load takes off another 0.42 on all held-out races (−0.52 to −0.32). On the autumn races it takes off 0.21, and that interval just includes zero (−0.43 to +0.01). All three seeds agree on the direction, so we keep the stage, but the later-race evidence for it is not settled.
+
+**The curve does not beat trees that see the same data.** Against our own older trees it is 0.44 points better (0.31 to 0.57). Give the trees the same best efforts and the same 26 weeks and the difference is 0.08 (−0.03 to 0.20), and 0.05 on the autumn races (−0.21 to 0.30). So the gain comes from the inputs and not from the shape of the model. What the curve gives on top is one consistent answer for every distance and an error on each number.
+
+**It is too sure of itself on later races.** The 80% range held 80% of all held-out times, but only 75% of the autumn ones, where the model also ran 2.6% fast. The marathon model in the app is one of the three seeds, the one with the best validation score. It scored 5.83%.
 
 These held-out marathons were scored more than once. We changed the solver after a first look, because the old one had not settled for some runners, and a review later led to the coverage rule above and to the fairer trees. Every choice was made on the validation runners, but the set was not untouched when the final numbers were computed.
 

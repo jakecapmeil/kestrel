@@ -63,7 +63,7 @@ footer{margin-top:clamp(48px,7vw,80px);background:#0d0d0f;color:#f5f2ea}footer>d
 <div class="eq">v(t) = CS + (D′/t)(1 − e<sup>−t(Vmax − CS)/D′</sup>) − E·L(t)</div>
 <p>Nobody races faster than they can, but many race slower. So each race is read as fitness plus a slowdown that is never negative. Switch on the bad day above: it barely moves the curve.</p>
 </div><div>
-<p>A small network (7,096 weights in the whole model) reads all the results together and adjusts how much each one counts. It learned from college runners, and at first the model read a 45-minute 5K as a bad day by a much faster runner. Now the network fades out as a runner gets further from the ones it learned from, and the average runner can only pull so hard on anyone. A slow 5K is read as a slow 5K.</p>
+<p>A small network (7,094 weights in the whole model) reads all the results together and adjusts how much each one counts. It learned from college runners, and at first the model read a 45-minute 5K as a bad day by a much faster runner. Now the network fades out as a runner gets further from the ones it learned from, and the average runner can only pull so hard on anyone. A slow 5K is read as a slow 5K.</p>
 <p>Because every time comes from one curve, a longer race is never predicted at a faster pace. Kestrel’s boosted trees did that somewhere on 51% of the race days we tried.</p>
 </div></div></section>
 <section><h2>Better than the trees, and on runners it never saw</h2>

@@ -4673,7 +4673,7 @@ async function askCoachNow(skipQuick){
   kaiBubble('user', escapeHtml(q));
   const typing = kaiBubble('kai typing', 'Kestrel AI is thinking…');
   $('askBtn').disabled = true; $('askStatus').textContent = '';
-  // A plain lookup gets its card straight away; otherwise any card that helps shows while the coach writes.
+  // Quick cards show while the coach writes. A card alone is only for a router certified to answer by itself (src/train/quick.js).
   const quick = skipQuick ? null : await window.kestrelQuick?.(chat.turns.slice(-7));
   if(personId !== activePersonId){ $('askBtn').disabled = false; typing.remove(); return; }
   if(quick?.card){
