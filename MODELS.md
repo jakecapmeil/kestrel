@@ -118,7 +118,7 @@ Limits: as above, with `b` up to 1, `t` up to 50 and `age` up to 3.
 
 ### `router` (task `route`)
 
-Windhover, the small model that decides whether a message can be answered with a card (`src/train/windhover.js`). A picker chooses the card, and a veto network can only rule cards out. It is not something an athlete picks for predictions. It runs only for people who turn on **Quick cards**. The Lab can run it on any text.
+Windhover, the small model that decides whether a message can be answered with a card (`src/train/windhover.js`). A picker chooses the card, and a veto network can only rule cards out. It is not something an athlete picks for predictions. It runs only for people who turn on **Quick cards**. The Lab can run it on any text. In a chat the app adds its own rule on top (`src/train/lookup.js`), which can only take cards away: a card stands in for the coach only when every word of the message is one people use to look things up.
 
 - `cards`, `slots`, `answers`: the cards, the values they can take, and the allowed pairs. `whole`: for a card about one value, the card that shows them all.
 - `buckets`, `dim`, `hidden`: sizes. `threshold`: the lowest score at which a card answers. `beside` (optional): a card that scores at least this, but under the threshold, may show while the coach writes. `certified` (optional, `false` if left out): `true` only for a router that has passed a calibration test for answering in the coach's place. Without it, a card never replaces the coach.
