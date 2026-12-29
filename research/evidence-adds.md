@@ -11,9 +11,9 @@ Kestrel is a free, open-source running coach. A large language model writes the 
 
 | Question | Result |
 |---|---|
-| Race times, college runners never seen in training | 4.11% error, against 4.39% for Kestrel's gradient-boosted trees, 5.76% for Riegel and 5.55% for VDOT |
-| A longer race predicted at a faster pace somewhere | Never, against 51% of race days for the trees |
-| Races of recreational runners, a group it was never fitted on | 5.95% error, against 6.57% for Riegel and 7.05% for the trees |
+| Race times, college runners never seen in training | 4.11% error. New boosted trees that see the same results and dates reach 4.06%, a tie. Kestrel's current trees 4.39%, VDOT 5.55%, Riegel 5.76% |
+| A longer race predicted at a faster pace somewhere, 800 m to the half marathon | Never, against 3% of race days for either kind of trees |
+| Races of recreational runners, a group nothing was fitted on | 5.79% error, against 6.51% for the new trees, 6.99% for the current ones and 6.35% for Riegel |
 | Marathon time from training alone, 2,127 held-out marathons | 5.85% error with weekly load, 6.28% without it, 6.30% for Kestrel's current trees. Trees given the same inputs reach 5.94%, a tie |
 | Fitness from the heart rate of easy runs | Failed its test on 20 outside runners. Not shipped |
 | Plain lookups the router answers without the large model, sealed test of 550 simulated messages | 53% of them, with 1 wrong of 203 answered. None of the 171 messages that needed the coach was answered by a card |
@@ -49,63 +49,72 @@ The fit starts from a prior, one for women and one for men, and adds one term pe
 
 A plain hierarchical model treats every result on a surface alike. A small set encoder (7,094 weights in the whole model) reads all of a runner's results at once and adjusts, for each one, its spread, its expected slowdown and a small offset. It also adds one term of its own. All its outputs start at zero, so training starts from the plain model and the network has to earn each change. It never sees the distance being predicted. If it did, one runner would have a different curve for each question.
 
-**The network goes quiet outside its range.** It learned from college runners. Our first version read a 45:00 5K as a bad day by a much faster runner and predicted 33:12, and past about 41 minutes a slower result gave a faster estimate. So every output of the network is multiplied by a gate. With *u* the distance between the runner's critical speed (from the plain fit) and the average, in prior spreads:
+**The network goes quiet for unusual runners.** It learned from college runners. Our first version read a 45:00 5K as a bad day by a much faster runner and predicted 33:12, and past about 41 minutes a slower result gave a faster estimate. So every output of the network is multiplied by a gate. With *u* the distance between the runner's critical speed (from the plain fit) and the average for their sex, in prior spreads:
 
 > gate(u) = exp(−½ · max(0, u − 1)²)
 
-Near the average the network has its full say. Far from it the plain curve answers alone.
+The average is a 5K of about 22:40 for women and 19:00 for men. The network has its full say from about 20 to 26 minutes for women and 16:40 to 21:40 for men, and fades out beyond. Far from the average the plain curve answers alone.
 
-**The average runner lets go.** A second fault was in the fit itself. A slow race's pull on the curve is capped (at 1/τ, with τ the usual slowdown on that surface), but the pull of a Gaussian prior keeps growing with distance. So there is a point, 3.5 prior spreads out on the road, past which every slower 5 km is explained as a worse day by the same runner. For us that point was 41 minutes: a 57:00 5 km was still read as a 36:30 runner. We cap the prior's pull too, at 3 spreads (a Huber prior), below the 3.5 where a slow race stops counting. A 45:00 5 km now reads as about 45:00, and the estimate rises with the result all the way from 13:00 to 60:00. The check that runs with the app's tests holds it to that, and it was this check that found the fault, after the sealed tests in 2.4 and 2.5 had been opened. The weights did not change. The scores with and without the cap are both given there.
+**The average runner lets go.** A second fault was in the fit itself. A slow race's pull on the curve is capped (at 1/τ, with τ the usual slowdown on that surface), but the pull of a Gaussian prior keeps growing with distance. So there is a point past which every slower race is explained as a worse day by the same runner. With our weights a man's road 5K of 60:00 would be read as 26:23, and so would one of 35:00. We cap the prior's pull too (a Huber prior). The cap must be shorter than the point where the average runner starts to win, and that point can be computed from the weights: it is where the prior's pull along the race's own direction equals 1/τ. For the shipped weights it comes first for an 800 m, at 2.15 prior spreads, so the cap is at 2.0. A 45:00 5K now reads as 45:04, a 57:00 as 57:04, and the estimate rises with the result all the way from 13:00 to 60:00. The check that runs with the app's tests holds it to that. The same check, a simple sweep of made-up 5K times, is what found this fault, twice. No test on real runners had.
 
 Everything is trained end to end by gradient descent through the fit, on how well a runner's earlier races predict the next one.
 
 ### 2.4 Data and tests
 
-We used the National Running Club Database [3], collegiate results from 2003 on. The weights were fitted on release 2.0.0 (CC BY 4.0): 60,165 races by 12,260 runners. Testing used other runners from release 2.1.0. Athlete numbers differ between the releases, so we also dropped 23 training runners who share two or more exact results with a test runner under another number. A race is predicted only from the same runner's results in the two years before it.
+We used the National Running Club Database [3], collegiate results from 2003 on. The weights were fitted on release 2.0.0 (CC BY 4.0): 55,463 races by 11,239 runners, with 4,702 races by 1,021 more used to choose between runs. Testing used other runners from release 2.1.0. Athlete numbers differ between the releases, so we also dropped 23 training runners who share two or more exact results with a test runner under another number. A race is predicted only from the same runner's results in the two years before it.
 
 First, does the shape matter? With no network, on development set A (6,629 races, 1,567 runners):
 
 | Curve | Error |
 |---|---|
-| Critical speed, 2 numbers | 4.52% |
-| Power law, 2 numbers | 4.39% |
-| Log curve with a bend at 6 min, 3 numbers | 4.32% |
-| Critical speed and top speed, 3 numbers | 4.35% |
-| The same with an endurance fade, 4 numbers | 4.34% |
+| Critical speed, 2 numbers | 4.45% |
+| Power law, 2 numbers | 4.32% |
+| Log curve with a bend at 6 min, 3 numbers | 4.25% |
+| Critical speed and top speed, 3 numbers | 4.25% |
+| The same with an endurance fade, 4 numbers | 4.25% |
 
-The fade earns nothing here, because college runners rarely race past 35 minutes. We keep it for the marathon, below. The family matters less than one would think: all but the first two are within 0.03 points.
+The fade earns nothing here, because college runners rarely race past 35 minutes. We keep it for the marathon, below. The family matters less than one would think: the last three are the same.
 
-Then the network, over three seeds: 4.20%, 4.22% and 4.19%. The best on set A was scored on set B and then once on the frozen test set:
+Then the network, over three seeds: 4.12%, 4.13% and 4.13%. The seed with the best validation likelihood was kept.
+
+**A fair opponent.** KestrelPredict-Lite, the trees now in the app, does not see how old a result is, and the curve does. So we fitted new boosted trees on the same rows, with Lite's features and 19 more made from the dates (the age and size of the latest, nearest and best results, the best of the last 60, 180 and 365 days, an age-weighted average, a trend), and chose their settings on the same validation runners.
 
 | Model | Set A | Set B | Frozen test |
 |---|---|---|---|
-| Kestrel Curve | 4.19% | 4.08% | 4.11% |
-| KestrelPredict-Lite (150 trees) | 4.34% | 4.27% | 4.39% |
-| Daniels VDOT, nearest result | 5.40% | 5.31% | 5.55% |
-| Riegel, nearest result | 5.68% | 5.58% | 5.76% |
-| Curve minus Lite, 95% interval | −0.22 to −0.09 | −0.26 to −0.11 | −0.45 to −0.12 |
-| Races inside the 80% range | 81.7% | 82.2% | 78.6% |
+| Kestrel Curve | 4.13% | 4.06% | 4.11% |
+| New trees, with dates | 4.08% | 3.97% | 4.06% |
+| New trees, without dates | 4.30% | 4.19% | |
+| KestrelPredict-Lite (150 trees, no dates) | 4.35% | 4.27% | 4.39% |
+| Daniels VDOT, best time at the nearest distance | 5.40% | 5.31% | 5.55% |
+| Riegel, best time at the nearest distance | 5.68% | 5.58% | 5.76% |
+| Curve minus new trees with dates, 95% interval | −0.02 to +0.10 | +0.04 to +0.14 | −0.03 to +0.12 |
+| Curve minus Lite, 95% interval | −0.29 to −0.14 | −0.29 to −0.14 | −0.45 to −0.14 |
+| Races inside the curve's 80% range | 81.2% | 81.7% | 78.5% |
 
-The frozen test set (2,594 races, 674 runners) was opened once, after the weights were fixed. The curve beat the trees there by 0.27 points and Riegel by 1.65. The cap on the prior came later and changes none of these figures.
+**On college runners the curve does not beat trees that see the same data.** They are 0.05 points ahead on the frozen test (2,594 races, 674 runners), which could be chance, and 0.09 ahead on set B, which is not. The curve's lead over Lite is real, 0.28 points, but the trees show where most of it comes from: knowing the dates. The average of the curve and the new trees does better than either, 4.02% on the frozen test, so each knows something the other does not.
 
-The gain depends on how much the runner has raced. With one earlier result the curve is no better than the trees. With six or more it is 0.42 points better on set B and again on the frozen test. The same goes for distance: where the runner has raced the distance before, the curve is ahead, and where the nearest result is more than twice as long or short the two are level.
+**Order.** We asked the models for ten distances from 400 m to the half marathon for 600 race days drawn from the frozen test set. Lite gave a longer race a faster pace somewhere on 49% of them and the new trees on 36%, but nearly always for 10 km against 8 km and by about 1%. At the six distances the app shows, from 800 m to the half marathon, both did it on 3%. The curve cannot, on any surface: the extra time a surface costs is never allowed to shrink with distance.
 
-**Order.** We asked both models for ten distances from 400 m to the half marathon for 600 race days drawn from the frozen test set. The trees gave a longer race a faster pace somewhere on 51% of them. The curve cannot, on any surface: the extra time a surface costs is never allowed to shrink with distance.
+**These weights are a refit.** The first ones were trained with a fault in our data script: it read the sex on the race entry, which is blank for 58% of the training rows, and took a blank for a woman. The runner's own sex sits in another column. So 45% of the training rows had it wrong, and the two starting points came out as nearly the same person. A review of the code found it after both sealed tests had been scored. We wrote down the rules for the refit before running it ([frozen.txt](curve/frozen.txt)): the same recipe, no new tuning, and the new weights ship whether they score better or worse. The frozen test was then scored again. The first weights had also scored 4.11%.
 
 ### 2.5 Runners unlike the ones it learned from
 
-College runners are fast and young. Vickers and Vertosick [21] surveyed 2,303 recreational runners, aged 18 and up, who gave their times from 5 km to the marathon. The median 5 km is about 24.5 minutes. We predicted each race from the same runner's other races and fitted nothing. Half of the runners were used while designing the gate, the other half were scored once, at the end:
+College runners are fast and young. Vickers and Vertosick [21] surveyed 2,303 recreational runners, aged 16 to 74, who gave their times from 5 km to the marathon. The median 5 km is 22.5 minutes. We predicted each race from the same runner's other races and fitted nothing. The survey gives no dates, so every result counts as 90 days old. Half of the runners were used while designing the gate. The other half:
 
-| Error on the sealed half (2,190 races, 930 runners) | All | 5 km under 20 min | 20 to 25 | 25 to 30 | Over 30 | Marathon |
-|---|---|---|---|---|---|---|
-| Kestrel Curve, as first scored | 5.92% | 4.78% | 4.71% | 6.64% | 9.47% | 7.93% |
-| Kestrel Curve with the cap, as shipped | 5.95% | 4.78% | 4.71% | 6.64% | 9.74% | 8.00% |
-| The same without its network | 6.03% | 4.48% | 5.08% | 6.25% | 9.99% | 6.14% |
-| Riegel, nearest result | 6.57% | 4.96% | 5.43% | 6.72% | 11.48% | 7.78% |
-| Daniels VDOT, nearest result | 6.73% | 4.95% | 5.56% | 6.95% | 11.70% | 8.03% |
-| KestrelPredict-Lite | 7.05% | 6.10% | 6.36% | 7.01% | 10.29% | 9.28% |
+| Error on the sealed half (2,796 races, 1,150 runners) | All | 5 km under 20 min | 20 to 25 | 25 to 30 | Over 30 | Half marathon | Marathon |
+|---|---|---|---|---|---|---|---|
+| **Kestrel Curve** | **5.79%** | 3.96% | 5.42% | 6.75% | 9.60% | 5.28% | 7.46% |
+| The same without its network | 5.81% | 4.21% | 5.41% | 6.51% | 9.81% | 6.07% | 5.84% |
+| Riegel, nearest result | 6.35% | 4.52% | 5.82% | 7.03% | 11.48% | 6.55% | 7.31% |
+| Daniels VDOT, nearest result | 6.49% | 4.54% | 5.96% | 7.26% | 11.70% | 6.81% | 7.48% |
+| New trees, with dates | 6.51% | 4.97% | 6.24% | 7.02% | 10.31% | 5.52% | 7.18% |
+| KestrelPredict-Lite | 6.99% | 5.59% | 6.84% | 7.35% | 10.29% | 6.47% | 8.75% |
 
-The shipped curve is 0.62 points better than Riegel (95% interval 0.41 to 0.83) and 1.09 better than the trees (0.88 to 1.30), and its 80% range held 83.3% of the times. The credit goes to the curve and not to the network, which adds 0.08 points here (−0.06 to 0.21, so possibly nothing) and does harm at the marathon, 8.00% against 6.14%. College results say little about 42 km. The curve also runs a little fast for this group, by 2.6% on average and 6.6% at the marathon. That is the gap section 3 tries to fill.
+**This is where the shape pays.** The trees that tied with the curve on college runners are 0.72 points behind it here (95% interval 0.60 to 0.85), and behind Riegel's one-line formula too. The curve is 0.56 better than Riegel (0.40 to 0.73). Its 80% range held 81.2% of the times.
+
+The credit goes to the curve and not to the network, which adds nothing here (0.02 points, −0.05 to 0.09) and does harm at the marathon, 7.46% against 5.84%. College results say little about 42 km. The curve also runs a little fast for this group, by 1.9% on average and 6.2% at the marathon. That is the gap section 3 tries to fill.
+
+This half had been scored before too: with the first weights: before the cap, after it, and by the review. Our scoring script then also dropped every time faster than 4:00 a kilometre, a sixth of the data, and the numbers above are after fixing that. On the same races the first weights, with the wrong sexes, score 5.67%, slightly better than the ones we ship, and their network did help here, by 0.23 points. We keep the refit, as we had said we would.
 
 ## 3. Adding training
 
@@ -144,7 +153,7 @@ These held-out marathons were scored more than once. We changed the solver after
 
 The third stage was meant to read fitness from the heart rate of ordinary runs. We fitted the link between heart rate (as a share of the maximum) and how much faster a runner could go flat out, on treadmill tests [5], 284 tests of 180 people. On held-out people from the same laboratory it looked good: two easy efforts gave top speed within 5.9%, against a spread of 9.2%.
 
-Then we tried it on 20 runners from another study who had run a real 5 km [6]. The curve with no evidence at all was off by 14.8%, one easy run brought that to 12.6%, and both efforts made it worse again, 14.0%, while the model claimed an error of about 5.5%. It ranked the runners well (correlation 0.67) but put nearly all of them too slow or too fast together, by 15%. With maximum heart rate guessed as 220 minus age it was 15.5%.
+Then we tried it on 20 runners from another study who had run a real 5 km [6]. The curve with no evidence at all was off by 14.6%, because these runners are slower than its average. One easy run brought that to 11.9%, and both efforts made it worse again, 13.3%, while the model claimed an error of 5.6%. It put the runners roughly in order (correlation 0.68 on 20 people) but predicted them too fast, by 14% on average. With maximum heart rate guessed as 220 minus age it was 14.5%.
 
 A treadmill test and a 5 km run are different tasks, and the two laboratories used different protocols. Either could be the cause, and 20 runners cannot say which. The stage fails our own rule and is not in the app. A model that is confidently wrong about fitness is worse than one that waits for a race.
 
@@ -277,7 +286,7 @@ Checking tokens in groups also changed some answers. With 3 guesses the text was
 
 ## 7. In the app
 
-Both models are plain JSON files that run inside Kestrel's server in JavaScript, with no network call. The JavaScript and Python versions agree within {{PARITY}} on race times and make the same decision on all 3,005 checked messages ([check-curve.mjs](../scripts/check-curve.mjs), [check-windhover.mjs](../scripts/check-windhover.mjs)).
+Both models are plain JSON files that run inside Kestrel's server in JavaScript, with no network call. The JavaScript and Python versions agree within 0.03% on race times and make the same decision on all 3,005 checked messages ([check-curve.mjs](../scripts/check-curve.mjs), [check-windhover.mjs](../scripts/check-windhover.mjs)).
 
 - **Curve.** Pick it in Kestrel Lab. The Fitness page then also shows critical speed, top speed and a speed score from 0 to 100, which is the predicted 5K speed as a share of the world record. KestrelPredict-Lite stays the default until the curve has been compared on Kestrel athletes who agreed to it.
 - **Quick cards.** Off by default. When on, Windhover sees each message first, under the rule in 5.5. It answers with a card, hands the message to the coach, or shows a card while the coach writes when it is less sure. Every card that stands alone has a button to ask the coach instead. If a message is several plain lookups in a row, their cards show while the coach writes. If any part of it is something else, nothing shows, because that part may be the one that matters. A runner marked hurt, sick or resting never gets a plan or pace card, and neither does one who has mentioned it in the chat.
@@ -285,7 +294,7 @@ Both models are plain JSON files that run inside Kestrel's server in JavaScript,
 
 ## 8. Limits
 
-- The race curve was fitted on college runners and tested on them and on one survey of recreational runners, whose times are their own reports. It has not been tested on high-school runners. A single 5K of 50 to 60 minutes is read within about {{SLOW}} of what was run, but nobody that slow was in the training data, so what it says about their other distances is untested.
+- The race curve was fitted on college runners and tested on them and on one survey of recreational runners, whose times are their own reports and have no dates. It has not been tested on high-school runners. A single 5K of 50 to 60 minutes is read within about 1% of what was run, but nobody that slow was in the training data, so what it says about their other distances is untested. Two faults are left in: a lone 800 m slower than about 6:08 can make the estimate jump, and a lone race of 8 km or more by a runner slower than about 33 minutes for 5 km gives an 800 m estimate that can dip by up to 0.9% as the race gets slower.
 - The marathon model has only been tested on adults who ran a World Marathon Major and posted their training.
 - The four numbers describe the curve that fits the results. They are not a laboratory measurement of critical speed or D′.
 - The BMClab logs were collected from a public social network by that dataset's authors.
@@ -306,9 +315,10 @@ The parts are known: power-duration curves [1, 2, 12, 13, 14], hierarchical crit
 
 ```
 python3 research/curve/data_nrcd.py <data>            # then again with --train
-python3 research/curve/train_nrcd.py <data> omni4 --enc --epochs 14 --seed 2 --tag v5_enc_s2
-python3 research/curve/eval_nrcd.py <data> v5_enc_s2 omni4 B --enc --order
-python3 research/curve/eval_vickers.py <data> test v5_enc_s2
+python3 research/curve/train_nrcd.py <data> omni4 --enc --epochs 14 --seed 2 --tag v6_enc_s2
+python3 research/curve/trees_nrcd.py <data>           # the fair opponent
+python3 research/curve/eval_nrcd.py <data> v6_enc_s2 omni4 B --enc --order
+python3 research/curve/eval_vickers.py <data> test v6_enc_s2
 python3 research/curve/data_bmclab.py <data> && python3 research/curve/train_load.py <data> load --final
 python3 research/windhover/data.py <data> --n 150000 && python3 research/windhover/model.py <data> --hidden 128 --epochs 12 --ema .999 --lr 3e-3 --tag w10_s0
 python3 research/windhover/picker.py <data>             # the picker

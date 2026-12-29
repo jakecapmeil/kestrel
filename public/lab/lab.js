@@ -163,7 +163,7 @@ async function viewLab() {
       <h2>Model kinds</h2>
       <dl class="lab-kv">
         <dt>Speed-curve</dt><dd>One curve of speed against time for each runner, fitted to all their results. A longer race never comes out at a faster pace.</dd>
-        <dt>Load-curve</dt><dd>The same curve for the marathon, from training days and 26 weeks of load.</dd>
+        <dt>Load-curve</dt><dd>The same kind of curve for the marathon, from training days and 26 weeks of load.</dd>
         <dt>Router</dt><dd>Sorts chat questions: a card with your numbers, or the coach. One part picks the card, the other can only rule cards out.</dd>
         <dt>Riegel</dt><dd>Exponent-based race time predictor from your nearest PR. Race and short events.</dd>
         <dt>Lite-trees</dt><dd>Gradient-boosted trees over 21 KestrelPredict-Lite features. The one to fine-tune for race predictions.</dd>

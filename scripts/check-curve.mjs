@@ -37,8 +37,8 @@ cases.marathon.forEach((c, i) => near(loadCurve(mara.weights, c.days.map(([ago, 
 for (const male of [0, 1]) {
   const est = (sec) => fitCurve(race.weights, [{ m: 5000, sec, surf: 'road', days: 20 }], male), t = Array.from({ length: 95 }, (_, i) => est(780 + 30 * i));
   t.forEach((f, i) => { if (i) for (const m of [1609.344, 5000, 10000]) ok(f.predict(m).sec > t[i - 1].predict(m).sec, `a slower 5K (${780 + 30 * i} s) gave a faster ${m} m`); });
-  // One result is weighed against the average runner, so past a 50:00 5K it is pulled in further than this.
-  t.slice(0, 75).forEach((f, i) => { const r = f.predict(5000).sec / (780 + 30 * i); ok(r > 0.88 && r < 1.12, `a 5K of ${780 + 30 * i} s was read as ${(r * 100).toFixed(0)}% of it`); });
+  // One result is weighed against the average runner, but never pulled far from what was run.
+  t.forEach((f, i) => { const r = f.predict(5000).sec / (780 + 30 * i); ok(r > 0.88 && r < 1.12, `a 5K of ${780 + 30 * i} s was read as ${(r * 100).toFixed(0)}% of it`); });
   const log = (pace) => loadCurve(mara.weights, Array.from({ length: 78 }, (_, i) => ({ ago: 1 + Math.floor(i * 7 / 3), km: i % 3 ? 8 : 20, min: (i % 3 ? 8 : 20) * pace * (1 + 0.04 * Math.sin(i)) })), male, 1, 300);
   let was = 0; for (let p = 3.6; p <= 9; p += 0.2) { const f = log(p); ok(f.sec > was, `slower training (${p.toFixed(1)} min/km) gave a faster marathon`); was = f.sec; }
 }

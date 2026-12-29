@@ -108,7 +108,7 @@ Limits, so that a broken file cannot give a broken curve: variances up to 4, `q`
 
 ### `load-curve` (task `marathon`)
 
-The same curve from training alone. The best runs of the last 26 weeks at eight lengths count as results with a large possible slowdown, and a small recurrent network reads weekly load and adds its own term to the fit. That term is scaled by the share of the 26 weeks that hold any running, so an empty log adds exactly nothing. With no usable training it has no estimate.
+The same kind of curve from training alone. The best runs of the last 26 weeks at eight lengths count as results with a large possible slowdown, and a small recurrent network reads weekly load and adds its own term to the fit. That term is scaled by the share of the 26 weeks that hold any running, so an empty log adds exactly nothing. With no usable training it has no estimate.
 
 - `mu`, `cov`, `q`: as above. `age`: one row per age group (18-34, 35-54, 55 and over, unknown), added to `mu`.
 - `b`, `t`, `sg`: offset, slowdown and spread of a training run, `sm`, `tm`: spread and slowdown of the marathon itself.

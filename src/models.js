@@ -6,7 +6,7 @@
 //   short-pairs     short     KestrelPredict-Short format: log-log lines between event pairs, inverse-variance combined.
 //   marathon-trees  marathon  KestrelPredict-Marathon format: boosted trees over 16 weeks of training features.
 //   speed-curve     race      Kestrel Curve format: one speed-duration curve per runner (src/curve.js), fitted to all their results.
-//   load-curve      marathon  the same curve from training days plus 26 weeks of load.
+//   load-curve      marathon  the same kind of curve from training days plus 26 weeks of load.
 //   router          route     Windhover format (src/train/windhover.js): which questions a card can answer.
 //   riegel          race | short   t2 = t1 * (d2/d1)^exponent from the nearest PR, with a log-SD for the range.
 //
