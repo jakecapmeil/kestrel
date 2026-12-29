@@ -13,7 +13,7 @@ Kestrel is a free, open-source running coach. A large language model writes the 
 |---|---|
 | Race times, college runners never seen in training | 4.11% error. New boosted trees that see the same results and dates reach 4.06%, a tie. Kestrel's current trees 4.39%, VDOT 5.55%, Riegel 5.76% |
 | A longer race predicted at a faster pace somewhere, 800 m to the half marathon | Never, against 3% of race days for either kind of trees |
-| Races of recreational runners, a group nothing was fitted on | 5.79% error, against 6.51% for the new trees, 6.99% for the current ones and 6.35% for Riegel |
+| Races of recreational runners, a group nothing was fitted on | 5.79% error, against 6.35% for Riegel, 6.51% for the new trees and 6.99% for the current ones. The survey has no dates. Against trees fitted without them the lead is about half a point |
 | Marathon time from training alone, 2,127 held-out marathons | 5.85% error with weekly load, 6.28% without it, 6.30% for Kestrel's current trees. Trees given the same inputs reach 5.94%, a tie |
 | Fitness from the heart rate of easy runs | Failed its test on 20 outside runners. Not shipped |
 | Plain lookups the router answers without the large model, sealed test of 550 simulated messages | 53% of them, with 1 wrong of 203 answered. None of the 171 messages that needed the coach was answered by a card |
@@ -91,11 +91,11 @@ Then the network, over three seeds: 4.12%, 4.13% and 4.13%. The seed with the be
 | Curve minus Lite, 95% interval | −0.29 to −0.14 | −0.29 to −0.14 | −0.45 to −0.14 |
 | Races inside the curve's 80% range | 81.2% | 81.7% | 78.5% |
 
-**On college runners the curve does not beat trees that see the same data.** They are 0.05 points ahead on the frozen test (2,594 races, 674 runners), which could be chance, and 0.09 ahead on set B, which is not. The curve's lead over Lite is real, 0.28 points, but the trees show where most of it comes from: knowing the dates. The average of the curve and the new trees does better than either, 4.02% on the frozen test, so each knows something the other does not.
+**On college runners the curve does not beat trees that see the same data.** They are 0.05 points ahead on the frozen test (2,594 races, 674 runners), which could be chance, and 0.09 ahead on set B, which is not. The curve's lead over Lite is real, 0.28 points, but the trees show where most of it comes from: knowing the dates. The average of the curve and the new trees does better than either, 4.02% on the frozen test, so each knows something the other does not. Lite was probably trained with the fault described below, because our script copies the one that built its data. The new trees without dates have Lite's features and the right sex, and are only 0.05 and 0.08 points better than Lite on sets A and B, so the fault is a small part of the lead at most.
 
 **Order.** We asked the models for ten distances from 400 m to the half marathon for 600 race days drawn from the frozen test set. Lite gave a longer race a faster pace somewhere on 49% of them and the new trees on 36%, but nearly always for 10 km against 8 km and by about 1%. At the six distances the app shows, from 800 m to the half marathon, both did it on 3%. The curve cannot, on any surface: the extra time a surface costs is never allowed to shrink with distance.
 
-**These weights are a refit.** The first ones were trained with a fault in our data script: it read the sex on the race entry, which is blank for 58% of the training rows, and took a blank for a woman. The runner's own sex sits in another column. So 45% of the training rows had it wrong, and the two starting points came out as nearly the same person. A review of the code found it after both sealed tests had been scored. We wrote down the rules for the refit before running it ([frozen.txt](curve/frozen.txt)): the same recipe, no new tuning, and the new weights ship whether they score better or worse. The frozen test was then scored again. The first weights had also scored 4.11%.
+**These weights are a refit.** The first ones were trained with a fault in our data script: it read the sex on the race entry, which is blank for 58% of the training rows, and took a blank for a woman. The runner's own sex sits in another column. So 45% of the training rows had it wrong, and the two starting points came out as nearly the same person. A review of the code found it after both sealed tests had been scored, the college one twice (before and after the cap on the prior). We wrote down the rules for the refit before running it ([frozen.txt](curve/frozen.txt)): the same recipe, no new tuning, and the new weights ship whether they score better or worse. So the 4.11% above is the third score on that test. The first weights also scored 4.11%.
 
 ### 2.5 Runners unlike the ones it learned from
 
@@ -110,7 +110,9 @@ College runners are fast and young. Vickers and Vertosick [21] surveyed 2,303 re
 | New trees, with dates | 6.51% | 4.97% | 6.24% | 7.02% | 10.31% | 5.52% | 7.18% |
 | KestrelPredict-Lite | 6.99% | 5.59% | 6.84% | 7.35% | 10.29% | 6.47% | 8.75% |
 
-**This is where the shape pays.** The trees that tied with the curve on college runners are 0.72 points behind it here (95% interval 0.60 to 0.85), and behind Riegel's one-line formula too. With every result counted as 90 days old, their date features have nothing to say here. But that cannot explain it all, because the current trees, which never see a date, do worse still. The curve is 0.56 better than Riegel (0.40 to 0.73). Its 80% range held 81.2% of the times.
+**This is where the shape pays.** The trees that tied with the curve on college runners are 0.72 points behind it here (95% interval 0.60 to 0.85), and behind Riegel's one-line formula too. The curve is 0.56 better than Riegel (0.40 to 0.73). Its 80% range held 81.2% of the times.
+
+**0.72 flatters the curve.** The survey has no dates, so 19 of those trees' 40 features have nothing to say. The fair opponent is the set of trees fitted without dates. We thought of it after the sealed half had been scored, so we ran it only on the open half (2,808 races), which had also been used to design the gate. There the curve is at 5.86%, these trees at 6.33% and Riegel at 6.35%. The lead is 0.47 points (0.34 to 0.59), all of it on races up to the half marathon: 5.41% against 5.97%. At the marathon the two are level, 7.81% and 7.87%.
 
 The credit goes to the curve and not to the network, which adds nothing here (0.02 points, −0.05 to 0.09) and does harm at the marathon, 7.46% against 5.84%. College results say little about 42 km. The curve also runs a little fast for this group, by 1.9% on average and 6.2% at the marathon. That is the gap section 3 tries to fill.
 
@@ -295,6 +297,8 @@ Both models are plain JSON files that run inside Kestrel's server in JavaScript,
 ## 8. Limits
 
 - The race curve was fitted on college runners and tested on them and on one survey of recreational runners, whose times are their own reports and have no dates. It has not been tested on high-school runners. A single 5K of 50 to 60 minutes is read within about 1% of what was run, but nobody that slow was in the training data, so what it says about their other distances is untested. Two faults are left in: a lone 800 m slower than about 6:08 can make the estimate jump, and a lone race of 8 km or more by a runner slower than about 33 minutes for 5 km gives an 800 m estimate that can dip by up to 0.9% as the race gets slower.
+- The race curve is poor at the marathon: 7.46% off for recreational runners, and 6.2% too fast. The app never asks it for one.
+- It knows the surface of a race but not the weather or the altitude. The college data has temperature, dew point and altitude for some races, and we have not tested whether they help.
 - The marathon model has only been tested on adults who ran a World Marathon Major and posted their training.
 - The four numbers describe the curve that fits the results. They are not a laboratory measurement of critical speed or D′.
 - The BMClab logs were collected from a public social network by that dataset's authors.

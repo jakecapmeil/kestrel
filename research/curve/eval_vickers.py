@@ -28,6 +28,7 @@ if __name__ == '__main__':
     D, half = sys.argv[1:3]; tags = [t for t in sys.argv[3:] if t[0] != '-']; torch.set_num_threads(3); H, t = rows(D, half); y = np.log(t.sec.values); b = batch(H, t.m.values, np.full(len(t), 3), t.male.values, y); n = ~np.isnan(H[..., 0])
     near = np.array([h[k][np.argmin(abs(np.log(h[k][:, 0] / m)))] for h, k, m in zip(H, n, t.m)]); P = {'riegel': np.log(near[:, 1]) + 1.06 * np.log(t.m.values / near[:, 0]), 'vdot': np.array([np.log(vdot_time(vdotOf(a[0], a[1]), m)) for a, m in zip(near, t.m)])}
     F = pd.DataFrame([dict(lite_feats(h[k, 0], h[k, 1], ['road'] * int(k.sum()), m, 'road', ml), target_m=m) for h, k, m, ml in zip(H, n, t.m, t.male)]); P['lite'] = lite_pred(load_model('kestrelpredict-lite')['weights'], F)[0]; P['dated trees'] = trees(D, 'with_dates', H, t.m.values, np.full(len(t), 3), t.male.values); rng = {}
+    if half == 'design': P['trees fitted without dates'] = trees(D, 'no_dates', H, t.m.values, np.full(len(t), 3), t.male.values)    # the fair opponent here: the survey has no dates. Added after the sealed half was scored, so on this half only
     for tag in tags:
         m = restore(CurveModel('omni4', True), f'{D}/runs/{tag}.pt'); q = predict(m, b, torch.arange(len(t))); P[tag] = q[:, 1]; rng[tag] = 100 * np.mean((y >= q[:, 2]) & (y <= q[:, 3])); m.enc = None; P[tag + ' without its network'] = predict(m, b, torch.arange(len(t)))[:, 1]
     print(half, len(t), 'races', t.id.nunique(), 'runners; median 5 km', np.median(t.sec[t.m == 5000]) / 60)
@@ -35,4 +36,4 @@ if __name__ == '__main__':
     print(f"{'':34s}" + ''.join(f'{k:>15s}' for k in G)); print(f"{'races':34s}" + ''.join(f'{int(v.sum()):15d}' for v in G.values()))
     for k, p in P.items(): print(f'{k:34s}' + ''.join(f"{mae(y[g], p[g]):7.2f} ({100 * np.mean(np.expm1(p[g] - y[g])):+5.1f})" for g in G.values()) + (f'  range holds {rng[k]:.1f}%' if k in rng else ''))
     for tag in tags:
-        for k in ('dated trees', 'lite', 'riegel', 'vdot', tag + ' without its network'): print(f'  {tag} minus {k}:', ci(*boot_paired(y, P[tag], P[k], t.id.values)))
+        for k in [x for x in P if x == 'trees fitted without dates'] + ['dated trees', 'lite', 'riegel', 'vdot', tag + ' without its network']: print(f'  {tag} minus {k}:', ci(*boot_paired(y, P[tag], P[k], t.id.values)))
