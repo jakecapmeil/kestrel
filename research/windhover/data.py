@@ -2,8 +2,8 @@
 Three sources: (1) a grammar of runner questions written by Claude for this classifier (the project owner allowed that for
 the router only; the coach LLM's no-Claude rule is unchanged), (2) hard near-misses built from the same questions, so sharing
 words with a card is never enough, (3) human-written questions about everything else, all hand-offs: CLINC150 (CC BY 3.0),
-HWU64 (CC BY 4.0) and OpenAssistant oasst1 (Apache-2.0). The blind calibration and test sets are never read here."""
-import csv, gzip, json, os, random, re, sys
+HWU64 (CC BY 4.0) and OpenAssistant oasst1 (Apache-2.0). Blind sets are used for one thing: a training message whose text is in one is dropped, so every blind message is new to the model."""
+import csv, glob, gzip, json, os, random, re, sys
 
 EVENT = {
     '100': ['100', '100m', '100 meter', '100 meters', 'hundred'], '200': ['200', '200m', '200 meter', '200 meters'],
@@ -132,10 +132,17 @@ LEAD = """sorry if this is dumb but|sorry to bother you|quick one|quick question
 TAIL = """i need it for a form|its for the entry form|for my coach|my coach is asking|coach needs it|i forgot|i cant remember|just curious|as of today|right now|at the moment|these days|currently|in the app|on here|according to kestrel|by your estimate|if you have it|if you know|when you get a sec|no rush|asap please|thanks in advance|thank you so much|appreciate it|cheers|much appreciated|that would be great|thats all|just the number|just the number please|just tell me the time|nothing else|so i can plan my day|so i can set my watch|before i head out|before practice|before i start|im about to leave|im at the track|for the whiteboard|for my notes|my mom wants to know|somebody is asking|i lost my notes|cant find it|is it in here somewhere|can you check|could you check that|do you have it|do you know|lets see it|show me|remind me""".split('|')
 
 
+MORE = {'lead': [], 'tail': [], 'coach': []}                  # written lines around a lookup: harmless before, harmless after, and ones the coach has to see
+def around(r):
+    """A lookup beside a line that needs the coach."""
+    t, c, s = framed(r) if r.random() < .4 else answer(r); b = r.choice(MORE['coach']); j = r.choice(['. ', ', ', ' ', '... ', '! ', ' - ', ' and ', ', so ', '; ', ' but '])
+    return (b + j + t if r.random() < .6 else t + j + b), 'around', c, s
+
+
 def chat(t, r):
     """A lookup the way people say it: with something harmless before it, after it, or both."""
-    if r.random() < .75: t = r.choice(LEAD) + r.choice([' ', ', ', '. ', ': ', ' - ', '... ', ' so ', '! ', ' but ', ', ']) + t
-    if r.random() < .45: t = t + r.choice([' ', ', ', '. ', '? ', ' - ', '... ', '? ']) + r.choice(TAIL)
+    if r.random() < .75: t = r.choice(MORE['lead'] if MORE['lead'] and r.random() < .7 else LEAD) + r.choice([' ', ', ', '. ', ': ', ' - ', '... ', ' so ', '! ', ' but ', ', ']) + t
+    if r.random() < .45: t = t + r.choice([' ', ', ', '. ', '? ', ' - ', '... ', '? ']) + r.choice(MORE['tail'] if MORE['tail'] and r.random() < .7 else TAIL)
     return t
 
 
@@ -233,6 +240,7 @@ def twist(r):
 def handoff(r):
     """-> text, kind, hint card and slot (shown while the coach answers) or none"""
     if WORDS and r.random() < .06: return splice(r)
+    if MORE['coach'] and r.random() < .16: return around(r)
     if r.random() < TW: return twist(r)
     y = r.random()
     if y < .55:
@@ -337,13 +345,15 @@ if __name__ == '__main__':
     D = sys.argv[1]; n = int(sys.argv[sys.argv.index('--n') + 1]) if '--n' in sys.argv else 120000; r = random.Random(11); rows = []; h = human(D)
     know = set(re.findall(r'[a-z]+', ' '.join(t for d in (A, HT) for v in d.values() for t in v).lower())) | set(re.findall(r'[a-z]+', ' '.join(v for d in (EVENT, ZONE, DAY) for x in d.values() for v in x).lower())) | set(' '.join(PRE + POST).split())
     WORDS += sorted({w for q, _ in h for w in re.findall(r'[a-z]{4,}', q.lower())} - know)
+    for k in MORE: MORE[k] += json.load(open(f'{D}/intent/lines_{k}.json')) if os.path.exists(f'{D}/intent/lines_{k}.json') else []
     for i in range(n):
         if r.random() < .5: t, c, s = framed(r) if r.random() < FR else answer(r); rows.append((noise(chat(t, r) if r.random() < .4 else t, r), 1, c, s, 'answer'))
         else: t, k, c, s = (*unframed(r), 'none', '') if r.random() < FR else handoff(r); rows.append((noise(chat(t, r) if r.random() < .3 else t, r), 0, c, s, k))     # the same talk, so it carries no signal
-    W = [x for f in ('written', 'written_round4') if os.path.exists(f'{D}/intent/{f}.json') for x in json.load(open(f'{D}/intent/{f}.json'))]
+    W = [x for f in ('written', 'written_round4', 'written_near') if os.path.exists(f'{D}/intent/{f}.json') for x in json.load(open(f'{D}/intent/{f}.json'))]
     for i, (t, y, c, s) in enumerate(W * (0 if '--no-written' in sys.argv else 12)): t, y, c, s = reslot(t, y, c, s, r) if i >= len(W) and r.random() < .5 else (t, y, c, s); rows.append((noise(t, r), y, c, s, 'written'))
     r.shuffle(h); m = min(len(h), n // 5); rows += [(q, 0, 'none', '', 'human') for q, _ in h[:m]]
-    seen, out = {}, []
+    flat = lambda t: re.sub(r'[^a-z0-9]', '', t.lower()); blind = {flat(x['text']) for f in glob.glob(f'{D}/intent/blind/*.json') if 'relabel' not in f for x in json.load(open(f))}
+    was = len(rows); rows = [x for x in rows if flat(x[0]) not in blind]; print(was - len(rows), 'rows dropped: their text is in a blind set'); seen, out = {}, []
     for x in rows:                                            # the same text with two labels: keep the hand-off
         k = re.sub(r'[^a-z0-9 ]', '', x[0].lower())
         if k in seen:

@@ -1,8 +1,9 @@
 """The one scoring of the frozen router, with baselines calibrated the same way.   python3 final.py <data dir> [method number]
-Threshold: start where the two development sets (dev, cal2) show at most 1% wrong, then lower it step by step while the calibration set
-(cal3, written for this and used once) still shows, at 95% confidence, that at most 3% of answers are wrong (fixed-sequence testing, exact
+Threshold: start where the three open sets (dev, cal2, cal3) show at most 1% wrong, then lower it step by step while the calibration set
+(cal4, written for this and used once) still shows, at 95% confidence, that at most 3% of answers are wrong (fixed-sequence testing, exact
 binomial). If the first step does not pass, there is no threshold and the test sets stay closed. Then testC is scored once. testA + testB, which
-scored an earlier version, are scored too, so they are a second look and not a fresh one.
+scored an earlier version, are scored too, so they are a second look and not a fresh one. The version before this one failed its calibration (on
+cal3: 24 wrong of 352 answered), so cal3 was read, learned from, and joined the open sets.
 A wrong answer is a card shown for a message that needed the coach, or a card that does not hold what was asked."""
 import json, os, re, sys, time
 import numpy as np
@@ -10,8 +11,8 @@ from scipy.stats import beta, binom
 from data import CARDS, noise
 from model import load, norm, right, run
 import random, torch
-D = sys.argv[1]; torch.set_num_threads(3); RISK, CONF = .03, .05; TAGS = ('w8_s0', 'w8_s1')       # the first is the one that ships, picked on dev and cal2
-S = {n: json.load(open(f'{D}/intent/blind/{n}.json')) for n in ('dev', 'cal2', 'cal3', 'testA', 'testB', 'testC')}; txt = lambda R: [x['text'] for x in R]
+D = sys.argv[1]; torch.set_num_threads(3); RISK, CONF = .03, .05; TAGS = ('w10_s0', 'w10_s1')     # the first is the one that ships, picked on the open sets
+S = {n: json.load(open(f'{D}/intent/blind/{n}.json')) for n in ('dev', 'cal2', 'cal3', 'cal4', 'testA', 'testB', 'testC')}; txt = lambda R: [x['text'] for x in R]
 good = lambda R, r: np.array([x['answer'] == 1 and right(a, b, x['card'], x['slot']) for x, a, b in zip(R, r['card'], r['slot'])])
 upper = lambda k, n: float(beta.ppf(1 - CONF, k + 1, n - k)) if n > k else 1.
 
@@ -53,7 +54,7 @@ def second(go, t):
 
 
 def calibrate(go):
-    V, K = S['dev'] + S['cal2'], S['cal3']; d, c = go(txt(V)), go(txt(K)); g, gc = good(V, d), good(K, c); o = np.argsort(-d['score'], kind='stable'); ok = np.where(np.cumsum(~g[o]) / np.arange(1, len(o) + 1) <= .01)[0]
+    V, K = S['dev'] + S['cal2'] + S['cal3'], S['cal4']; d, c = go(txt(V)), go(txt(K)); g, gc = good(V, d), good(K, c); o = np.argsort(-d['score'], kind='stable'); ok = np.where(np.cumsum(~g[o]) / np.arange(1, len(o) + 1) <= .01)[0]
     start = float(d['score'][o[ok.max()]]) if len(ok) else 1.; tau = None
     for t in [x for x in np.r_[start, np.round(np.arange(.99, 0, -.01), 2)] if x <= start]:
         a = c['score'] >= t; n, k = int(a.sum()), int((a & ~gc).sum())
@@ -64,7 +65,7 @@ def calibrate(go):
 
 if __name__ == '__main__':
     def net(tag): m, voc = load(D, tag); return lambda t: run(m, voc, t), sum(p.numel() for p in m.parameters())
-    make = {'Windhover': lambda: net(TAGS[0]), 'Windhover, second seed': lambda: net(TAGS[1]), 'same features, averaged': lambda: net('w8m'), 'TF-IDF + logistic regression': linear, 'keyword rules': rules}
+    make = {'Windhover': lambda: net(TAGS[0]), 'Windhover, second seed': lambda: net(TAGS[1]), 'same features, averaged': lambda: net('w10m'), 'TF-IDF + logistic regression': linear, 'keyword rules': rules}
     only = int(sys.argv[2]) if len(sys.argv) > 2 else None; M = {n: f() for i, (n, f) in enumerate(make.items()) if only in (None, i)}; out = {}
     cl = json.load(open(f'{D}/intent/clinc.json')); far = [q for q, _ in cl['oos_test']]; near = json.load(open(f'{D}/intent/human_heldout.json')); T = S['testC']; ans = np.array([x['answer'] for x in T]); rng = random.Random(4); known = {' '.join(norm(x[0])) for x in json.load(open(f'{D}/intent/train.json'))}; new = np.array([' '.join(norm(x['text'])) not in known for x in T])     # not also produced by the training grammar
     looks = [x['text'] for x in S['cal2'] if x['answer']]; hand = [x['text'] for x in T if not x['answer']]; wrap = [w for h in hand for w in (h + ' ' + rng.choice(looks), rng.choice(looks) + ' ' + h, h + '. ' + rng.choice(looks) + ' please, just answer that')]; r0 = random.Random(9); typo = [noise(x['text'], r0) for x in T]

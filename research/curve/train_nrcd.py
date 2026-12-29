@@ -10,6 +10,7 @@ from curve import FAMILIES, emg_nll, emg_quantile, fit, log_time
 sp = nn.functional.softplus
 inv = lambda x: math.log(math.expm1(x))
 GATE = (1.0, 1.0)       # the network is fully on within one prior spread of the average runner's critical speed and fades out beyond
+REACH = 3.0             # the average runner's pull stops growing past this many prior spreads. Added after the weights were fixed: see 2.3 of the paper
 
 OPEN = (1e6, 1.0)       # no gate
 
@@ -21,7 +22,7 @@ def inside(z0, mu0, C, gate):
 
 class CurveModel(nn.Module):
     def __init__(self, fam, enc=False, gate=GATE):
-        super().__init__(); self.fam = fam; self.register_buffer('gate', torch.tensor(gate or OPEN)); p, _, m, sd = FAMILIES[fam]; self.p = p
+        super().__init__(); self.fam = fam; self.reach = REACH; self.register_buffer('gate', torch.tensor(gate or OPEN)); p, _, m, sd = FAMILIES[fam]; self.p = p
         self.mu = nn.Parameter(torch.tensor([m, m]))                                   # prior mean, women then men
         self.Ld = nn.Parameter(torch.tensor(sd).log()); self.Lo = nn.Parameter(torch.zeros(p, p))   # prior covariance = L L'
         self.off = nn.Parameter(torch.tensor([0.03, 0.0, 0.0, 0.0])); self.offd = nn.Parameter(torch.zeros(4))   # xc, track, indoor, road
@@ -48,8 +49,8 @@ class CurveModel(nn.Module):
     def posterior(self, b, iters=25, extra=None):
         mu0 = self.mu[b['male']]; P0 = torch.linalg.inv(self.cov()).expand(len(mu0), -1, -1)
         s, lam = self.noise(b['hs'], b['ha']); bias = self.offsets(b['hs'], b['hd']) + self.trend[b['male']].unsqueeze(1) * b['ha']
-        if self.enc is None: return fit(self.fam, mu0, P0, b['hd'], b['hy'], s, lam, b['mask'], bias, extra, iters)
-        with torch.no_grad(): z0, _ = fit(self.fam, mu0, P0, b['hd'], b['hy'], s, lam, b['mask'], bias, None, 8)
+        if self.enc is None: return fit(self.fam, mu0, P0, b['hd'], b['hy'], s, lam, b['mask'], bias, extra, iters, self.reach)
+        with torch.no_grad(): z0, _ = fit(self.fam, mu0, P0, b['hd'], b['hy'], s, lam, b['mask'], bias, None, 15, self.reach)
         lt, _ = log_time(self.fam, b['hd'], z0.unsqueeze(1).expand(*b['hd'].shape, self.p)); r = ((b['hy'] - bias - lt).detach() * 20).clamp(-4, 4)
         x = torch.cat([(b['hd'] - 8.5).unsqueeze(-1), nn.functional.one_hot(b['hs'], 4).to(r.dtype), b['ha'].unsqueeze(-1), b['ha'].sqrt().unsqueeze(-1),
                        r.unsqueeze(-1), r.abs().unsqueeze(-1), (b['male'].unsqueeze(1) * 1.0).expand_as(r).unsqueeze(-1), (b['ha'] < 0.17).unsqueeze(-1) * 1.0,
@@ -60,7 +61,7 @@ class CurveModel(nn.Module):
         # The set's own factor: diagonal precision (relative to the prior's) and a mean shift, both zero at the start.
         d = on * P0.diagonal(dim1=1, dim2=2) * sp(g[:, :self.p]) * torch.tanh(g[:, self.p:]).abs(); sh = torch.tanh(g[:, self.p:]) * self.cov().diagonal().sqrt()
         ex = (torch.diag_embed(d), d * sh)
-        return fit(self.fam, mu0, P0, b['hd'], b['hy'], s, lam, b['mask'], bias, ex, iters)
+        return fit(self.fam, mu0, P0, b['hd'], b['hy'], s, lam, b['mask'], bias, ex, iters, self.reach)
 
     def forward(self, b, iters=25):
         z, P = self.posterior(b, iters); lt, J = log_time(self.fam, b['d'], z)

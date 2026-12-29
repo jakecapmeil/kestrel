@@ -64,13 +64,20 @@ const quad = (P, J) => { const x = solve(P, J); return J.reduce((a, v, i) => a +
 
 /**
  * Add up the evidence: prior (mu, P0), one factor for each result {d, y, s, lam, bias}, and an optional factor {P, h} from another encoder.
- * Newton steps to the best-fitting curve, each kept only if the fit improves (halved otherwise).
+ * Newton steps to the best-fitting curve, each kept only if the fit improves (halved otherwise). Past `reach` prior spreads the average
+ * runner's pull stops growing. A slow race's pull is capped too, so without this every 5K slower than about 41 minutes read the same.
  */
-function fit(mu, P0, rs, extra, iters = 25) {
+function fit(mu, P0, rs, extra, iters = 25, reach = Infinity) {
   const p = mu.length;
   const parts = (z, lt0) => {
     const P = P0.map((r) => [...r]), dz = z.map((v, i) => v - mu[i]), g = P0.map((r) => -r.reduce((a, v, j) => a + v * dz[j], 0)), lt = [];
     let o = -0.5 * g.reduce((a, v, i) => a + v * dz[i], 0);
+    const far = Math.sqrt(Math.max(0, 2 * o));
+    if (far > reach) {
+      const w = reach / far; o = reach * far - 0.5 * reach ** 2;
+      for (let i = 0; i < p; i++) for (let j = 0; j < p; j++) P[i][j] = w * P0[i][j] - 0.98 * w / far ** 2 * g[i] * g[j];
+      for (let i = 0; i < p; i++) g[i] *= w;
+    }
     rs.forEach((q, k) => {
       const [l, J] = logTime(q.d, z, lt0?.[k]); lt.push(l);
       const r = q.y - q.bias - l, u = r / q.s - q.lam * q.s, M = mills(u), sc = q.lam - M / q.s, h = Math.max(0, M * (u + M) / q.s ** 2);
@@ -138,14 +145,14 @@ export function fitCurve(w, results, male) {
   let o = rs.map((r) => { const d = Math.log(r.m), a = r.days / 365; return { d, a, surf: r.surf, y: Math.log(r.sec), s: Math.sqrt(w.s[r.surf] ** 2 + w.q ** 2 * a), lam: 1 / w.tau[r.surf], bias: off(r.surf, d) + w.trend[g] * a }; });
   let extra = null;
   if (w.enc) {
-    const { z } = fit(mu, P0, o, null, 8), n = Math.log(o.length), on = inside(z, mu, w);
+    const { z } = fit(mu, P0, o, null, 15, w.reach), n = Math.log(o.length), on = inside(z, mu, w);
     const H = o.map((r) => { const e = clamp((r.y - r.bias - logTime(r.d, z)[0]) * 20, -4, 4); return mlp(w.enc.tok, [r.d - 8.5, ...[0, 1, 2, 3].map((k) => (k === r.surf ? 1 : 0)), r.a, Math.sqrt(r.a), e, Math.abs(e), g, r.a < 0.17 ? 1 : 0, n, (z[0] - mu[0]) * 5], true); });
     const c = pool(H), gl = mlp(w.enc.glob, c), p = mu.length;
     o = o.map((r, i) => { const v = mlp(w.enc.out, [...H[i], ...c]); return { ...r, s: r.s * Math.exp(on * clamp(v[0], -2, 2)), lam: r.lam * Math.exp(on * clamp(v[1], -2, 2)), bias: r.bias + 0.05 * on * Math.tanh(v[2]) }; });
     const d = mu.map((_, i) => on * P0[i][i] * sp(gl[i]) * Math.abs(Math.tanh(gl[p + i])));
     extra = { P: d.map((v, i) => d.map((_, j) => (i === j ? v : 0))), h: d.map((v, i) => v * Math.tanh(gl[p + i]) * Math.sqrt(w.cov[i][i])) };
   }
-  const f = fit(mu, P0, o, extra);
+  const f = fit(mu, P0, o, extra, 25, w.reach);
   return { ...f, male: g, predict: (m, surf = 'track') => { const d = Math.log(m), k = SURF[surf] ?? 1, [lt, J] = logTime(d, f.z); return answer(lt + off(k, d), Math.sqrt(w.s[k] ** 2 + quad(f.P, J)), 1 / w.tau[k]); } };
 }
 
@@ -203,6 +210,7 @@ export function curveProblem(kind, w) {
   const small = (v, max) => [v].flat().every((x) => fin(x) && Math.abs(x) <= max);
   if (w.cov.some((r, i) => r[i] > 4)) return 'weights.cov: a spread over 2 (log units) is not a running curve';
   if (!(small(w.q, 0.5) && w.q >= 0)) return 'weights.q must be between 0 and 0.5';
+  if (w.reach !== undefined && !(kind === 'speed-curve' && fin(w.reach) && w.reach >= 1 && w.reach <= 10)) return 'weights.reach: prior spreads after which the average runner stops pulling harder, 1 to 10';
   if ((kind === 'load-curve' || w.enc) && !(vec(w.gate, 2) && w.gate[0] >= 0 && w.gate[1] > 0)) return 'weights.gate: how many prior spreads from average the networks stay on, and how fast they fade (2 numbers)';
   if (kind === 'speed-curve') {
     if (!vec(w.off, 4) || !vec(w.offd, 4) || !vec(w.trend, 2)) return 'weights.off and offd need 4 numbers (cross country, track, indoor, road), weights.trend 2';

@@ -11,9 +11,9 @@ Kestrel is a free, open-source running coach. A large language model writes the 
 
 | Question | Result |
 |---|---|
-| Race times, college runners never seen in training | {{final_curve}}% error, against {{final_lite}}% for Kestrel's gradient-boosted trees, {{final_riegel}}% for Riegel and {{final_vdot}}% for VDOT |
-| A longer race predicted at a faster pace | 0% of runners, against {{lite_order}}% for the trees |
-| Races of recreational runners, a group it was never fitted on | {{vick_curve}}% error, against {{vick_riegel}}% for Riegel and {{vick_lite}}% for the trees |
+| Race times, college runners never seen in training | 4.11% error, against 4.39% for Kestrel's gradient-boosted trees, 5.76% for Riegel and 5.55% for VDOT |
+| A longer race predicted at a faster pace somewhere | Never, against 51% of race days for the trees |
+| Races of recreational runners, a group it was never fitted on | 5.92% error, against 6.57% for Riegel and 7.05% for the trees |
 | Marathon time from training alone, 2,127 held-out marathons | {{m_load}}% error with weekly load, {{m_set}}% without it. Boosted trees given the same inputs: {{m_treespp}}% |
 | Fitness from the heart rate of easy runs | Failed its test on 20 outside runners. Not shipped |
 | Plain lookups answered without the large model | {{w_cov}}% of them, with {{w_wrong}} wrong of {{w_answered}} answered |
@@ -45,7 +45,7 @@ The fit starts from a prior, one for women and one for men, and adds one term pe
 
 ### 2.3 The network only adjusts the terms
 
-A plain hierarchical model treats every result on a surface alike. A small set encoder ({{curve_weights}} weights in the whole model) reads all of a runner's results at once and adjusts, for each one, its spread, its expected slowdown and a small offset. It also adds one term of its own. All its outputs start at zero, so training starts from the plain model and the network has to earn each change. It never sees the distance being predicted. If it did, one runner would have a different curve for each question.
+A plain hierarchical model treats every result on a surface alike. A small set encoder (7,096 weights in the whole model) reads all of a runner's results at once and adjusts, for each one, its spread, its expected slowdown and a small offset. It also adds one term of its own. All its outputs start at zero, so training starts from the plain model and the network has to earn each change. It never sees the distance being predicted. If it did, one runner would have a different curve for each question.
 
 **The network goes quiet outside its range.** It learned from college runners. Our first version read a 45:00 5K as a bad day by a much faster runner and predicted 33:12, and past about 41 minutes a slower result gave a faster estimate. So every output of the network is multiplied by a gate. With *u* the distance between the runner's critical speed (from the plain fit) and the average, in prior spreads:
 
@@ -57,7 +57,7 @@ Everything is trained end to end by gradient descent through the fit, on how wel
 
 ### 2.4 Data and tests
 
-We used the National Running Club Database [3], collegiate results from 2003 on. The weights were fitted on release 2.0.0 (CC BY 4.0): {{n_train}} races by {{n_train_r}} runners. Testing used other runners from release 2.1.0. Athlete numbers differ between the releases, so we also dropped 23 training runners who share two or more exact results with a test runner under another number. A race is predicted only from the same runner's results in the two years before it.
+We used the National Running Club Database [3], collegiate results from 2003 on. The weights were fitted on release 2.0.0 (CC BY 4.0): 60,165 races by 12,260 runners. Testing used other runners from release 2.1.0. Athlete numbers differ between the releases, so we also dropped 23 training runners who share two or more exact results with a test runner under another number. A race is predicted only from the same runner's results in the two years before it.
 
 First, does the shape matter? With no network, on development set A (6,629 races, 1,567 runners):
 
@@ -71,30 +71,36 @@ First, does the shape matter? With no network, on development set A (6,629 races
 
 The fade earns nothing here, because college runners rarely race past 35 minutes. We keep it for the marathon, below. The family matters less than one would think: all but the first two are within 0.02 points.
 
-Then the network, over three seeds: 4.19%, 4.19% and 4.17% (4.20% without the fade). The best on set A was scored on set B and then once on the frozen test set:
+These runs came before the overlap above was found, and differ by at most a few hundredths of a point when it is removed. Then the network, with the overlap gone, over three seeds: 4.20%, 4.22% and 4.19%. The best on set A was scored on set B and then once on the frozen test set:
 
 | Model | Set A | Set B | Frozen test |
 |---|---|---|---|
-| Kestrel Curve | {{A_curve}}% | {{B_curve}}% | {{final_curve}}% |
-| KestrelPredict-Lite (150 trees) | 4.34% | 4.27% | {{final_lite}}% |
-| Daniels VDOT, nearest result | 5.40% | 5.31% | {{final_vdot}}% |
-| Riegel, nearest result | 5.68% | 5.58% | {{final_riegel}}% |
-| Curve minus Lite, 95% interval | {{A_ci}} | {{B_ci}} | {{final_ci}} |
-| Races inside the 80% range | {{A_cov}}% | {{B_cov}}% | {{final_cov}}% |
+| Kestrel Curve | 4.19% | 4.08% | 4.11% |
+| KestrelPredict-Lite (150 trees) | 4.34% | 4.27% | 4.39% |
+| Daniels VDOT, nearest result | 5.40% | 5.31% | 5.55% |
+| Riegel, nearest result | 5.68% | 5.58% | 5.76% |
+| Curve minus Lite, 95% interval | −0.22 to −0.09 | −0.26 to −0.11 | −0.45 to −0.12 |
+| Races inside the 80% range | 81.7% | 82.2% | 78.6% |
 
-{{final_text}}
+The frozen test set (2,594 races, 674 runners) was opened once, after the weights were fixed. The curve beat the trees there by 0.27 points and Riegel by 1.65.
 
-The gain depends on how much the runner has raced. With one earlier result the curve is no better than the trees. With six or more it is about 0.4 points better on both sets.
+The gain depends on how much the runner has raced. With one earlier result the curve is no better than the trees. With six or more it is 0.42 points better on set B and again on the frozen test. The same goes for distance: where the runner has raced the distance before, the curve is ahead, and where the nearest result is more than twice as long or short the two are level.
 
-**Order.** We asked both models for ten distances from 400 m to the half marathon for 600 runners. The trees gave a longer race a faster pace somewhere for {{lite_order}}% of them. The curve cannot, on any surface: the extra time a surface costs is never allowed to shrink with distance.
+**Order.** We asked both models for ten distances from 400 m to the half marathon for 600 race days drawn from the frozen test set. The trees gave a longer race a faster pace somewhere on 51% of them. The curve cannot, on any surface: the extra time a surface costs is never allowed to shrink with distance.
 
 ### 2.5 Runners unlike the ones it learned from
 
-College runners are fast and young. Vickers and Vertosick [21] surveyed 2,303 recreational runners, aged 18 and up, who gave their times from 5 km to the marathon. The median 5 km is about {{vick_5k}} minutes. We predicted each race from the same runner's other races and fitted nothing. Half of the runners were used while designing the gate, the other half were scored once, at the end:
+College runners are fast and young. Vickers and Vertosick [21] surveyed 2,303 recreational runners, aged 18 and up, who gave their times from 5 km to the marathon. The median 5 km is about 24.5 minutes. We predicted each race from the same runner's other races and fitted nothing. Half of the runners were used while designing the gate, the other half were scored once, at the end:
 
-{{vick_table}}
+| Error on the sealed half (2,190 races, 930 runners) | All | 5 km under 20 min | 20 to 25 | 25 to 30 | Over 30 | Marathon |
+|---|---|---|---|---|---|---|
+| Kestrel Curve | 5.92% | 4.78% | 4.71% | 6.64% | 9.47% | 7.93% |
+| The same without its network | 5.98% | 4.48% | 5.08% | 6.25% | 9.62% | 6.09% |
+| Riegel, nearest result | 6.57% | 4.96% | 5.43% | 6.72% | 11.48% | 7.78% |
+| Daniels VDOT, nearest result | 6.73% | 4.95% | 5.56% | 6.95% | 11.70% | 8.03% |
+| KestrelPredict-Lite | 7.05% | 6.10% | 6.36% | 7.01% | 10.29% | 9.28% |
 
-{{vick_text}}
+The curve is 0.65 points better than Riegel (95% interval 0.43 to 0.89) and 1.13 better than the trees (0.88 to 1.35), and its 80% range held 83.5% of the times. The credit goes to the curve and not to the network, which adds 0.07 points here (−0.07 to 0.20, so possibly nothing) and does harm at the marathon, 7.93% against 6.09%. College results say little about 42 km. The curve also runs a little fast for this group, by 2.8% on average and 6.6% at the marathon. That is the gap section 3 tries to fill.
 
 ## 3. Adding training
 
@@ -193,9 +199,9 @@ The parts are known: power-duration curves [1, 2, 12, 13, 14], hierarchical crit
 
 ```
 python3 research/curve/data_nrcd.py <data>            # then again with --train
-python3 research/curve/train_nrcd.py <data> omni4 --enc --epochs 14 --seed 2 --tag {{race_tag}}
-python3 research/curve/eval_nrcd.py <data> {{race_tag}} omni4 B --enc --order
-python3 research/curve/eval_vickers.py <data> test {{race_tag}}
+python3 research/curve/train_nrcd.py <data> omni4 --enc --epochs 14 --seed 2 --tag v5_enc_s2
+python3 research/curve/eval_nrcd.py <data> v5_enc_s2 omni4 B --enc --order
+python3 research/curve/eval_vickers.py <data> test v5_enc_s2
 python3 research/curve/data_bmclab.py <data> && python3 research/curve/train_load.py <data> load --final
 python3 research/windhover/data.py <data> --n 150000 && python3 research/windhover/model.py <data> {{w_args}}
 python3 research/windhover/final.py <data>

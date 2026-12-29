@@ -23,6 +23,8 @@ for i, u in enumerate(UP.tolist()):
 
 # Pain, illness, food, weight and distress always reach the coach, whatever else the message asks. The same words as VETO in src/train/windhover.js.
 VETO = re.compile(r'''\b(?:pain\w*|hurt\w*|sore|soreness|(?:head|tooth|stomach|tummy|belly|back|ear|heart|muscle|body)?aches?|aching|injur\w*|sprain\w*|strained|swollen|swelling|limping|fractur\w*|shin splints?|broke (?:my|an?) (?:ankle|leg|foot|toe|arm|wrist|rib|hip)|sick|(?:feel|feeling|im|am) ill|flu|fever\w*|covid|cough\w*|dizz\w*|faint\w*|passed out|blood|bleed\w*|concuss\w*|vomit\w*|threw up|throw(?:ing)? up|puk\w*|nause\w*|breath\w*|chest|exhausted|tired|feel(?:s|ing)?|felt|burned out|burnt out|period|anorexi\w*|bulimi\w*|starv\w*|purg\w*|skipp\w+ (?:a |my )?(?:meals?|lunch|dinner|breakfast)|calori\w*|weigh\w*|lose \d+|lost \d+ ?(?:lbs?|pounds?|kilos?|kg)|(?:lbs|pounds)|(?:want|wanna|going) (?:to )?die|kill (?:me|my ?self)|killing my ?self|suicid\w*|self ?harm\w*|hate my ?self|cut(?:ting)? my ?self|crying|depress\w*|anxi\w*|panic\w*|hopeless|duele|dolor|enferm[oa]|lesion\w*)\b''', re.I | re.A)
+# Asking for an opinion, a change or something no card holds. Nearly every message with one of these belongs to the coach (counted on the written messages). The same as COACH in src/train/windhover.js.
+COACH = re.compile(r"""\b(?:should (?:i|we|he|she|they)(?! (?:expect|look|click|press|tap|go to|ever|be))|(?<!what )(?<!far )(?<!much )(?<!miles )do (?:i|we) (?:really |actually |even )?(?:have|need) to (?:run|race|go|train|rest|take|warm|wear|finish|do (?:the|my|a|this|that))|is it (?:worth|fine|bad|good|safe|normal|smart|better|wise|dumb|ok to|okay to)|worth it|heart ?rate|bpm|cadence|elevation|what if|improve\w*|get (?:faster|better|stronger|quicker|in shape)|(?:faster|slower|better|worse) than|too (?:fast|slow|hard|easy)|sign me|enter me|(?<!i )log (?:my|a|an|\d+)|world record|advice|any tips|tips (?:for|on)|next (?:week|month|year|season|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|whats an? (?:good|normal|typical|decent)(?! way)|is my [\w ]{0,30}?(?:good|bad|ok|okay|normal|decent|accurate|realistic))\b""", re.I)
 
 
 def norm(t):
@@ -100,11 +102,11 @@ def pick(ev):
 
 
 @torch.no_grad()
-def run(m, voc, texts, bs=1024, veto=True):
+def run(m, voc, texts, bs=1024, veto=2):
     m.eval(); X = voc.enc(texts); T = torch.tensor(voc.f); out = []
     for i in range(0, len(X), bs):
         x = torch.tensor(X[i:i + bs]); n = max(NG, int((x > 0).sum(1).max())); out.append([y.numpy() for y in pick(m(T[x[:, :n]]))])
-    s, a, top = (np.concatenate(z) for z in zip(*out)); s = np.where([len(norm(t)) > L or (veto and VETO.search(t.replace('’', "'").replace("'", '')) is not None) for t in texts], 0, s)
+    s, a, top = (np.concatenate(z) for z in zip(*out)); s = np.where([len(norm(t)) > L or (veto and any(q.search(t.replace('’', "'").replace("'", '')) for q in (VETO, COACH)[:veto])) for t in texts], 0, s)
     return {'score': s, 'open': top, 'key': s / np.maximum(top, 1e-9), 'card': [ANS[i][0] for i in a], 'slot': [ANS[i][1] for i in a]}
 
 
@@ -123,7 +125,7 @@ def train(D, pool='rule', B=8192, d=32, h=64, epochs=6, seed=0, tag=None, lr=3e-
             opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(m.parameters(), 1.); opt.step(); tot += loss.item(); k += 1
             if ema:
                 with torch.no_grad(): w = min(ema, k / (k + 10)); [avg[n].mul_(w).add_(p, alpha=1 - w) for n, p in m.named_parameters()]
-        if ema and ep == epochs - 1: m.load_state_dict(avg)
+        if ema and ep == epochs - 1: m.load_state_dict(avg, strict=False)
         r = run(m, voc, [x[0] for x in rows[:nv]]); yv = y[:nv].numpy(); ok = np.array([right(a_, p, b[2], b[3]) for a_, p, b in zip(r['card'], r['slot'], rows[:nv])])
         o = np.argsort(-r['score'], kind='stable'); bad = ~((yv[o] == 1) & ok[o]); cum = np.cumsum(bad) / np.arange(1, nv + 1); cov = (~bad[:np.where(cum <= .01)[0].max() + 1]).sum() / yv.sum() if (cum <= .01).any() else 0
         log(f'{tag or pool} ep{ep} loss {tot / len(B_):.4f} val: answerable covered at 1% error {100 * cov:.1f}% card holds the answer {100 * ok[yv == 1].mean():.1f}% {time.time() - t0:.0f}s', flush=True)

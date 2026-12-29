@@ -95,18 +95,23 @@ def emg_quantile(q, s, lam):
 
 
 # ---- the factor layer ----
-def fit(fam, mu0, P0, logd, y, s, lam, mask, bias, extra=None, iters=25):
+def fit(fam, mu0, P0, logd, y, s, lam, mask, bias, extra=None, iters=25, reach=None):
     """Posterior mode and precision of z: prior N(mu0, P0^-1) times one factor per result (B x H), times an optional extra
     factor (precision, information relative to mu0) from another encoder. Newton steps in information form, each kept only if
-    the fit improves (halved otherwise). The search carries no gradient; two last steps from the mode, which move nothing, do."""
+    the fit improves (halved otherwise). The search carries no gradient; two last steps from the mode, which move nothing, do.
+    reach: past this many prior spreads the average runner's pull stops growing (a Huber prior). A slow race's pull is capped at lam, so with a
+    plain Gaussian prior every result slower than some point was read as the same runner on a worse day."""
     p = mu0.shape[-1]
 
     def parts(z, lt0, grad=True):
-        lt, J = log_time(fam, logd, z.unsqueeze(-2).expand(*logd.shape, p), lt0); r = y - bias - lt; sc, h = emg_factor(r, s, lam); sc = sc * mask; h = h * mask; dz = z - mu0; Pd = torch.einsum('bij,bj->bi', P0, dz)
-        P = P0 + torch.einsum('bh,bhi,bhj->bij', h, J, J); g = torch.einsum('bh,bhi->bi', sc, J) - Pd
+        lt, J = log_time(fam, logd, z.unsqueeze(-2).expand(*logd.shape, p), lt0); r = y - bias - lt; sc, h = emg_factor(r, s, lam); sc = sc * mask; h = h * mask; dz = z - mu0; Pd = torch.einsum('bij,bj->bi', P0, dz); Pp = P0; pr = .5 * (dz * Pd).sum(1)
+        if reach is not None:
+            u = (2 * pr).clamp_min(1e-12).sqrt(); far = u > reach; w = torch.where(far, reach / u, torch.ones_like(u)); pr = torch.where(far, reach * u - .5 * reach ** 2, pr)
+            Pp = w[:, None, None] * P0 - (far * .98 * w / u ** 2)[:, None, None] * Pd.unsqueeze(2) * Pd.unsqueeze(1); Pd = w.unsqueeze(1) * Pd
+        P = Pp + torch.einsum('bh,bhi,bhj->bij', h, J, J); g = torch.einsum('bh,bhi->bi', sc, J) - Pd
         if extra is not None: Ed = torch.einsum('bij,bj->bi', extra[0], dz); P = P + extra[0]; g = g + extra[1] - Ed
         if grad: return lt, P, g, None
-        o = (emg_nll(r, s, lam) * mask).sum(1) + .5 * (dz * Pd).sum(1)
+        o = (emg_nll(r, s, lam) * mask).sum(1) + pr
         return lt, P, g, o if extra is None else o + .5 * (dz * Ed).sum(1) - (extra[1] * dz).sum(1)
 
     full = (mu0, P0, logd, y, s, lam, mask, bias, extra)

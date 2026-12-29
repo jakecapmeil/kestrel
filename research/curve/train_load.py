@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from curve import FAMILIES, emg_nll, emg_quantile, fit, log_time
 from data_bmclab import FEATS
 from train_nrcd import OPEN, inside
-GATE = OPEN
+GATE = (2., 1.)
 sp = nn.functional.softplus; inv = lambda x: math.log(math.expm1(x)); LM = math.log(42195.)
 
 

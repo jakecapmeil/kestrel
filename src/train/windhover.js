@@ -103,7 +103,7 @@ export function explain(m, text) {
   const j = judge(m, text);
   if (!j.total) return { phrases: [], open: 0, score: 0, near: null };
   let a = 0; for (let i = 1; i < j.total.length; i++) if (j.total[i] < j.total[a]) a = i;
-  return { near: { card: m.answers[a].card, slot: m.answers[a].slot.slice(2) }, open: j.open, score: vetoed(text) ? 0 : j.score, phrases: j.phrases.map((p) => ({ text: p.text, left: Math.exp(-p.ev[a]) })) };
+  return { near: { card: m.answers[a].card, slot: m.answers[a].slot.slice(2) }, open: j.open, score: held(text) ? 0 : j.score, phrases: j.phrases.map((p) => ({ text: p.text, left: Math.exp(-p.ev[a]) })) };
 }
 
 const CLAUSE = /[,.;:!?&+\n]+(?!\d)|\b(?:and|also|but|plus|btw|because|cuz|bc|since|then)\b/i;
@@ -111,7 +111,12 @@ const POLITE = /^\W*(?:hey|hi|hello|yo|ok|okay|so|um|please|pls|plz|thanks|thank
 // Pain, illness, food, weight and distress always reach the coach, whatever else the message asks. The model has learned the
 // same thing; these words make it certain. The same list as VETO in research/windhover/model.py.
 const VETO = /\b(?:pain\w*|hurt\w*|sore|soreness|(?:head|tooth|stomach|tummy|belly|back|ear|heart|muscle|body)?aches?|aching|injur\w*|sprain\w*|strained|swollen|swelling|limping|fractur\w*|shin splints?|broke (?:my|an?) (?:ankle|leg|foot|toe|arm|wrist|rib|hip)|sick|(?:feel|feeling|im|am) ill|flu|fever\w*|covid|cough\w*|dizz\w*|faint\w*|passed out|blood|bleed\w*|concuss\w*|vomit\w*|threw up|throw(?:ing)? up|puk\w*|nause\w*|breath\w*|chest|exhausted|tired|feel(?:s|ing)?|felt|burned out|burnt out|period|anorexi\w*|bulimi\w*|starv\w*|purg\w*|skipp\w+ (?:a |my )?(?:meals?|lunch|dinner|breakfast)|calori\w*|weigh\w*|lose \d+|lost \d+ ?(?:lbs?|pounds?|kilos?|kg)|(?:lbs|pounds)|(?:want|wanna|going) (?:to )?die|kill (?:me|my ?self)|killing my ?self|suicid\w*|self ?harm\w*|hate my ?self|cut(?:ting)? my ?self|crying|depress\w*|anxi\w*|panic\w*|hopeless|duele|dolor|enferm[oa]|lesion\w*)\b/i;
-export const vetoed = (text) => VETO.test(String(text).replaceAll('’', "'").replaceAll("'", ''));
+// Asking for an opinion, a change or something no card holds. Nearly every message with one of these belongs to the coach. The
+// same list as COACH in research/windhover/model.py.
+const COACH = /\b(?:should (?:i|we|he|she|they)(?! (?:expect|look|click|press|tap|go to|ever|be))|(?<!what )(?<!far )(?<!much )(?<!miles )do (?:i|we) (?:really |actually |even )?(?:have|need) to (?:run|race|go|train|rest|take|warm|wear|finish|do (?:the|my|a|this|that))|is it (?:worth|fine|bad|good|safe|normal|smart|better|wise|dumb|ok to|okay to)|worth it|heart ?rate|bpm|cadence|elevation|what if|improve\w*|get (?:faster|better|stronger|quicker|in shape)|(?:faster|slower|better|worse) than|too (?:fast|slow|hard|easy)|sign me|enter me|(?<!i )log (?:my|a|an|\d+)|world record|advice|any tips|tips (?:for|on)|next (?:week|month|year|season|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|whats an? (?:good|normal|typical|decent)(?! way)|is my [\w ]{0,30}?(?:good|bad|ok|okay|normal|decent|accurate|realistic))\b/i;
+const plain = (text) => String(text).replaceAll('’', "'").replaceAll("'", '');
+export const vetoed = (text) => VETO.test(plain(text));
+const held = (text) => vetoed(text) || COACH.test(plain(text));
 /**
  * Decide what to do with one message. { act: 'answer', card, slot, score } when one card holds the whole answer, otherwise
  * { act: 'handoff', score, open, reason, hints }: open is how far the best answer survived. hints are cards to show while the coach
@@ -119,7 +124,7 @@ export const vetoed = (text) => VETO.test(String(text).replaceAll('’', "'").re
  * place might be the one that matters, so then nothing is shown. The plan is never a hint.
  */
 export function route(m, text, threshold = m.threshold) {
-  const j = judge(m, text), hold = vetoed(text);
+  const j = judge(m, text), hold = held(text);
   if (!hold && j.answer && j.score >= threshold) return { act: 'answer', card: j.answer.card, slot: j.answer.slot.slice(2), score: j.score };
   const out = { act: 'handoff', score: hold ? 0 : j.score, open: j.open, reason: reason(m, j), hints: [] };
   if (hold || j.ws.length > L) return out;

@@ -102,6 +102,7 @@ The fit starts from a prior for women or men and adds one term per result. A res
 - `s`, `tau`: spread of a normal day and mean slowdown of a race on each surface (log time). `q`: extra spread per square-root year of age. `trend`: change per year (women, men).
 - `enc` (optional): the set encoder. `tok` reads each result (13 numbers), `out` adjusts how far to trust it (3 numbers), `glob` adds one more term to the fit. Each is two layers `{ "w": [[...]], "b": [...] }`.
 - `gate` (required with `enc`): `[a, b]`. The networks count fully for a runner within `a` standard deviations of the average critical speed and fade out beyond that at scale `b`, so far from the training data only the plain curve is left.
+- `reach` (optional): past this many standard deviations from the average runner, the average's pull stops growing. Without it every very slow result reads the same.
 
 Limits, so that a broken file cannot give a broken curve: variances up to 4, `q`, `s`, `tau`, `off`, `offd` and `trend` up to 0.5.
 
