@@ -5,6 +5,9 @@
 //   lite-trees      race      KestrelPredict-Lite format: boosted trees over a log-seconds residual on a weighted-Riegel baseline.
 //   short-pairs     short     KestrelPredict-Short format: log-log lines between event pairs, inverse-variance combined.
 //   marathon-trees  marathon  KestrelPredict-Marathon format: boosted trees over 16 weeks of training features.
+//   speed-curve     race      Kestrel Curve format: one speed-duration curve per runner (src/curve.js), fitted to all their results.
+//   load-curve      marathon  the same curve from training days plus 26 weeks of load.
+//   router          route     Windhover format (src/train/windhover.js): which questions the app answers itself.
 //   riegel          race | short   t2 = t1 * (d2/d1)^exponent from the nearest PR, with a log-SD for the range.
 //
 // The evaluators are the Kestrel ones (src/pacemodel.js, src/shortmodel.js, src/marathon.js) with the model passed in;
@@ -17,11 +20,16 @@ import RIEGEL from '../models/riegel.json' with { type: 'json' };
 import VDOT from '../models/vdot.json' with { type: 'json' };
 import TANDA from '../models/tanda-2011.json' with { type: 'json' };
 import VC_FLAT from '../models/vc-flat-factor.json' with { type: 'json' };
+import CURVE from '../models/kestrel-curve.json' with { type: 'json' };
+import CURVE_MARATHON from '../models/kestrel-curve-marathon.json' with { type: 'json' };
+import WINDHOVER from '../models/windhover.json' with { type: 'json' };
+import { fitCurve, loadCurve, describe, speedScore, curveProblem } from './curve.js';
+import { routerProblem } from './train/windhover.js';
 
 // The platform's name, in one place. Server text uses it directly; /api/config hands it to the browser.
 export const PLATFORM_NAME = 'Kestrel Lab';
 
-export const BUILTIN = [LITE, SHORT, MARATHON, RIEGEL, VDOT, TANDA, VC_FLAT].map((m) => ({ ...m, id: `kestrel/${m.slug}`, builtin: true }));
+export const BUILTIN = [LITE, SHORT, MARATHON, CURVE, CURVE_MARATHON, RIEGEL, VDOT, TANDA, VC_FLAT, WINDHOVER].map((m) => ({ ...m, id: `kestrel/${m.slug}`, builtin: true }));
 
 
 // PURPOSES are the places in the app where a model does a job. A published model declares exactly one (its `task`),
@@ -34,6 +42,8 @@ export const PURPOSES = {
   // Any course in the catalogue (src/train/courses.js, built in or added by people) can have its own model, per course or per distance.
   course: { group: 'Course', label: 'What a flat-course time is worth on a course (Van Cortlandt, Franklin Park, ...)', model: true },
   coach: { group: 'Coach', label: 'Coaching chat and run reports', model: false },
+  // Built in, not picked: it sits in front of whichever coach you chose.
+  route: { group: 'Coach', label: 'Instant answers: which questions the app answers itself', model: false },
 };
 // The purposes a weights file can fill.
 export const TASKS = Object.fromEntries(Object.entries(PURPOSES).filter(([, p]) => p.model).map(([k, p]) => [k, p.label]));
@@ -60,10 +70,12 @@ export const courseSlot = (slot) => { const m = COURSE_SLOT.exec(slot); return m
 
 export const KINDS = {
   'lite-trees': ['race'], 'short-pairs': ['short'], 'marathon-trees': ['marathon'], riegel: ['race', 'short'],
+  'speed-curve': ['race'], 'load-curve': ['marathon'],
   vdot: ['race'], tanda: ['marathon'], 'course-transfer': ['course'],
   // An open-weight language model card for the coach. Not a predictor: it points at weights hosted elsewhere and can
   // never be picked for a prediction purpose (`coach` is not in TASKS).
   llm: ['coach'],
+  router: ['route'],
 };
 export const LITE_FEATS = LITE.weights.feats;
 export const MARATHON_FEATS = MARATHON.weights.feats;
@@ -312,6 +324,49 @@ export function marathonPredict(w, training, today) {
   return { sec: Math.exp(mu), lo: Math.exp(mu + iv[0]), hi: Math.exp(mu + iv[1]), feats: f, run_days: [...byDay.values()].filter((d) => d.km >= 1).length };
 }
 
+// ---------- speed-curve and load-curve (src/curve.js) ----------
+
+// Sex not given: both curves, the geometric mean of the times and the wider range.
+const bothSexes = (one, sex) => {
+  if (sex) return one(sex === 'm' ? 1 : 0);
+  const a = one(0);
+  const b = one(1);
+  return a && b ? { ...b, sec: Math.sqrt(a.sec * b.sec), lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi) } : null;
+};
+const sound = (r) => (r && [r.sec, r.lo, r.hi].every((x) => Number.isFinite(x) && x > 0) ? r : null);
+
+// results: [{ m, sec, surf, days? }], days = how long ago (a year when not given).
+export const curvePredict = (w, results, target, sex) => bothSexes((male) => sound(fitCurve(w, results, male)?.predict(target.m, target.surf)), sex);
+
+// training: [{ date, miles, minutes }], as marathonPredict, but up to 26 weeks of it.
+export function loadCurvePredict(w, training, today, sex = '', age = 3) {
+  const t0 = dayNumber(today);
+  const byDay = new Map();
+  for (const d of training) {
+    const off = t0 - dayNumber(d.date);
+    if (!(d.miles > 0 && d.minutes > 0) || d.type === 'cross-train' || off < 1 || off > 182) continue;
+    const e = byDay.get(off) || { off, ago: off, km: 0, min: 0 };
+    e.km += d.miles * KM_PER_MI;
+    e.min += d.minutes;
+    byDay.set(off, e);
+  }
+  const days = [...byDay.values()];
+  const recent = days.filter((d) => d.off <= 112);
+  const f = marathonFeatures(recent);
+  if (!f) return null;
+  // Weeks before the log begins are unknown, not zero.
+  const span = Math.max(112, ...byDay.keys());
+  const r = bothSexes((male) => sound(loadCurve(w, days, male, age, span)), sex);
+  return r && { sec: r.sec, lo: r.lo, hi: r.hi, feats: f, run_days: recent.filter((d) => d.km >= 1).length };
+}
+
+// Every marathon model behind one call.
+export function marathonAny(model, training, today, sex = '') {
+  if (model.kind === 'tanda') return tandaPredict(model.weights, training, today);
+  if (model.kind === 'load-curve') return loadCurvePredict(model.weights, training, today, sex);
+  return marathonPredict(model.weights, training, today);
+}
+
 // ---------- riegel ----------
 
 function riegelPredict(w, results, target) {
@@ -405,6 +460,7 @@ export function predictEvent(model, prs, ev, sex) {
   if (!others.length) return null;
   if (model.kind === 'riegel') return riegelPredict(w, others, ev);
   if (model.kind === 'vdot') return vdotPredict(w, others.filter((p) => !p.steeple), ev);
+  if (model.kind === 'speed-curve') return curvePredict(w, others.filter((p) => !p.steeple), ev, sex);
   if (model.kind === 'lite-trees') {
     const results = others.filter((p) => !p.steeple);
     if (!results.length) return null;
@@ -515,6 +571,8 @@ export function validateModel(m) {
     if (!text(m.trained_on, 2000) || !m.trained_on.trim()) throw new ModelError('trained_on is required for a language model: say what data it was fine-tuned on and under which licence');
     weights = checkLlm(w);
   }
+  if (m.kind === 'speed-curve' || m.kind === 'load-curve') { const e = curveProblem(m.kind, w); if (e) throw new ModelError(e); }
+  if (m.kind === 'router') { const e = routerProblem(w); if (e) throw new ModelError(e); }
   if (m.kind === 'lite-trees') checkTrees(w, LITE_FEATS);
   if (m.kind === 'marathon-trees') checkTrees(w, MARATHON_FEATS);
   if (m.kind === 'vdot') {
@@ -586,15 +644,26 @@ export function modelSet(picked = {}, sex = '') {
   const shortEvents = short.kind === 'short-pairs' ? short.weights.events : SHORT_METERS;
   const label = (m) => ({ name: m.name, version: m.version || '' });
 
-  // results: [{ m, sec, surf }]  target: { m, surf }  event: Fitness event key -> { sec, lo, hi, buckets } | null
+  // One curve per set of results, whichever distance it is asked for.
+  let fitted = null;
+  const curveOf = (model, results, male) => {
+    if (fitted?.results !== results || fitted.model !== model) fitted = { results, model, by: [] };
+    return (fitted.by[male] ??= fitCurve(model.weights, results, male));
+  };
+
+  // results: [{ m, sec, surf, days? }]  target: { m, surf }  event: Fitness event key -> { sec, lo, hi, buckets } | null
   function raceAny(results, target, event) {
     const model = forSlot('race', event, race);
     const clean = (results || []).filter((r) => r && r.m > 0 && r.sec > 0);
     if (!clean.length) return null;
     if (model.kind === 'riegel') { const r = riegelPredict(model.weights, clean, target); return r && { ...r, buckets: 1 }; }
     if (model.kind === 'vdot') { const r = vdotPredict(model.weights, clean, target); return r && { ...r, buckets: 1 }; }
-    const one = (male) => liteOne(model.weights, clean, { ...target, male });
     const buckets = liteFeatures(clean, target).n_buckets;
+    if (model.kind === 'speed-curve') {
+      const r = bothSexes((male) => sound(curveOf(model, results, male)?.predict(target.m, target.surf)), sex);
+      return r && { ...r, buckets, curve: true };
+    }
+    const one = (male) => liteOne(model.weights, clean, { ...target, male });
     if (sex) { const r = one(sex === 'm' ? 1 : 0); return r && { ...r, buckets }; }
     const a = one(0);
     const b = one(1);
@@ -621,7 +690,19 @@ export function modelSet(picked = {}, sex = '') {
   function marathonFrom(workouts, today) {
     const training = (workouts || []).filter((w) => w.category !== 'crosstrain')
       .map((w) => ({ date: w.date, miles: w.distance_mi, minutes: (w.moving_sec || 0) / 60 }));
-    return marathon.kind === 'tanda' ? tandaPredict(marathon.weights, training, today) : marathonPredict(marathon.weights, training, today);
+    return marathonAny(marathon, training, today, sex);
+  }
+
+  // The runner's curve in numbers, when the race model is one: top speed, critical speed, D', each with one standard error,
+  // and a 0-100 score (the predicted 5K speed as a share of the world record's). Needs the sex the curve is for.
+  // With `line`, also the time and 80% range at distances from 400 m to the half marathon, to draw it.
+  function curveNumbers(results, line = false) {
+    if (race.kind !== 'speed-curve' || !sex || !results?.length) return null;
+    const male = sex === 'm' ? 1 : 0;
+    const f = curveOf(race, results, male);
+    const five = sound(f?.predict(5000));
+    return five ? { ...describe(f.z, f.P), score: speedScore(five.sec, male), score_range: [speedScore(five.hi, male), speedScore(five.lo, male)],
+      ...(line ? { line: [400, 600, 800, 1200, 1609.344, 2400, 3200, 5000, 8000, 10000, 16093.4, 21097.5].map((m) => { const r = f.predict(m); return [m, r.sec, r.lo, r.hi]; }) } : {}) } : null;
   }
 
   // The model for a course at a distance: that distance's slot (within 3%, since GPS distances wobble), then the
@@ -641,7 +722,7 @@ export function modelSet(picked = {}, sex = '') {
   const toFlatSec = (course, courseSec, m, factor = 1) => { const mod = courseModel(course, m); return mod ? toFlat(mod.weights, courseSec, sex) : courseSec / factor; };
 
   return {
-    raceAny, shortAny, marathon: marathonFrom,
+    raceAny, shortAny, marathon: marathonFrom, curveNumbers,
     shortSource: (m, sec) => shortSourceIn(shortEvents, m, sec),
     toCourse: toCourseSec, toFlat: toFlatSec,
     // The time ratio course/flat for a run of this many seconds (conditionsOf multiplies by it).

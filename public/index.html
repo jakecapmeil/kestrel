@@ -1283,6 +1283,13 @@
   .kai-msg.kai{align-self:flex-start;background:var(--bg);border-bottom-left-radius:var(--r-xs);}
   .kai-msg.user{align-self:flex-end;background:var(--fill);color:var(--on-fill);border-bottom-right-radius:var(--r-xs);}
   .kai-msg.typing{color:var(--ink-soft);}
+  .kai-card{white-space:normal;display:grid;gap:6px;min-width:min(260px,70vw);}
+  .kai-card p,.kai-card dl,.kai-card dd{margin:0;}
+  .kai-card dl{display:grid;gap:4px;}
+  .kai-card dl div{display:flex;justify-content:space-between;gap:var(--sp-3);}
+  .kai-card dt{color:var(--ink-soft);flex:none;}
+  .kai-card dd{font-weight:600;text-align:right;font-variant-numeric:tabular-nums;}
+  .kai-card small{color:var(--ink-soft);}
   .kai-saved{align-self:flex-start;display:flex;flex-wrap:wrap;gap:4px;margin-top:-2px;}
   .kai-saved span{font-size:var(--fs-caption);font-weight:600;background:var(--int-1-bg);color:var(--int-1-ink);border-radius:var(--r-pill);padding:2px 8px;}
   .kai-compose{display:flex;gap:var(--sp-2);align-items:flex-end;}
@@ -2186,6 +2193,7 @@
           <div class="new-prs" id="fitNewPrs" style="display:none;"></div>
           <div class="fit-hero" id="fitHero"></div>
           <div class="fit-table" id="fitTable"></div>
+          <div class="fit-hero u-mt2" id="fitCurve"></div>
           <div class="fit-trend" id="fitTrend"></div>
           <div class="hint u-mt2" id="predNote"></div>
         </section>
@@ -4650,7 +4658,12 @@ async function startKaiChat(){
   if(kaiChat.personId !== activePersonId) await newKaiChat();
 }
 
-async function askCoachNow(){
+// A card of the runner's own numbers (src/train/cards.js). Nothing on it is written by a model.
+function kaiCard(c, alone){
+  return `<div class="kai-card"><b>${escapeHtml(c.title)}</b>${c.rows.length ? `<dl>${c.rows.map(([k, v])=>`<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl>` : `<p>${escapeHtml(c.answer)}</p>`}${c.note ? `<small>${escapeHtml(c.note)}</small>` : ''}<small>From your Kestrel numbers.${alone ? ' <button type="button" class="link-btn" data-coach>Ask the coach instead</button>' : ''}</small></div>`;
+}
+
+async function askCoachNow(skipQuick){
   const q = $('askInput').value.trim();
   if(!q || !isRealPerson() || $('askBtn').disabled) return;
   const personId = activePersonId;
@@ -4659,6 +4672,18 @@ async function askCoachNow(){
   kaiBubble('user', escapeHtml(q));
   const typing = kaiBubble('kai typing', 'Kestrel AI is thinking…');
   $('askBtn').disabled = true; $('askStatus').textContent = '';
+  // A plain lookup gets its card straight away; otherwise any card that helps shows while the coach writes.
+  const quick = skipQuick ? null : await window.kestrelQuick?.(kaiChat.turns.slice(-3));
+  if(personId !== activePersonId){ $('askBtn').disabled = false; typing.remove(); return; }
+  if(quick?.card){
+    $('askBtn').disabled = false; typing.remove();
+    kaiChat.turns.push({ role: 'kai', text: quick.card.answer, model: 'Instant answer' });
+    const el = kaiBubble('kai', kaiCard(quick.card, true));
+    el.querySelector('[data-coach]').onclick = ()=>{ if($('askBtn').disabled) return; kaiChat.turns.splice(kaiChat.turns.length - 2, 2); el.previousElementSibling?.remove(); el.remove(); $('askInput').value = q; askCoachNow(true); };
+    saveKaiChat();
+    return;
+  }
+  (quick?.hints || []).forEach(c=> $('kaiThread').insertBefore(kaiBubble('kai', kaiCard(c)), typing));
   const res = await window.kestrelAsk(kaiChat.turns.slice(-12));
   $('askBtn').disabled = false;
   typing.remove();
@@ -5435,7 +5460,7 @@ function wireUI(){
   $('tmCant').addEventListener('click', ()=> openKai("I can't do today's run as planned because ", false));
   $('tmAsk').addEventListener('click', ()=> openKai());
   $('tmReset').addEventListener('click', ()=>{ const t = kaiData?.today; if(t) resetPlanDay(t.date, t.source === 'auto'); });
-  $('askBtn').addEventListener('click', askCoachNow);
+  $('askBtn').addEventListener('click', ()=> askCoachNow());
   $('askInput').addEventListener('keydown', (e)=>{ if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); askCoachNow(); } });
   $('bodyKaiBtn').addEventListener('click', ()=> openKai());
   $('coachSource').querySelectorAll('[data-src]').forEach(b=> b.addEventListener('click', ()=>{
@@ -6277,7 +6302,7 @@ async function renderFitness(refresh){
     $('fitHero').innerHTML = '';
     fitLast = null; fitEditing = false; $('fitEdit').style.display = 'none';
     $('fitTable').innerHTML = '<div class="fit-empty hint">Pick your name to see your Fitness States.</div>';
-    ['fitTrend','fitZones','fitSources','fitBadge','predNote'].forEach(id=> $(id).innerHTML = '');
+    ['fitTrend','fitZones','fitSources','fitBadge','predNote','fitCurve'].forEach(id=> $(id).innerHTML = '');
     return;
   }
   const data = await loadFitness(refresh);
@@ -6300,7 +6325,7 @@ async function renderFitness(refresh){
     $('fitTable').innerHTML = `<div class="fit-empty"><div class="card-title" style="margin-bottom:6px;">No fitness data yet</div><div class="hint u-mb3">Add your PRs (with dates) or connect your watch, and Kestrel works out what you can race now.</div><div class="cluster" style="justify-content:center;"><button type="button" id="fitEmptyPrs">Add PRs</button><button type="button" class="ghost" id="fitEmptyWatch">Set up watch</button></div></div>`;
     $('fitEmptyPrs').onclick = goToPrs;
     $('fitEmptyWatch').onclick = ()=>{ setPage('you'); setYouView('integrations'); };
-    ['fitTrend','fitZones','fitSources','predNote'].forEach(id=> $(id).innerHTML = '');
+    ['fitTrend','fitZones','fitSources','predNote','fitCurve'].forEach(id=> $(id).innerHTML = '');
     return;
   }
   const conf = { high:'tone-int-1', medium:'tone-int-2', low:'tone-cross' };
@@ -6311,6 +6336,9 @@ async function renderFitness(refresh){
   $('fitNewPrs').innerHTML = (f.new_prs || []).map(p=>`New PR found: <b>${escapeHtml(p.event)} ${escapeHtml(p.time)}</b> on ${escapeHtml(p.date)}`).join('<br>');
   fitLast = f; $('fitEdit').style.display = '';
   drawFitTable();
+  // Only with a speed-curve model picked in Kestrel Lab: the numbers of the curve behind the times above.
+  const c = f.curve, perMi = (ms)=> { const x = Math.round(1609.344 / ms); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+  $('fitCurve').innerHTML = c ? tileSub(c.score, 'speed score of 100', `${c.score_range[0]}–${c.score_range[1]}`) + tileSub(`${perMi(c.cs)}/mi`, 'critical speed', `${perMi(c.cs + 1.28 * c.cs_sd)}–${perMi(c.cs - 1.28 * c.cs_sd)}`) + tileSub(`${c.vmax.toFixed(1)} m/s`, 'top speed', `± ${(1.28 * c.vmax_sd).toFixed(1)}`) : '';
   const hist = (data.history || []).filter(h=>h.vo2r).map(h=>({ v: h.vo2r, d: h.date }));
   const trend = f.trend ? `5K estimate ${f.trend.five_k_sec_change <= 0 ? 'down' : 'up'} ${Math.abs(f.trend.five_k_sec_change)}s since ${new Date(f.trend.since + 'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'})}.` : '';
   $('fitTrend').innerHTML = hist.length >= 2 ? `${sparkline(hist)}<div class="hint">Race fitness over time. ${escapeHtml(trend)}</div>` : (trend ? `<div class="hint">${escapeHtml(trend)}</div>` : '<div class="hint">Your trend line starts filling in from today.</div>');

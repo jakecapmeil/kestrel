@@ -10,7 +10,7 @@
 import { authUser, AuthError } from './auth.js';
 import { OPENAI_MCP, OPENAI_SCOPE, openaiOAuth, openaiConsent, openaiChallenge, openaiPerson, openaiConnections, disconnectOpenai, expireOpenai, readBoundedBody } from './openai-connector.js';
 import { EVENT, EVENTS, parseTime } from './events.js';
-import { BUILTIN, DEFAULTS, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, courseSlot, PLATFORM_NAME, predictEvent, marathonPredict, tandaPredict, toCourse, validateModel, ModelError, MAX_MODEL_BYTES } from './models.js';
+import { BUILTIN, DEFAULTS, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, courseSlot, PLATFORM_NAME, predictEvent, marathonAny, modelSet, toCourse, validateModel, ModelError, MAX_MODEL_BYTES } from './models.js';
 import { PLANS, plansOf, rankOf, milesOfRank, rankForMiles, libraryRank, validateTeamPlans, expandPlanSpec, PlanFormatError, levelByMiles, scaleLevel, setPlanCell, addLevel, removeLevel } from './train/plans.js';
 import { getLog, sessionsOf, setRunTag, addCustomTag, removeCustomTag, saveDay, setDayTrack, libraryMeta, setFiveK, fiveKFor, setPrs, getPrs, LogError } from './train/log.js';
 import { WORKOUTS, WORKOUT_GROUPS, workoutGroup, workoutTargets, personalWorkout } from './train/workouts.js';
@@ -42,6 +42,8 @@ import { getTrack } from './train/tracks.js';
 import { moduleMeta } from './train/modules.js';
 import { authorizeUrl as stravaAuthorizeUrl, handleCallback as stravaCallback, view as stravaView, saveSettings as stravaSave, disconnect as stravaDisconnect, pushRecent as stravaPush, setShoeResolver, StravaError } from './strava.js';
 import { feedActivities, setActivityPrivacy, friendsView, requestFriend, respondFriend, removeFriend, boardView, addBoardLink, deleteBoardLink, addStandard, deleteStandard, SocialError } from './social.js';
+import { quickRoute, quickCards } from './train/quick.js';
+import { loadRouter, route as sortMessage } from './train/windhover.js';
 import { TrackError, prefsOf, cleanPrefs, trackMeta, xtrainView, saveXtrain, deleteXtrain, foodView, saveFood, deleteFood, recentFoods, goalsView, saveGoal, deleteGoal, goalFromProfile, setGoals, deleteGoalForCoach } from './train/tracking.js';
 import { shareOf, cleanShare, ShareError, exportDataset } from './train/dataset.js';
 import { getDays, rolesOf } from './train/log.js';
@@ -1278,14 +1280,14 @@ async function listModels(db, viewerId, { task = '', q = '' } = {}) {
   const where = ["(m.visibility = 'public' OR m.owner_id = ?)"];
   const vals = [viewerId || ''];
   // Language-model cards (task `coach`) stay out of the predictor directory unless asked for.
-  if (TASKS[task] || task === 'coach') { where.push('m.task = ?'); vals.push(task); } else where.push("m.task != 'coach'");
+  if (PURPOSES[task]) { where.push('m.task = ?'); vals.push(task); } else where.push("m.task != 'coach'");
   if (q) { where.push('(m.name LIKE ? OR m.description LIKE ?)'); vals.push(`%${q}%`, `%${q}%`); }
   const { results } = await db.prepare(
     `SELECT m.id, m.slug, m.name, m.version, m.kind, m.task, m.license, m.description, m.base_model, m.visibility, m.size, m.downloads, m.owner_id, m.created_at, m.source_url, p.name AS owner
      FROM models m JOIN people p ON p.id = m.owner_id WHERE ${where.join(' AND ')} ORDER BY m.downloads DESC, m.created_at DESC LIMIT 200`
   ).bind(...vals).all();
   const ql = q.toLowerCase();
-  const built = task === 'coach' ? [] : BUILTIN.filter((m) => (!TASKS[task] || m.task === task) && (!ql || `${m.name} ${m.description}`.toLowerCase().includes(ql)));
+  const built = task === 'coach' ? [] : BUILTIN.filter((m) => (!PURPOSES[task] || m.task === task) && (!ql || `${m.name} ${m.description}`.toLowerCase().includes(ql)));
   const out = [...built.map(pub), ...results.map((r) => ({ ...pub(r), mine: r.owner_id === viewerId }))];
   for (const m of out) m.used_by = await usedBy(db, m.id, m.task);
   return out;
@@ -1357,6 +1359,7 @@ async function workbench(db, me, ids) {
     const model = await findModel(db, me.id, id);
     if (!model) throw new NotFound('Model not found.');
     if (model.task === 'coach') { out.push({ id: model.id, name: model.name, version: model.version, task: model.task, rows: [], note: 'Language models coach you; they do not predict race times, so the Workbench cannot test them. Use one as your coach in Providers.' }); continue; }
+    if (model.task === 'route') { out.push({ id: model.id, name: model.name, version: model.version, task: model.task, rows: [], note: 'This model sorts chat questions, so there are no race times to test. Try it on its own page.' }); continue; }
     if (model.task === 'marathon') { out.push({ id: model.id, name: model.name, version: model.version, task: model.task, rows: [], note: 'Marathon models read training logs, not PRs, so the Workbench cannot test them here.' }); continue; }
     if (model.task === 'course') { out.push({ id: model.id, name: model.name, version: model.version, task: model.task, rows: [], note: 'Course models convert a flat-course time into a course time, so the Workbench cannot score them on PRs. Pick one for a course on the Purposes page to see it in Fitness.' }); continue; }
     const rows = [];
@@ -1392,11 +1395,17 @@ async function apiKeyUser(db, request) {
 async function apiPredict(db, viewerId, b) {
   const model = await findModel(db, viewerId, str(b.model, 80) || DEFAULTS.race);
   if (!model) throw new NotFound('Model not found.');
+  // The chat router: which card answers this message, or why it goes to the coach. The text is not kept.
+  if (model.task === 'route') {
+    const text = str(b.text, 300);
+    if (!text) throw new BadRequest('Send text: one message a runner might type, up to 300 characters.');
+    return { model: model.id, decision: sortMessage(loadRouter(model), text) };
+  }
   if (model.task === 'coach') throw new BadRequest('That is a language model, not a predictor. Run it with Ollama or LM Studio and choose it as your coach in the Lab under Providers.');
   if (model.task === 'marathon') {
     const days = (Array.isArray(b.training) ? b.training : []).slice(0, 400).map((d) => ({ date: str(d?.date, 10), miles: Number(d?.miles) || 0, minutes: Number(d?.minutes) || 0 }));
     const today = isDate(b.today) ? b.today : todayInTz();
-    const r = model.kind === 'tanda' ? tandaPredict(model.weights, days, today) : marathonPredict(model.weights, days, today);
+    const r = marathonAny(model, days, today, ['f', 'm'].includes(b.sex) ? b.sex : '');
     return { model: model.id, event: 'marathon', prediction: r && { sec: r.sec, lo: r.lo, hi: r.hi }, note: r ? undefined : model.kind === 'tanda' ? 'Needs enough running days in the 8 weeks before today, and a predicted time between 2:47 and 3:36.' : 'Needs at least 15 running days in the 16 weeks before today.' };
   }
   if (model.task === 'course') {
@@ -1410,11 +1419,15 @@ async function apiPredict(db, viewerId, b) {
   const prs = (Array.isArray(b.prs) ? b.prs : []).slice(0, 30).map((p) => {
     const e = EVENT.get(str(p?.event, 20));
     const sec = typeof p?.sec === 'number' ? p.sec : parseTime(p?.time);
-    return e && sec > 0 ? { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, sec } : null;
+    const days = isDate(p?.date) ? Math.round((Date.parse(todayInTz()) - Date.parse(p.date)) / 864e5) : null; // how old: only the speed curve reads it
+    return e && sec > 0 ? { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, sec, ...(days >= 0 && days !== null ? { days } : {}) } : null;
   }).filter(Boolean);
   if (!prs.length) throw new BadRequest('Send at least one PR: { "event": "1600", "time": "5:05.3" }.');
-  const r = predictEvent(model, prs, ev, ['f', 'm'].includes(b.sex) ? b.sex : '');
-  return { model: model.id, event: ev.key, prediction: r && { sec: r.sec, lo: r.lo, hi: r.hi, range: '80%' }, note: r ? undefined : 'This model cannot predict that event from those results.' };
+  const sex = ['f', 'm'].includes(b.sex) ? b.sex : '';
+  const r = predictEvent(model, prs, ev, sex);
+  // A speed curve can also show itself: its numbers and the pace it gives at every distance.
+  const curve = model.kind === 'speed-curve' && sex ? modelSet({ race: model }, sex).curveNumbers(prs.filter((p) => !p.steeple), true) : null;
+  return { model: model.id, event: ev.key, prediction: r && { sec: r.sec, lo: r.lo, hi: r.hi, range: '80%' }, ...(curve ? { curve } : {}), note: r ? undefined : 'This model cannot predict that event from those results.' };
 }
 
 // ------------------------------------------------------------------ calendar feed
@@ -2904,6 +2917,15 @@ async function route(request, env, url) {
 
   // Kestrel AI. ask: the free default answers on the server. prompt + apply: any other model, called from the
   // browser with the same prompt and schema, then its answer is checked and saved the same way.
+  // Instant answers, when turned on: a card with the runner's own numbers, or cards to look at while the coach writes.
+  if (path === '/api/coach/quick') {
+    const history = Array.isArray(b.history) ? b.history.slice(-3) : [];
+    const text = str(history.at(-1)?.text, 1000);
+    if (!prefsOf(settingsOf(me)).quick_answers || !text) return json({ hints: [] });
+    const r = quickRoute(text, history.slice(0, -1));
+    if (r.act !== 'answer' && !r.hints.length) return json({ hints: [] });
+    return json(quickCards(r, await coachContext(db, await loadPerson(db, me.id))));
+  }
   if (path === '/api/coach/ask') {
     const person = await loadPerson(db, me.id);
     const history = Array.isArray(b.history) ? b.history : [{ role: 'user', text: b.question }];
@@ -2983,6 +3005,9 @@ function weightsSummary(m) {
   const w = m.weights || {};
   if (m.kind === 'lite-trees' || m.kind === 'marathon-trees') return { trees: w.trees?.length || 0, nodes: (w.trees || []).reduce((a, t) => a + t.f.length, 0), features: w.feats?.length || 0 };
   if (m.kind === 'short-pairs') return { pairs: w.pairs?.length || 0, events: Object.keys(w.events || {}).length };
+  if (m.kind === 'speed-curve') return { 'curve numbers': w.mu[0].length, 'encoder size': w.enc?.tok?.[1]?.b.length || 0 };
+  if (m.kind === 'load-curve') return { 'curve numbers': w.mu[0].length, 'weeks of load': 26, 'recurrent size': w.inp.b.length };
+  if (m.kind === 'router') return { 'phrase length': '1 to 4 words', cards: w.cards.length, answers: w.answers.length, threshold: Math.round(w.threshold * 1000) / 1000 };
   if (m.kind === 'riegel') return { exponent: w.exponent, sd: w.sd };
   // A language-model card is small and already validated, so the page gets all of it.
   if (m.kind === 'llm') return w;

@@ -174,3 +174,10 @@ a.lab-feature:hover{transform:translateY(-3px);box-shadow:var(--shadow-2);}
 @media (min-width:720px){.lab-top{--hp:28px;--hw:760px;}}
 @media (min-width:1024px){.lab-top{--hw:1480px;padding-top:16px;}}
 @media (max-width:1023px){.lab-top{padding-top:14px;}}
+
+.lab-curve{width:100%;max-width:560px;height:auto;display:block;margin:12px 0 4px;font-size:11px;}
+.lab-curve text{fill:var(--ink-soft);}
+.lab-curve .grid{stroke:var(--line);stroke-width:1;}
+.lab-curve .band{fill:var(--accent-subtle);}
+.lab-curve .line{fill:none;stroke:var(--accent);stroke-width:2;}
+.lab-curve circle{fill:var(--accent);}

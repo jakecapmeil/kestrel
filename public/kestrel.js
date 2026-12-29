@@ -2580,9 +2580,16 @@ window.kestrelRenderPower = async (el) => {
       ${local.length ? html`<optgroup label="On this computer">${local.map((id) => html`<option value="${id}" ${id === cur ? 'selected' : ''}>${modelName(id)}</option>`)}</optgroup>` : ''}
     </select>
     <button type="button" class="k-link" id="kChatAdd">Add model</button>
+    <label class="k-check" title="Plain lookups, like your 5K estimate or tomorrow’s run, get a card with your own numbers straight away. Everything else goes to the coach."><input type="checkbox" id="kQuick" ${K.me?.prefs?.quick_answers ? 'checked' : ''}><span>Instant answers</span></label>
     ${AI.legacyKeys(K.ai).length ? html`<button class="k-link" type="button" data-movekeys>Move saved key to account</button>` : ''}`.s;
   wireMoveKeys(el, redrawAi);
   $('kChatAdd').onclick = () => openAddModel();
+  $('kQuick').onchange = (e) => attempt(async () => {
+    const on = e.target.checked;
+    await api('/api/me/prefs', { method: 'PUT', body: JSON.stringify({ quick_answers: on }) });
+    K.me.prefs = { ...K.me.prefs, quick_answers: on };
+    toast(on ? 'Plain lookups now get an instant card.' : 'Every message goes to the coach.');
+  }, e.target);
   $('kChatProv').onchange = (e) => attempt(async () => {
     const [id, model] = e.target.value.split('|');
     if (model) {
@@ -2609,6 +2616,12 @@ function parseLoose(text) {
   if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* not JSON */ } }
   return null;
 }
+
+// Instant answers, if turned on: { card } or { hints: [cards] }. Any trouble just means the coach answers.
+window.kestrelQuick = async (turns) => {
+  if (!K.me?.prefs?.quick_answers) return null;
+  try { return await api('/api/coach/quick', { method: 'POST', body: JSON.stringify({ history: turns }) }); } catch { return null; }
+};
 
 // turns: [{ role: 'user' | 'kai', text }] -> { answer, saved, refused } or { error }
 window.kestrelAsk = async (turns) => {

@@ -10,11 +10,14 @@ const $ = (id) => document.getElementById(id);
 const $lab = $('lab');
 const L = { cfg: null, sb: null, token: null, me: null, task: '', q: '' };
 // Purposes (the jobs a model can have in the app) come from /api/config; these are the short names.
-const TASK_LABEL = { race: 'Race times', short: 'Sprints & steeple', marathon: 'Marathon', course: 'Courses', coach: 'Language models' };
+const TASK_LABEL = { race: 'Race times', short: 'Sprints & steeple', marathon: 'Marathon', course: 'Courses', coach: 'Language models', route: 'Chat router' };
 const KIND_LABEL = {
   'lite-trees': 'Boosted trees (KestrelPredict-Lite format)',
   'short-pairs': 'Event-pair lines (KestrelPredict-Short format)',
   'marathon-trees': 'Boosted trees over training (KestrelPredict-Marathon format)',
+  'speed-curve': 'Speed curve (one curve per runner)',
+  'load-curve': 'Speed curve from training load',
+  router: 'Elimination network (Windhover format)',
   riegel: 'Riegel formula',
   vdot: 'Daniels VDOT (oxygen-cost curves)',
   tanda: 'Tanda marathon formula (weekly distance and pace)',
@@ -99,7 +102,7 @@ function md(text) {
 }
 
 function builtinReadme(m) {
-  return `${m.description}\n\n**Trained on:** ${m.trained_on}\n\n**Licence:** ${m.license}\n\nThe full model card (accuracy, limits, licence notes) is in [models/README.md](${SOURCE}/models/README.md). Training scripts and experiments: [KestrelPredict research](https://github.com/jakecapmeil/hawks/tree/main/research/hawkspredict).`;
+  return `${m.description}\n\n**Trained on:** ${m.trained_on}\n\n**Licence:** ${m.license}\n\nThe full model card (accuracy, limits, licence notes) is in [models/README.md](${SOURCE}/models/README.md). Training scripts and experiments: ${/^(speed-curve|load-curve|router)$/.test(m.kind) ? `[research/](${SOURCE.replace('/blob/', '/tree/')}/research)` : '[KestrelPredict research](https://github.com/jakecapmeil/hawks/tree/main/research/hawkspredict)'}.`;
 }
 
 // ---------- directory / models
@@ -159,6 +162,9 @@ async function viewLab() {
     <div class="lab-section">
       <h2>Model kinds</h2>
       <dl class="lab-kv">
+        <dt>Speed-curve</dt><dd>One curve of speed against time for each runner, fitted to all their results. A longer race never comes out at a faster pace.</dd>
+        <dt>Load-curve</dt><dd>The same curve for the marathon, from training days and 26 weeks of load.</dd>
+        <dt>Router</dt><dd>Sorts chat questions: an instant card, or the coach. Each phrase can only rule answers out.</dd>
         <dt>Riegel</dt><dd>Exponent-based race time predictor from your nearest PR. Race and short events.</dd>
         <dt>Lite-trees</dt><dd>Gradient-boosted trees over 21 KestrelPredict-Lite features. The one to fine-tune for race predictions.</dd>
         <dt>Short-pairs</dt><dd>Log-log lines between event pairs, for sprints and steeplechase (100-1000 m).</dd>
@@ -297,7 +303,10 @@ async function viewModel(id, tab = 'card') {
   if (m.task === 'coach') return viewLlm(m);
   const me = await signedIn();
   const isCourse = m.task === 'course';
-  const curl = isCourse
+  const isRoute = m.task === 'route';
+  const curl = isRoute
+    ? `curl -X POST ${location.origin}/api/v1/predict \\\n  -H "Authorization: Bearer kst_YOUR_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","text":"whats my 5k pr"}'`
+    : isCourse
     ? `curl -X POST ${location.origin}/api/v1/predict \\\n  -H "Authorization: Bearer kst_YOUR_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","flat_sec":1080,"sex":"m"}'`
     : m.task === 'marathon'
     ? `curl -X POST ${location.origin}/api/v1/predict \\\n  -H "Authorization: Bearer kst_YOUR_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","training":[{"date":"2026-10-01","miles":8,"minutes":64}]}'`
@@ -318,7 +327,14 @@ async function viewModel(id, tab = 'card') {
           <label class="k-label" for="verNote">What changed</label><input class="k-input" id="verNote" maxlength="200" placeholder="Retrained on 2026 results">
           <div class="k-row"><button class="k-btn primary">Add version</button>${m.source_url ? html`<button type="button" class="k-btn" id="verPull">Update from source</button>` : ''}</div></form>` : ''}</section>`;
   } else if (tab === 'try') {
-    body = isCourse
+    body = isRoute
+      ? html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">Type something a runner might ask. The model either picks the card that answers it or sends it to the coach, and says which words decided it. Nothing you type is saved. To use it in your own chat, turn on Instant answers above the Kestrel AI chat.</p>
+          <form id="routeForm">
+            <label class="k-label" for="routeText">Message</label><input class="k-input" id="routeText" maxlength="300" placeholder="what's my 5k pr" required>
+            <div class="k-row" style="flex-wrap:wrap">${['what’s my 5k estimate', 'what do i have tomorrow', 'my shin hurts, whats my easy pace', 'should i run tomorrow'].map((t) => html`<button type="button" class="k-btn small" data-route>${t}</button>`)}</div>
+            <div class="k-row"><button class="k-btn primary">Sort it</button></div>
+          </form><div id="tryOut" aria-live="polite"></div></section>`
+      : isCourse
       ? html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">Enter what a runner would run on a flat course in good weather. The model says what that is worth on ${m.course ? 'the course it was fitted for' : 'a course'}.</p>
           <form id="courseForm">
             <label class="k-label" for="flatTime">Flat time (a 5K, say)</label><input class="k-input" id="flatTime" placeholder="18:00" inputmode="numeric" required>
@@ -351,7 +367,7 @@ async function viewModel(id, tab = 'card') {
     <h1>${m.name} <span class="k-small">${m.version}</span></h1>
     <div class="lab-model-meta">${chips}</div>
     <div class="lab-model-actions">
-      <button class="k-btn primary" type="button" id="useModelBtn">Use in my account</button>
+      ${isRoute ? '' : html`<button class="k-btn primary" type="button" id="useModelBtn">Use in my account</button>`}
       <button class="k-btn" type="button" id="forkBtn">Fork</button>
       <button class="k-btn" type="button" id="pushBtn">Push to GitHub / Hugging Face</button>
       <a class="k-btn ghost" href="/api/lab/models/${encodeURIComponent(m.id)}?download=1">Download</a>
@@ -378,7 +394,7 @@ async function viewModel(id, tab = 'card') {
   </div>`);
   $lab.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { location.hash = `#/m/${encodeURIComponent(id)}/${b.dataset.tab}`; }; });
   const needSignIn = async () => { if (await signedIn()) return true; toast('Sign in to Kestrel first.', true); setTimeout(() => { location.href = '/'; }, 900); return false; };
-  $('useModelBtn').onclick = (e) => attempt(async () => {
+  if ($('useModelBtn')) $('useModelBtn').onclick = (e) => attempt(async () => {
     if (!(await needSignIn())) return;
     await api('/api/me', { method: 'PUT', body: JSON.stringify({ models: { [m.task]: m.id } }) });
     toast(`${m.name} now makes your ${TASK_LABEL[m.task].toLowerCase()} in Kestrel.`);
@@ -423,6 +439,19 @@ async function viewModel(id, tab = 'card') {
           <div class="lab-tree-in">${l.children.length ? l.children.map((c) => row(c)) : html`<div class="k-small">No forks or fine-tunes yet.</div>`}</div></div></div>`.s;
     });
   }
+  if ($('routeForm')) {
+    const nameOf = (card, slot) => `${card.replace(/_/g, ' ')}${slot ? ` (${slot.replace(/_/g, ' ')})` : ''}`;
+    $('routeForm').onsubmit = (e) => {
+      e.preventDefault();
+      attempt(async () => {
+        const { decision: d } = await api('/api/lab/try', { method: 'POST', body: JSON.stringify({ model: m.id, text: $('routeText').value }) });
+        $('tryOut').innerHTML = (d.act === 'answer'
+          ? html`<div class="lab-result">Card: ${nameOf(d.card, d.slot)}</div><p class="k-small">Score ${d.score.toFixed(2)}. The app fills this card with the runner's own numbers.</p>`
+          : html`<div class="lab-result">Goes to the coach</div><p class="k-small">${d.reason ? html`The closest card was ${nameOf(d.reason.card, d.reason.slot)}. “${d.reason.phrase}” did most to rule it out.` : 'No card came close.'}</p>${d.hints.length ? html`<p class="k-small">Shown while the coach writes: ${d.hints.map((h) => nameOf(h.card, h.slot)).join(', ')}.</p>` : ''}`).s;
+      }, e.submitter);
+    };
+    $lab.querySelectorAll('[data-route]').forEach((b) => { b.onclick = () => { $('routeText').value = b.textContent; $('routeForm').requestSubmit(); }; });
+  }
   if ($('courseForm')) {
     $('courseForm').onsubmit = (e) => {
       e.preventDefault();
@@ -445,11 +474,37 @@ async function viewModel(id, tab = 'card') {
         const out = await api('/api/lab/try', { method: 'POST', body: JSON.stringify({ model: m.id, event: $('tryEvent').value, sex: $('trySex').value, prs }) });
         const ev = (L.cfg.labEvents || []).find((x) => x.key === out.event);
         $('tryOut').innerHTML = out.prediction
-          ? html`<div class="lab-result">${fmtTime(out.prediction.sec)}</div><p class="k-small">${ev?.label || out.event}, 80% range ${fmtTime(out.prediction.lo)} to ${fmtTime(out.prediction.hi)}</p>`.s
+          ? html`<div class="lab-result">${fmtTime(out.prediction.sec)}</div><p class="k-small">${ev?.label || out.event}, 80% range ${fmtTime(out.prediction.lo)} to ${fmtTime(out.prediction.hi)}</p>${out.curve ? curveView(out.curve) : m.kind === 'speed-curve' ? html`<p class="k-small">Pick a sex to see the whole curve.</p>` : ''}`.s
           : html`<p class="k-small">${out.note}</p>`.s;
       }, e.submitter);
     };
   }
+}
+
+// One runner's speed curve: pace against distance with its 80% range, and the four numbers behind it.
+function curveView(c) {
+  const W = 520, H = 220, L0 = 44, R = 10, T = 12, B = 28, MI = 1609.344;
+  const pts = c.line.map(([d, ...t]) => [Math.log(d), ...t.map((s) => (s / d) * MI)]);
+  const lo = Math.min(...pts.map((p) => p[2])), hi = Math.max(...pts.map((p) => p[3])), x0 = pts[0][0], x1 = pts.at(-1)[0];
+  const x = (v) => L0 + ((v - x0) / (x1 - x0)) * (W - L0 - R), y = (v) => T + ((v - lo) / (hi - lo)) * (H - T - B);
+  const path = (k) => pts.map((p) => `${x(p[0]).toFixed(1)},${y(p[k]).toFixed(1)}`);
+  const step = hi - lo > 150 ? 60 : 30, ticks = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
+  const names = { 400: '400', 800: '800', 1609.344: 'mile', 3200: '3200', 5000: '5K', 10000: '10K', 21097.5: 'half' };
+  const pm = (v, sd, digits, unit) => `${v.toFixed(digits)} ± ${sd.toFixed(digits)} ${unit}`;
+  return html`<svg class="lab-curve" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pace per mile at each distance, with the 80% range">
+      ${ticks.map((v) => html`<line class="grid" x1="${L0}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text x="${L0 - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${fmtTime(v).replace(/\.0$/, '')}</text>`)}
+      <polygon class="band" points="${[...path(2), ...path(3).reverse()].join(' ')}"/><polyline class="line" points="${path(1).join(' ')}"/>
+      ${c.line.map(([d], i) => (names[d] ? html`<circle cx="${x(pts[i][0]).toFixed(1)}" cy="${y(pts[i][1]).toFixed(1)}" r="3"/><text x="${x(pts[i][0]).toFixed(1)}" y="${H - 8}" text-anchor="middle">${names[d]}</text>` : ''))}
+    </svg>
+    <p class="k-small">Pace per mile, faster at the top. The band is the 80% range.</p>
+    <dl class="lab-kv">
+      <dt>Speed score</dt><dd>${c.score} of 100 (80% range ${c.score_range[0]} to ${c.score_range[1]})</dd>
+      <dt>Critical speed</dt><dd>${pm(c.cs, c.cs_sd, 2, 'm/s')}, about ${fmtTime(MI / c.cs).replace(/\.\d$/, '')} a mile</dd>
+      <dt>Top speed</dt><dd>${pm(c.vmax, c.vmax_sd, 1, 'm/s')}</dd>
+      <dt>D′</dt><dd>${pm(c.dprime, c.dprime_sd, 0, 'm')}</dd>
+      ${c.e !== undefined ? html`<dt>Endurance fade</dt><dd>${(c.e * Math.LN2).toFixed(2)} m/s slower each time a race takes twice as long, past 30 minutes</dd>` : ''}
+    </dl><p class="k-small">These numbers describe the curve that fits the results. They are not a lab test.</p>`;
 }
 
 // Push a model to GitHub or Hugging Face. The token is sent once, used for these calls and forgotten.
@@ -577,6 +632,8 @@ A model is one JSON file:
 - \`lite-trees\`: gradient-boosted trees over KestrelPredict-Lite's 21 features (race). Use this to fine-tune Lite.
 - \`short-pairs\`: one log-log line per event pair (short).
 - \`marathon-trees\`: trees over 15 training features (marathon).
+- \`speed-curve\` (race) and \`load-curve\` (marathon): one speed-duration curve per runner. Add \`"date"\` to each PR and it knows how old they are; with a \`"sex"\`, the answer includes the curve.
+- \`router\` (task \`route\`): sorts chat questions. Send \`"text"\` instead of PRs.
 - \`llm\` (task \`coach\`): a card for an open-weight language model. It points at weights on Hugging Face or Ollama and holds the tier (lite, standard, pro), parameters, memory needed, licence and eval scores. It is never used for a prediction.
 
 The full rules (feature lists, tree layout, interval keys) are in [MODELS.md](${SOURCE}/MODELS.md).

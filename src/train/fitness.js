@@ -616,7 +616,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     && !(TUNE.hardRunDays != null && s.kind === 'race' && s.quality < 1 && newestRealRace <= TUNE.hardRunDays));
   let lite = null;
   if (liteIn.length) {
-    const results = liteIn.map((s) => ({ m: s.m, sec: s.s, surf: 'track' }));
+    const results = liteIn.map((s) => ({ m: s.m, sec: s.s, surf: 'track', days: s.age }));
     let by = {};
     for (const e of EVENTS) {
       by[e.key] = RM.raceAny(results, { m: e.m, surf: 'track' }, e.key);
@@ -625,7 +625,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     if (by) {
       // Race fitness (race VO2max) for the aerobic zones: the model's own 1600, 3200 and 5K read.
       const v = ['1600', '3200', '5K'].map((k) => vo2rOf(EVENTS.find((e) => e.key === k).m, by[k].sec));
-      lite = { by, vo2r: v.reduce((a, b) => a + b, 0) / v.length };
+      lite = { by, vo2r: v.reduce((a, b) => a + b, 0) / v.length, curve: RM.curveNumbers(results) };
       // The results that set the estimate count fully; the rest are context.
       const at5k = (s) => s.s * Math.pow(5000 / s.m, 1.06);
       const best = Math.min(...liteIn.map(at5k));
@@ -754,7 +754,9 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
   const est = {};
   const mileT = timeFor(vo2r, 1600) * Math.pow(1600 / 5000, speedIndex);
   for (const e of EVENTS) {
-    let t = lite ? lite.by[e.key].sec * trendMul * extrapolation(e.m) : e.m >= 1500 ? timeFor(vo2r, e.m) * Math.pow(e.m / 5000, speedIndex) : shortFromMile(mileT, e.m);
+    // A speed curve is already the runner's own shape, with a range that widens away from their races: used as it is.
+    const curve = !!lite?.by[e.key].curve;
+    let t = lite ? lite.by[e.key].sec * (curve ? 1 : trendMul * extrapolation(e.m)) : e.m >= 1500 ? timeFor(vo2r, e.m) * Math.pow(e.m / 5000, speedIndex) : shortFromMile(mileT, e.m);
     if (!lite && cs && e.m >= 1500 && e.m <= 5000) t = 0.7 * t + 0.3 * ((e.m - cs.dPrime) / cs.speed);
     // A recent race or PR at this exact distance is the best evidence there
     // is; the model is pulled toward it (strongly for 400/800, where the
@@ -769,7 +771,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     if (e.key === 'half') t *= 1 + clamp((35 - mpw) * 0.003, 0, 0.09);
     const scale = t / raw;
     // A target far from every input is less certain than the model's own range says.
-    const spread = lite && TUNE.rangeSpread ? 1 + TUNE.rangeSpread * Math.min(...liteIn.map((s) => Math.abs(Math.log(e.m / s.m)))) : 1;
+    const spread = lite && !curve && TUNE.rangeSpread ? 1 + TUNE.rangeSpread * Math.min(...liteIn.map((s) => Math.abs(Math.log(e.m / s.m)))) : 1;
     est[e.key] = { ...e, sec: t, raw, lo: lite ? t * Math.pow(lite.by[e.key].lo / lite.by[e.key].sec, spread) : null, hi: lite ? t * Math.pow(lite.by[e.key].hi / lite.by[e.key].sec, spread) : null };
   }
 
@@ -858,6 +860,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     fitness_score: fitnessScore(workouts, wellness, today),
     pr_candidates: prCandidates,
     model: lite ? `${RM.info.race.name} ${RM.info.race.version}` : null,
+    curve: lite?.curve || null,
     lite_inputs: lite ? liteIn.map((s) => ({ kind: s.kind, m: s.m, sec: Math.round(s.s * 10) / 10, date: s.date })) : [],
     confidence: overall,
     mpw, mpw_prev: mpwPrev, longest_28d: round1(cur.longest),

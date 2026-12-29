@@ -90,6 +90,8 @@ export function prefsOf(settings) {
     modules_off: offOf(p),
     // Set once the runner has looked at the menu (saved it, or said not now), so Kestrel stops offering it.
     modules_seen: !!p.modules_seen,
+    // Windhover answers plain lookups in the chat with a card (src/train/quick.js). Off until the runner turns it on.
+    quick_answers: !!p.quick_answers,
     xt_sports: Array.isArray(p.xt_sports) ? p.xt_sports : [],
     food: { ...DEFAULT_PREFS.food, ...(p.food || {}) },
   };
@@ -104,6 +106,7 @@ export function cleanPrefs(b, current) {
   }
   if (Array.isArray(b.modules_off)) out.modules_off = cleanOff(b.modules_off);
   if ('modules_seen' in b) out.modules_seen = !!b.modules_seen;
+  if ('quick_answers' in b) out.quick_answers = !!b.quick_answers;
   if (Array.isArray(b.xt_sports)) out.xt_sports = [...new Set(b.xt_sports.map((s) => str(s, 30)).filter(Boolean))].slice(0, 12);
   if (b.food && typeof b.food === 'object') {
     const f = { ...current.food };

@@ -1,0 +1,130 @@
+"""Windhover: a router of about 0.3 million weights that answers plain lookups and hands everything else to the coach.
+  python3 model.py <data dir> [--pool rule|mean] [--buckets 8192] [--dim 32] [--epochs 6] [--tag T] [--seed 0]
+Every phrase of 1 to 4 words is scored on its own, and all it can do is RULE OUT answers (a card, or a card with its slot):
+    log S(a) = - sum over phrases of softplus(card_a . h(phrase)) + softplus(slot_a . h(phrase))
+S(a) is how far answer a has survived the message. It is answered here only if one answer survives and its rivals do not:
+    score(a) = S(a) x product over rivals b of (1 - S(b))
+Two requests rule out each other's cards, an unknown word or a pain word rules out all of them, and because a longer message
+holds every phrase of a shorter one, no words added around a message can bring a ruled-out answer back."""
+import json, math, re, sys, time
+import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
+from data import CARDS, SLOTS
+
+L, NF, NG = 40, 16, 4; HW = .1; BIAS = -2.5
+TYPE = {'race_estimate': 'e', 'pr': 'e', 'pace_zone': 'z', 'plan_day': 'd', 'howto': 't'}
+WHOLE = {'race_estimate': 'all_estimates', 'pr': 'all_prs', 'pace_zone': 'all_zones', 'plan_day': 'plan_week'}     # the card that holds every value of the slot
+ANS = [(c, s) for c in CARDS[1:] for s in ([x for x in SLOTS if x[0] == TYPE[c]] if c in TYPE else [''])]
+AI = {a: i for i, a in enumerate(ANS)}; AC = torch.tensor([CARDS.index(c) - 1 for c, _ in ANS]); AS = torch.tensor([SLOTS.index(s) if s else len(SLOTS) for _, s in ANS])
+UP = torch.tensor([AI[(WHOLE[c], '')] if c in WHOLE else -1 for c, _ in ANS])
+RIVAL = torch.ones(len(ANS), len(ANS)); RIVAL.fill_diagonal_(0)
+for i, u in enumerate(UP.tolist()):
+    if u >= 0: RIVAL[i, u] = RIVAL[u, i] = 0
+
+
+def norm(t):
+    """Lower case, straight quotes, apostrophes dropped, words of letters or digits. src/train/windhover.js does exactly the same."""
+    t = t.lower().replace('’', "'").replace("'", '')
+    return re.findall(r'[a-z]+|[0-9]+(?:[.:][0-9]+)*|[^\x00-\x7f]', t)
+
+
+def fnv(s):
+    h = 2166136261
+    for c in s: h = ((h ^ (ord(c) & 0xffff)) * 16777619) & 0xffffffff
+    return h ^ (h >> 15)
+
+
+def feats(w, B):
+    if ':' in w: w = '0:00'                                    # any clock time or race time is the same word: which one it is never picks a card
+    p = f'<{w}>'; g = ['=' + w] + [p[i:i + n] for n in (3, 4) for i in range(len(p) - n + 1)]
+    return [1 + fnv(x) % B for x in g[:NF]]
+
+
+class Vocab:
+    def __init__(s, B): s.B, s.id, s.f = B, {}, [[0] * NF]
+    def enc(s, texts):
+        X = np.zeros((len(texts), L), np.int64)
+        for i, t in enumerate(texts):
+            for j, w in enumerate(norm(t)[:L]):
+                if w not in s.id: s.id[w] = len(s.f); f = feats(w, s.B); s.f.append(f + [0] * (NF - len(f)))
+                X[i, j] = s.id[w]
+        return X
+
+
+class Windhover(nn.Module):
+    def __init__(s, B=8192, d=32, h=64, pool='rule'):
+        super().__init__(); s.B, s.d, s.h, s.pool = B, d, h, pool; nc = len(CARDS) - 1; ns = len(SLOTS)
+        s.emb = nn.Embedding(B + 1, d, padding_idx=0); nn.init.normal_(s.emb.weight, 0, .3); s.emb.weight.data[0] = 0
+        s.A = nn.ParameterList([nn.Parameter(torch.randn(n, d, h) / math.sqrt(d)) for n in range(1, NG + 1)]); s.b = nn.Parameter(torch.zeros(NG, h))
+        s.card = nn.Parameter(torch.randn(h, nc) * .2); s.slot = nn.Parameter(torch.randn(h, ns) * .2); s.cb = nn.Parameter(torch.full((NG, nc), BIAS)); s.sb = nn.Parameter(torch.full((NG, ns), BIAS))
+
+    def forward(s, f, drop=0.):
+        """f: batch x words x features -> evidence against each answer (batch x 64)"""
+        on = f > 0
+        if drop and s.training: on = on & ((torch.rand(f.shape) > drop) | (torch.arange(f.shape[-1]) == 1))
+        E = (s.emb(f) * on[..., None]).sum(2) / on.sum(2, keepdim=True).clamp(min=1).sqrt(); w = f[..., 0] > 0; T = f.shape[1]; C, Z, M, H = [], [], [], []
+        for n in range(1, NG + 1):
+            if T < n: break
+            h = F.gelu(s.b[n - 1] + sum(E[:, j:T - n + 1 + j] @ s.A[n - 1][j] for j in range(n))); M.append(w[:, n - 1:]); H.append(h)       # a phrase counts only if all its words exist
+            if s.pool != 'mean': C.append(F.softplus(h @ s.card + s.cb[n - 1])); Z.append(F.softplus(h @ s.slot + s.sb[n - 1]))
+        M = torch.cat(M, 1)[..., None]
+        if s.pool == 'mean': p = (torch.cat(H, 1) * M).sum(1) / M.sum(1).clamp(min=1); c, z = F.softplus(4 * (p @ s.card) + s.cb[0] - BIAS), F.softplus(4 * (p @ s.slot) + s.sb[0] - BIAS)
+        elif s.pool == 'max': c, z = (torch.cat(C, 1) * M).amax(1), (torch.cat(Z, 1) * M).amax(1)
+        else: c, z = (torch.cat(C, 1) * M).sum(1), (torch.cat(Z, 1) * M).sum(1)
+        return c[:, AC] + F.pad(z, (0, 1))[:, AS]
+
+
+def right(card, slot, want_card, want_slot):
+    """The card shown holds the answer: the exact card, or the card with every value of the slot asked about."""
+    return (card, slot) == (want_card, want_slot) or WHOLE.get(want_card) == card
+
+
+def score(ev):
+    S = torch.exp(-ev); no = torch.log1p(-S.clamp(max=1 - 1e-5)); return S, torch.exp(-ev + no @ RIVAL), no
+
+
+def pick(ev):
+    """Best answer, preferring one value over the card that holds them all when both survive."""
+    S, q, _ = score(ev); s, a = q.max(-1); s2, a2 = torch.where(UP >= 0, q, torch.zeros_like(q)).max(-1); use = s2 >= .5
+    return torch.where(use, s2, s), torch.where(use, a2, a), S.amax(-1)
+
+
+@torch.no_grad()
+def run(m, voc, texts, bs=1024):
+    m.eval(); X = voc.enc(texts); T = torch.tensor(voc.f); out = []
+    for i in range(0, len(X), bs):
+        x = torch.tensor(X[i:i + bs]); n = max(NG, int((x > 0).sum(1).max())); out.append([y.numpy() for y in pick(m(T[x[:, :n]]))])
+    s, a, top = (np.concatenate(z) for z in zip(*out)); s = np.where([len(norm(t)) > L for t in texts], 0, s)
+    return {'score': s, 'open': top, 'key': s / np.maximum(top, 1e-9), 'card': [ANS[i][0] for i in a], 'slot': [ANS[i][1] for i in a]}
+
+
+def train(D, pool='rule', B=8192, d=32, h=64, epochs=6, seed=0, tag=None, lr=3e-3, bs=512, ema=0., log=print):
+    torch.manual_seed(seed); rng = np.random.default_rng(seed); rows = json.load(open(f'{D}/intent/train.json')); nv = 6000
+    voc = Vocab(B); X = voc.enc([x[0] for x in rows]); T = torch.tensor(voc.f); X = torch.tensor(X); ln = (X > 0).sum(1)
+    y = torch.tensor([float(x[1]) for x in rows]); a = torch.tensor([AI[(x[2], x[3])] if x[1] else 0 for x in rows])
+    m = Windhover(B, d, h, pool); opt = torch.optim.AdamW(m.parameters(), lr=lr, weight_decay=1e-4); tr = np.arange(nv, len(rows)); steps = epochs * (len(tr) // bs + 1); k = 0; e = 1e-5; avg = {n: p.detach().clone() for n, p in m.named_parameters()}
+    for ep in range(epochs):
+        m.train(); t0 = time.time(); tot = 0; rng.shuffle(tr); P = [tr[i:i + bs * 20][np.argsort(ln[tr[i:i + bs * 20]].numpy())] for i in range(0, len(tr), bs * 20)]; B_ = [p[i:i + bs] for p in P for i in range(0, len(p), bs)]
+        for j in rng.permutation(len(B_)):
+            i = torch.tensor(B_[j]); x = X[i]; n = max(NG, int(ln[i].max())); ev = m(T[x[:, :n]], drop=.1); S, q, no = score(ev); yy = y[i]; t = a[i]
+            la = ev.gather(1, t[:, None])[:, 0] - (no * RIVAL[t]).sum(1)                                  # an answer: it survives and no rival does
+            lh = -torch.log1p(-q.amax(1).clamp(max=1 - e)) - HW * no.sum(1); loss = (yy * la + (1 - yy) * lh).mean()     # a hand-off: nothing stands alone, best if nothing survives
+            for gr in opt.param_groups: gr['lr'] = lr * min(1, k / 100) * max(.02, 1 - k / (steps * 1.02))
+            opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(m.parameters(), 1.); opt.step(); tot += loss.item(); k += 1
+            if ema:
+                with torch.no_grad(): w = min(ema, k / (k + 10)); [avg[n].mul_(w).add_(p, alpha=1 - w) for n, p in m.named_parameters()]
+        if ema and ep == epochs - 1: m.load_state_dict(avg)
+        r = run(m, voc, [x[0] for x in rows[:nv]]); yv = y[:nv].numpy(); ok = np.array([right(a_, p, b[2], b[3]) for a_, p, b in zip(r['card'], r['slot'], rows[:nv])])
+        o = np.argsort(-r['score'], kind='stable'); bad = ~((yv[o] == 1) & ok[o]); cum = np.cumsum(bad) / np.arange(1, nv + 1); cov = (~bad[:np.where(cum <= .01)[0].max() + 1]).sum() / yv.sum() if (cum <= .01).any() else 0
+        log(f'{tag or pool} ep{ep} loss {tot / len(B_):.4f} val: answerable covered at 1% error {100 * cov:.1f}% card holds the answer {100 * ok[yv == 1].mean():.1f}% {time.time() - t0:.0f}s', flush=True)
+    if tag: torch.save({'sd': m.state_dict(), 'cfg': (B, d, h, pool)}, f'{D}/runs/{tag}.pt')
+    return m, voc
+
+
+def load(D, tag): z = torch.load(f'{D}/runs/{tag}.pt'); m = Windhover(*z['cfg']); m.load_state_dict(z['sd']); return m, Vocab(z['cfg'][0])
+
+
+if __name__ == '__main__':
+    g = lambda k, v: type(v)(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else v; torch.set_num_threads(g('--threads', 3))
+    HW = g('--hw', .1); BIAS = g('--bias', -2.5)
+    m, _ = train(sys.argv[1], g('--pool', 'rule'), g('--buckets', 8192), g('--dim', 32), g('--hidden', 64), g('--epochs', 6), g('--seed', 0), g('--tag', 'wh'), g('--lr', 2e-3), ema=g('--ema', 0.))
+    print('weights', sum(p.numel() for p in m.parameters()))
