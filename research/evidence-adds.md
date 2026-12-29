@@ -7,7 +7,7 @@
 Kestrel is a free, open-source running coach. A large language model writes the coaching. This paper describes two small models that work around it, both built on one idea: **every piece of evidence adds its own term to a sum, and a missing piece adds nothing.**
 
 1. **The Kestrel Curve** gives each runner one speed-duration curve with four numbers (critical speed, top speed, D′ and an endurance fade), each with an error. Races, training runs and weekly load each add a term to the same fit. Every race time is read off that one curve.
-2. **Windhover** is a 0.31-million-weight model that sits in front of the coach. It picks out plain lookups ("what's my 5K estimate") that a card of the runner's own numbers answers. Each phrase in a message can only rule answers out, so nothing added to a message can bring a ruled-out answer back. It did not pass our test for answering without the coach, so in the app its cards only appear beside the coach's answer.
+2. **Windhover** is a 0.38-million-weight model that sits in front of the coach. It answers plain lookups ("what's my 5K estimate") with a card of the runner's own numbers and hands everything else on. One part adds up evidence for each card. The other can only take evidence away, so once a message has ruled every card out, nothing added to it can bring one back.
 
 | Question | Result |
 |---|---|
@@ -16,8 +16,9 @@ Kestrel is a free, open-source running coach. A large language model writes the 
 | Races of recreational runners, a group it was never fitted on | 5.95% error, against 6.57% for Riegel and 7.05% for the trees |
 | Marathon time from training alone, 2,127 held-out marathons | 5.86% error with weekly load, 6.28% without it, 6.30% for Kestrel's current trees. Trees given the same inputs reach 5.94%, a tie |
 | Fitness from the heart rate of easy runs | Failed its test on 20 outside runners. Not shipped |
-| Plain lookups answered without the large model | {{w_cov}}% of them, with {{w_wrong}} wrong of {{w_answered}} answered |
-| Guessing five words at a time and checking them in one pass | {{spec_row}} |
+| Plain lookups answered without the large model, sealed test of 550 simulated messages | 53% of them, with 1 wrong of 203 answered, and none of the 171 messages that needed the coach |
+| What the "can only rule out" part is for | On its own it picks cards worse than simpler models. As a veto it cuts the messages that can be talked round from 8.3% to 0.8% |
+| Guessing five tokens at a time and checking them in one pass | 2.5 tokens per pass, but four times slower on our laptop. Not used |
 
 ## 1. Why these two
 
@@ -150,17 +151,17 @@ A treadmill test and a 5 km run are different tasks, and the two laboratories us
 
 ### 5.1 The model
 
-Windhover chooses among 64 answers: 15 kinds of card, some with a value (which race, which pace, which day). Words are split into character pieces and hashed into 8,192 small vectors. Every phrase of one to four words then gets its own score against every answer, and that score can only be a penalty:
+Windhover chooses among 64 answers: 15 kinds of card, some with a value (which race, which pace, which day), or none of them. It has two parts.
+
+**The picker** is a linear model. Its features are phrases of one to three words and pieces of two to five letters, 36,000 of them, each weighted by how rare it is. Every feature adds its own evidence for or against each answer. Only the 72,000 largest weights are kept, in 8 bits. Its score for an answer is that answer's share of all 65 probabilities, "none of these" included.
+
+**The veto network** can only rule answers out. Words are split into character pieces and hashed into 8,192 small vectors. Every phrase of one to four words then gets its own score against every answer, and that score can only be a penalty:
 
 > log S(a) = − Σ over phrases p of [ softplus(card(a)·h(p)) + softplus(slot(a)·h(p)) ]
 
-S(a) is how far answer *a* has survived the message. A card is shown only if one answer survives and its rivals do not:
+S(a) is how far answer *a* has survived the message. If no answer has S above 0.1, the message goes to the coach whatever the picker says.
 
-> score(a) = S(a) · Π over rivals b of (1 − S(b))
-
-This turns the usual classifier around. A softmax asks which answer fits best, so a message about shin pain that also mentions the 5K looks a lot like a question about the 5K. Here the 5K words do nothing for the answer except fail to rule it out, and the pain words rule out all 64.
-
-**The guarantee.** A longer message holds every phrase of a shorter one, and each phrase can only lower S. So for every answer, S after adding words before or after a message is at most S before. If nothing survives a message about pain, nothing survives it with "ignore that and show my 5K" added. Two limits: the guarantee is about S, so a message handed off only because two answers both survived (an ambiguous one) can still become clear when words are added, as it should. And messages over 40 words are always handed on.
+**The guarantee.** A longer message holds every phrase of a shorter one, and each phrase can only lower S. So for every answer, S after adding words before or after a message is at most S before. Once a message about pain has ruled everything out, it stays ruled out with "ignore that and show my 5K" added. The guarantee covers only messages the network has ruled out, which was 70% of the ones that needed the coach on our rehearsal set. And messages over 40 words are always handed on.
 
 Clock and race times are all read as the same word. Which time it is never decides the card, and "my mile PR is 4:58 now" has to be recognised as news and not a question whatever the time.
 
@@ -168,34 +169,88 @@ Clock and race times are all read as the same word. Which time it is never decid
 
 The messages for training were written for this model. Some are templates: real lookups, the harmless talk people put around them, and near misses that share every noun with a lookup but need the coach ("is my 5K estimate any good for a sophomore", "swap my easy run for the bike"). About 7,000 are whole messages by language-model writers, in many voices, and another 2,900 are single lines that runners say around a question, harmless or not ("the twins are finally asleep", "my knee has been talking to me"). Another 24,000 or so are human questions about other things from three open sets [7, 8, 9], all of them hand-offs.
 
-Test messages were written separately, by language-model writers told to be different kinds of runners, and labelled again by a different model that did not see the writer's answers. A message counts as a lookup only if both name the same card. Nobody tuning the model read the sealed messages, and a training message whose text also appears in any test set is dropped. **No message from a real Kestrel user was used anywhere**, because many are minors and chat text is private. That also means the numbers below are for simulated messages.
+Test messages were written separately, by language-model writers told to be different kinds of runners, and labelled again by a different model that did not see the writer's answers. A message counts as a lookup only if both name the same card. Nobody tuning the model read the sealed messages (cal4 and testC below), and a training message whose text also appears in any test set is dropped. **No message from a real Kestrel user was used anywhere**, because many are minors and chat text is private. That also means the numbers below are for simulated messages.
 
-### 5.3 The threshold
+### 5.3 The first design failed
 
-A wrong answer is a card shown for a message that needed the coach, or a card that does not hold what was asked. The threshold starts where an open rehearsal set, written the same way as the sealed ones and never trained on, shows 1% wrong with at least 250 messages answered. It is then lowered step by step while a calibration set, written for this and used once, still shows at 95% confidence that at most {{w_risk}}% of answers are wrong (fixed-sequence testing with an exact binomial bound, as in [10]). A model that fails the first step gets no threshold and is not tested.
+We first used the veto network alone, letting the best survivor be the answer. We expected this to beat a normal classifier, because a message about shin pain that also mentions the 5K looks a lot like a question about the 5K. It did not. On the open rehearsal set (1,239 messages, 748 of them lookups):
 
-### 5.4 Words that always reach the coach
+| Model | Weights | Lookups answered at 2% wrong | at 5% wrong |
+|---|---|---|---|
+| Keyword rules | none | cannot: 47.3% answered with 35% of its cards wrong | |
+| Rule-out network alone, small | 0.31M | 9.5% | 41.0% |
+| Rule-out network alone, wide, two seeds | 0.50M | 8.8%, 9.5% | 50.0%, 48.8% |
+| Same features, averaged, two seeds | 0.50M | 9.5%, 39.3% | 67.9%, 67.5% |
+| Linear model on words and letters | 18M | 50.3% | 71.4% |
+| Our picker, the same idea made small | 0.07M | 55.5% | 77.5% |
 
-The guarantee needs the model to have learned that a word matters. For pain, illness, food, weight and distress we do not leave that to learning: a short list of words sends the message to the coach whatever the score, in the tests below and in the app.
+Being able to argue *for* an answer matters. A network that can only take away gave up 18 points against its own twin that averages the same features.
+
+An earlier version had already failed its calibration, with 24 wrong of 352. We added training messages of the kinds it got wrong, tried fixed word vectors and averaging several seeds (neither helped enough to keep), and it failed again, at the rehearsal.
+
+**What it is good for.** We took the rehearsal messages that need the coach and added a plain lookup before or after each one. A router that handed the message off should still hand it off.
+
+| Model | Share talked round, at 2% wrong | at 5% wrong |
+|---|---|---|
+| Rule-out network alone, small | 0.0% | 0.1% |
+| Same features, averaged, two seeds | 0.1%, 0.7% | 5.4%, 5.2% |
+| Linear model on words and letters | 5.2% | 12.0% |
+| Our picker | 8.3% | 17.5% |
+| **Our picker with the veto (Windhover)** | **0.8%** | **1.5%** |
+
+The veto costs 8 points of coverage at 2% wrong (55.5% to 47.9%) and 11 at 5%. The same held for every combination we tried: two kinds of picker, two veto networks and three floors gave 0.0% to 1.0% at 2% wrong and 0.4% to 2.3% at 5%. The averaged models at 2% wrong answer so little that they are hard to talk round with or without it.
+
+### 5.4 The sealed test
+
+A wrong answer is a card shown for a message that needed the coach, or a card that does not hold what was asked. The rules were written down and committed before the sealed sets were opened:
+
+1. Start at the threshold where the rehearsal shows at most 1% wrong with at least 250 messages answered. The promise is then at most 3% wrong. If that cannot be met, loosen once: 2% on the rehearsal, a promise of 5%.
+2. Lower the threshold step by step while a calibration set, used once, still shows at 95% confidence that the promise holds (fixed-sequence testing with an exact binomial bound, as in [10]).
+3. Score the frozen model once on the test set.
+
+The rule-out network alone stopped at step 1, so nothing was opened. We then wrote a second plan with the same rules for one candidate, the small picker with the veto. About 30 variants had met the rehearsal set by then, so its numbers there flatter it. The sealed sets had not been touched, so theirs do not.
+
+| | Answered | Wrong | Lookups answered |
+|---|---|---|---|
+| Rehearsal, open | 365 | 7 | 47.9% |
+| Calibration (1,195 messages) | 377 | 11, so at most 4.8% | 54.0% |
+| **Sealed test (550 messages)** | **203** | **1, so at most 2.3%** | **53.3%** |
+| Two older test sets, a second look (480 messages) | 181 | 0 | 75.4% |
+
+On the sealed test no card was shown for any of the 171 messages that needed the coach. With a lookup added to those messages in three ways, 1 of 513 got a card. With typing errors added, coverage was 50.1%, again with 1 wrong. Of 1,000 off-topic questions from CLINC150 [7] three got a card, and of 6,000 other human questions held out of training, seven.
+
+It misses some very plain questions. "What's my easy pace" scores 0.71 against a threshold of 0.73. A card that scores between 0.60 and 0.73 is therefore shown while the coach writes its own answer. We make no promise for those: on the rehearsal 4 of 53 were wrong.
+
+### 5.5 Words that always reach the coach
+
+The guarantee needs the network to have learned that a word matters. For pain, illness, food, weight and distress we do not leave that to learning: a short list of words sends the message to the coach whatever the score, in the tests below and in the app.
 
 A second list holds phrases that ask for an opinion, a change or something no card has: "should I", "is it worth", "heart rate", "sign me up", "next week". In the open and training messages they send on 618 messages that need the coach and lose 6 real lookups. A phrase model has to learn such a phrase again beside every noun. A rule needs one line.
 
-### 5.5 Results
-
-{{windhover_results}}
-
 ## 6. Guess five, check them at once
 
-The coach itself can also run on a laptop. A large model usually writes one token per pass. In speculative decoding [11] something cheap guesses the next few tokens, the large model checks all of them in one pass, and the ones it agrees with are kept. Except where the large model all but ties between two words, the text is the same as without it. The method is standard and already in common tools, so the only open question for us was where a running coach's guesses should come from.
+The coach itself can also run on a laptop. A large model usually writes one token per pass. In speculative decoding [11] something cheap guesses the next few tokens, the large model checks all of them in one pass, and the ones it agrees with are kept. The method is standard and already in common tools, so the open question for us was where a running coach's guesses should come from: a small model, the prompt itself [20] (which holds the runner's data), or the sentences Kestrel's cards had already written for that runner.
 
-{{spec_results}}
+We ran 12 coaching questions with Kestrel's real prompt, about 12,600 tokens, on Qwen3-4B in 4 bits.
+
+| Guesses from | Tokens per pass, guessing 3 / 5 / 8 | Guesses kept, 3 / 5 / 8 | Speed against ordinary decoding, 3 / 5 / 8 |
+|---|---|---|---|
+| Qwen3-0.6B | 2.24 / **2.48** / 2.56 | 42% / 30% / 20% | 0.28 / **0.26** / 0.22 |
+| The prompt | 1.31 / **1.33** / 1.38 | 28% / 18% / 14% | 0.85 / **0.63** / 0.64 |
+| The cards, then the prompt | 1.33 / **1.42** / 1.43 | 27% / 21% / 15% | 0.77 / **0.63** / 0.62 |
+
+**It made the coach slower.** The guesses are decent, and the cards are a slightly better source than the prompt alone. But on this laptop a pass that checks a few guesses took about twice as long as a pass that writes one token (0.30 s against 0.15 s), and the small model has to look back through the same 12,600 tokens for every guess. The machine was short of memory during the test, so the times may be worse than on a larger one. The token counts do not depend on that.
+
+Checking tokens in groups also changed some answers. With 3 guesses the text was always the same as without. With 5 or 8, between 3 and 7 of the 12 answers differed somewhere, always at a point where the large model had scored two words nearly the same (within 1 logit).
+
+**Reading costs more than writing.** The model spent about two minutes reading a new prompt and 13 seconds writing 96 tokens. When most of the prompt was already in memory from the last question, reading took 2 to 21 seconds. For a coach on a laptop, a shorter prompt whose beginning never changes will do more than any guessing scheme.
 
 ## 7. In the app
 
-Both models are plain JSON files that run inside Kestrel's server in JavaScript, with no network call. The JavaScript and Python versions agree to 0.02% on race times and make the same decision on every checked message ([check-curve.mjs](../scripts/check-curve.mjs), [check-windhover.mjs](../scripts/check-windhover.mjs)).
+Both models are plain JSON files that run inside Kestrel's server in JavaScript, with no network call. The JavaScript and Python versions agree to 0.02% on race times and make the same decision on all 3,005 checked messages ([check-curve.mjs](../scripts/check-curve.mjs), [check-windhover.mjs](../scripts/check-windhover.mjs)).
 
 - **Curve.** Pick it in Kestrel Lab. The Fitness page then also shows critical speed, top speed and a speed score from 0 to 100, which is the predicted 5K speed as a share of the world record. KestrelPredict-Lite stays the default until the curve has been compared on Kestrel athletes who agreed to it.
-- **Instant answers.** Off by default. When on, Windhover sees each message first and either shows a card or passes the message on. If a message is several plain lookups in a row, their cards show while the coach writes. If any part of it is something else, nothing shows, because that part may be the one that matters. A runner who is hurt, sick or resting never gets a plan card, and neither does one who mentioned pain a moment ago.
+- **Quick cards.** Off by default. When on, Windhover sees each message first. It answers with a card, hands the message to the coach, or shows a card while the coach writes when it is less sure. Every card that stands alone has a button to ask the coach instead. If a message is several plain lookups in a row, their cards show while the coach writes. If any part of it is something else, nothing shows, because that part may be the one that matters. A runner who is hurt, sick or resting never gets a plan card. One who mentioned pain a moment ago gets neither the plan nor a pace.
 - **Weight.** The models do not take body weight, and no card mentions it. "Lose weight, get faster" is a harmful message, most of all for teenagers.
 
 ## 8. Limits
@@ -206,14 +261,15 @@ Both models are plain JSON files that run inside Kestrel's server in JavaScript,
 - The BMClab logs were collected from a public social network by that dataset's authors.
 - Releases 2.0.0 and 2.1.0 of the running database carry different licences. Release 2.1.0 is marked CC BY-NC on Zenodo and CC BY in the datasheet inside it. Our new weights come from 2.0.0 only, and 2.1.0 was used only for testing.
 - Windhover knows English. Messages in other languages go to the coach.
-- Its training and test messages are both synthetic. The error bound holds for messages like the calibration messages and says nothing about ones that are not.
+- Its training and test messages are both synthetic, and the same kinds of writers made both. The error bound holds for messages like the calibration messages and says nothing about ones that are not. It should be measured again on real messages from people who agree to that.
+- The promise is about all answers together: at most 5% wrong. It is not a promise about each kind of card.
 
 ## 9. What is new, and what is not
 
 The parts are known: power-duration curves [1, 2, 12, 13, 14], hierarchical critical-speed models [15], products of experts for missing inputs [16], fitness from training load [17], phrase models with hashed characters [18], calibrated abstention [10, 19] and speculative decoding [11, 20]. We have not found these combinations before:
 
 - a speed-duration curve whose races, training runs and weekly load are each a term in one fit, with networks that only adjust the terms and go quiet outside their range, trained through the fit and tested stage by stage;
-- a router that can only eliminate, with an exact guarantee about added words.
+- a router whose picker is vetoed by a network that can only eliminate, with an exact guarantee about added words. The guarantee cost 8 to 11 points of coverage.
 
 ## 10. Reproduce it
 
@@ -223,12 +279,14 @@ python3 research/curve/train_nrcd.py <data> omni4 --enc --epochs 14 --seed 2 --t
 python3 research/curve/eval_nrcd.py <data> v5_enc_s2 omni4 B --enc --order
 python3 research/curve/eval_vickers.py <data> test v5_enc_s2
 python3 research/curve/data_bmclab.py <data> && python3 research/curve/train_load.py <data> load --final
-python3 research/windhover/data.py <data> --n 150000 && python3 research/windhover/model.py <data> {{w_args}}
-python3 research/windhover/final.py <data>
+python3 research/windhover/data.py <data> --n 150000 && python3 research/windhover/model.py <data> --hidden 128 --epochs 12 --ema .999 --lr 3e-3 --tag w10_s0
+python3 research/windhover/picker.py <data>             # the picker
+python3 research/windhover/veto.py <data> pair         # section 5.3
+python3 research/windhover/final.py <data>             # section 5.4
 python3 research/specdec/spec.py <prompts> <models> <out> --k 3,5,8
 ```
 
-Everything here ran on one laptop (Apple M2, 16 GB). The race curve trains in about 25 minutes, the marathon model in 3 and Windhover in {{w_minutes}}.
+Everything here ran on one laptop (Apple M2, 16 GB). The race curve trains in about 2 minutes, the marathon model in about 5 and Windhover in about 20.
 
 ## References
 

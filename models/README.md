@@ -51,13 +51,13 @@ All errors below are mean absolute error in percent of race time, on data the mo
 - **Limits:** adults who ran a World Marathon Major and posted their training.
 - **Weights licence:** CC BY 4.0. Credit the BMClab dataset (Figshare 16620238).
 
-## Windhover v1 (`windhover.json`)
+## Windhover v2 (`windhover.json`)
 
-- **Task:** decides whether a chat message is a plain lookup that a card of the runner's own numbers answers, or needs the coach. Runs only for people who turn on Instant answers.
-- **How:** every phrase of one to four words can only rule answers out, so nothing added to a message can bring a ruled-out answer back. Words about pain, illness, food, weight or distress always go to the coach. 0.31 million 8-bit weights, no network call.
+- **Task:** decides whether a chat message is a plain lookup that a card of the runner's own numbers answers, or needs the coach. Runs only for people who turn on Quick cards.
+- **How:** two parts. A sparse linear model over words and letters picks the card. A small network can then only rule cards out, phrase by phrase, so nothing added to a message it has ruled out brings a card back. Words about pain, illness, food, weight or distress always go to the coach. 0.38 million 8-bit weights, about 2 ms, no network call.
 - **Trained on:** messages written by Claude for this router only, plus human questions as hand-offs: CLINC150 (CC BY 3.0), HWU64 (CC BY 4.0) and OpenAssistant oasst1 (Apache-2.0). **No Kestrel user's message was used.** The rule that no commercial model's output goes into the coach model's training data still stands and is not affected.
-- **How good:** on {{w_test_n}} sealed test messages it answered {{w_cov}}% of the lookups, with {{w_wrong}} wrong of {{w_answered}} answered. Its threshold is set so that, at 95% confidence, at most 3% of answers are wrong on messages like the calibration set.
-- **Limits:** all its lookups, in training and in tests, are synthetic. The numbers say nothing about how real runners write until that is measured with people who agree to it. English only.
+- **How good:** on 550 sealed test messages it answered 53% of the 379 lookups, with 1 wrong of 203 answered, and showed no card for any of the 171 messages that needed the coach. Its threshold was set on a separate calibration set (11 wrong of 377) so that, at 95% confidence, at most 5% of its answers are wrong on messages like those. A card that scores just under the threshold shows while the coach writes, with no such promise.
+- **Limits:** all its lookups, in training and in tests, are synthetic. The numbers say nothing about how real runners write until that is measured with people who agree to it. It sends about half of the plain lookups to the coach, some of them very plain ("what's my easy pace"). English only.
 - **Weights licence:** CC BY 4.0. Credit CLINC150, HWU64 and OpenAssistant.
 
 ## Daniels VDOT (`vdot.json`)
