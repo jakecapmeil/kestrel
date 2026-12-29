@@ -1,7 +1,8 @@
 // Windhover, the small model in front of the coach. It finds plain lookups ("what's my 5K estimate") that a card built from
 // the runner's own numbers holds the answer to, and hands everything else to the coach. Trained in research/windhover, 8-bit weights, no
-// network call. Every phrase of one to four words can only rule answers out, so words added around a
-// message can never bring a ruled-out answer back: a pain word, another runner's name or a second request hands it off.
+// network call. It has two parts. A picker (a sparse linear model) says which card fits. A veto network can only rule cards out,
+// phrase by phrase, so once a message has ruled everything out no words added around it bring a card back: a pain word, another
+// runner's name or a second request hands it off. A file without a picker lets the veto network choose on its own.
 const L = 40, NF = 16, NG = 4;
 const erf = (x) => { // Numerical Recipes erfc, error below 1.2e-7
   const z = Math.abs(x), t = 1 / (1 + 0.5 * z);
@@ -46,7 +47,30 @@ export function loadRouter(file) {
   const cards = w.cards, slots = w.slots, whole = w.whole;
   const answers = w.answers.map(([c, s]) => ({ card: cards[c], slot: s < 0 ? '' : slots[s], c, s }));
   const up = answers.map((a) => (a.slot && whole[a.card] ? answers.findIndex((b) => b.card === whole[a.card]) : -1));
-  return { T, B: w.buckets, d: w.dim, h: w.hidden, cards, slots, answers, up, threshold: w.threshold, certified: w.certified === true, name: file.name };
+  return { T, picker: w.picker ? loadPicker(w.picker) : null, B: w.buckets, d: w.dim, h: w.hidden, cards, slots, answers, up, threshold: w.threshold, certified: w.certified === true, name: file.name };
+}
+
+function loadPicker(p) {
+  const f32 = (k) => new Float32Array(bytes(p[k]).buffer), u8 = (k) => bytes(p[k]), ids = new Uint32Array(bytes(p.ids).buffer), count = u8('count'), at = new Uint32Array(ids.length + 1), row = new Map();
+  ids.forEach((h, i) => { row.set(h, i); at[i + 1] = at[i] + count[i]; });
+  return { row, at, idf: u8('idf'), cls: u8('cls'), val: new Int8Array(bytes(p.val).buffer), scale: f32('scale'), b: f32('b'), step: p.step, floor: p.floor };
+}
+
+/** The picker: phrases of one to three words and pieces of two to five letters, each adding for or against every answer. */
+function pick(p, ws) {
+  const w = ws.map((x) => (x.includes(':') ? '0:00' : x)), z = Float64Array.from(p.b), a = [], c = [];
+  for (let n = 1; n <= 3; n++) for (let i = 0; i + n <= w.length; i++) a.push('w' + w.slice(i, i + n).join(' '));
+  for (const x of w) { const l = [...`<${x}>`]; for (let n = 2; n <= 5; n++) for (let i = 0; i + n <= l.length; i++) c.push('c' + l.slice(i, i + n).join('')); }
+  for (const block of [a, c]) {
+    const k = new Map();
+    for (const g of block) { const i = p.row.get(fnv(g)); if (i !== undefined) k.set(i, (k.get(i) || 0) + 1); }
+    let len = 0; for (const [i, n] of k) { const v = n * p.idf[i] * p.step; k.set(i, v); len += v * v; }
+    len = Math.sqrt(len);
+    for (const [i, v] of k) for (let j = p.at[i]; j < p.at[i + 1]; j++) z[p.cls[j]] += (v / len) * p.val[j] * p.scale[p.cls[j]];
+  }
+  const y = Array.from(z, (v) => 1 / (1 + Math.exp(-v))), sum = y.reduce((s, v) => s + v, 0); // the last one is "none of these"
+  let best = 0; for (let i = 1; i < y.length - 1; i++) if (y[i] > y[best]) best = i;
+  return { best, score: y[best] / sum };
 }
 
 /** Evidence against each answer: a total, and the share each phrase added. */
@@ -84,7 +108,10 @@ function judge(m, text) {
   let a = 0, one = -1;
   q.forEach((v, i) => { if (v > q[a]) a = i; if (m.up[i] >= 0 && v >= 0.5 && (one < 0 || v > q[one])) one = i; });
   if (one >= 0) a = one;
-  return { score: q[a], answer: m.answers[a], open: Math.max(...S), ws, phrases, total };
+  const open = Math.max(...S);
+  if (!m.picker) return { score: q[a], answer: m.answers[a], open, ws, phrases, total };
+  const p = pick(m.picker, ws); // the picker chooses, unless the network has ruled out everything
+  return { score: open < m.picker.floor ? 0 : p.score, answer: m.answers[p.best], open, ws, phrases, total };
 }
 
 /** The phrase that did most to rule out the answer nearest to surviving, for "why did this go to the coach?" */
@@ -142,11 +169,23 @@ export function routerProblem(w) {
   if (w.certified !== undefined && typeof w.certified !== 'boolean') return 'weights.certified must be true or false';
   const C = w.cards.length, S = w.slots.length, size = { emb: (w.buckets + 1) * w.dim, b: NG * w.hidden, card: w.hidden * C, slot: w.hidden * S, cb: NG * C, sb: NG * S };
   for (let g = 1; g <= NG; g++) size[`A${g}`] = g * w.dim * w.hidden;
+  if (w.picker !== undefined) { const bad = pickerProblem(w.picker, w.answers.length); if (bad) return bad; }
   for (const [k, n] of Object.entries(size)) {
     const t = w.tensors?.[k];
     if (typeof t?.data !== 'string' || (t.scale !== undefined && typeof t.scale !== 'string')) return `weights.tensors.${k} is missing`;
     let len, rows; try { len = bytes(t.data).length; rows = t.scale === undefined ? 0 : bytes(t.scale).length / 4; } catch { return `weights.tensors.${k} is not base64`; }
     if (rows ? len !== n || !Number.isInteger(rows) || !rows || n % rows : len !== 4 * n) return `weights.tensors.${k} should hold ${n} numbers`;
   }
+  return null;
+}
+
+function pickerProblem(p, answers) {
+  const a = {};
+  if (!p || typeof p !== 'object') return 'weights.picker must be an object';
+  for (const k of ['ids', 'idf', 'count', 'cls', 'val', 'scale', 'b']) { if (typeof p[k] !== 'string') return `weights.picker.${k} is missing`; try { a[k] = bytes(p[k]); } catch { return `weights.picker.${k} is not base64`; } }
+  if (!(p.step > 0 && p.step <= 1) || !(p.floor >= 0 && p.floor < 1)) return 'weights.picker.step and floor must be between 0 and 1';
+  const n = a.idf.length, C = answers + 1;
+  if (!n || n > 200000 || a.ids.length !== 4 * n || a.count.length !== n || a.b.length !== 4 * C || a.scale.length !== 4 * C) return 'weights.picker: ids, idf, count, scale and b do not fit together';
+  if (a.cls.length !== a.val.length || a.count.reduce((s, v) => s + v, 0) !== a.cls.length || a.cls.some((v) => v >= C)) return 'weights.picker: count, cls and val do not fit together';
   return null;
 }

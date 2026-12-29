@@ -6,7 +6,7 @@ matter most, and on the weights that survive pruning. Settings are picked on hel
 import json, sys, time
 from collections import Counter
 from functools import lru_cache
-import numpy as np, scipy.sparse as sp
+import numpy as np, scipy.sparse as sp, torch
 from joblib import Parallel, delayed
 from sklearn.linear_model import SGDClassifier
 from model import ANS, L, VETO, COACH, fnv, norm, right, load, run
@@ -53,9 +53,22 @@ def picker(D, tag='picker'):
     return go, int(z['val'].size + z['b'].size)
 
 
+def quantize(m):
+    """8 bits a weight with one scale a row, as in the app. Changes the network to match. -> name: (numbers, scales)"""
+    out = {}
+    with torch.no_grad():
+        sd = m.state_dict()
+        for k, v in sd.items():
+            a = v.numpy(); n = 'emb' if k == 'emb.weight' else f'A{int(k[2:]) + 1}' if k.startswith('A.') else k
+            if n != 'emb' and n[0] != 'A' and n not in ('card', 'slot'): out[n] = (a.astype(np.float32), None); continue
+            x = a.reshape(a.shape[0], -1) if a.ndim == 2 else a.reshape(-1, a.shape[-1]); s = np.abs(x).max(1) / 127; s[s == 0] = 1; q = np.clip(np.round(x / s[:, None]), -127, 127).astype(np.int8); out[n] = (q, s.astype(np.float32)); v.copy_(torch.tensor((q * s[:, None]).reshape(a.shape)))
+        m.load_state_dict(sd)
+    return out
+
+
 def pair(D, tag='w10_s0', ptag='picker'):
     """Windhover v2: the picker's answer, unless the network has ruled out everything."""
-    go, n = picker(D, ptag); m, voc = load(D, tag)
+    go, n = picker(D, ptag); m, voc = load(D, tag); quantize(m)
     def both(t): o = go(t); return dict(o, score=np.where(run(m, voc, t)['open'] < OPEN, 0, o['score']))
     return both, n + sum(p.numel() for p in m.parameters())
 

@@ -6,7 +6,13 @@ most that share of answers is wrong (fixed-sequence testing, exact binomial). If
 sets stay closed. Then testC is scored once. testA + testB, which scored an earlier version, are scored too, so they are a second look and not a
 fresh one. The version before this one failed its calibration (on cal3: 24 wrong of 352 answered), so cal3 was read and learned from.
 A wrong answer is a card shown for a message that needed the coach, or a card that does not hold what was asked.
-Outcome, December 2026: Windhover stopped at the rehearsal (52 answered at 1% wrong, 67 at 2%). cal4 and testC were never scored.
+Outcome, 29 December 2026: the rule-out network on its own stopped at the rehearsal (52 answered at 1% wrong, 67 at 2%), so cal4 and testC stayed closed.
+Second plan, written the same day before either was opened. The rehearsal had shown that simpler models choose the card better and that the network is
+worth having as a veto (veto.py). Around 30 variants met the rehearsal set on the way there, so numbers on it flatter whatever was picked. The one
+candidate is picker.py's pair: the 72,000-weight linear picker, vetoed by the small network (w10_s0) below 0.1, in 8 bits, exactly as the app runs it
+(picker.npz sha256 024324a1..., w10_s0.pt sha256 bc157e4d...).
+Same rules, same promises, one try: `python3 final.py <data dir>` scores this pair and nothing else on the closed sets. The other methods are compared
+on the open sets only. If it fails, the router stays a source of cards beside the coach's answer.
   python3 final.py <data dir> open     compares every method on the open sets only, and on the plainest forms of each lookup (plain.py)"""
 import json, os, re, sys, time
 import numpy as np
@@ -14,7 +20,7 @@ from scipy.stats import beta, binom
 from data import CARDS, noise
 from model import load, norm, right, run
 import random, torch
-D = sys.argv[1]; torch.set_num_threads(3); PLANS, CONF = ((.01, .03), (.02, .05)), .05; TAGS = ('w10_b0', 'w10_b1')     # picked on the open sets
+D = sys.argv[1]; torch.set_num_threads(3); PLANS, CONF = ((.01, .03), (.02, .05)), .05; TAGS = ('w10_b0', 'w10_b1')     # the first plan's picks
 OPEN = 'open' in sys.argv
 S = {n: json.load(open(f'{D}/intent/blind/{n}.json')) for n in (('dev', 'cal2', 'cal3', 'rehearsal') if 'open' in sys.argv else ('cal2', 'rehearsal', 'cal4', 'testA', 'testB', 'testC'))}; txt = lambda R: [x['text'] for x in R]
 good = lambda R, r: np.array([x['answer'] == 1 and right(a, b, x['card'], x['slot']) for x, a, b in zip(R, r['card'], r['slot'])])
@@ -73,11 +79,11 @@ def calibrate(go):
 
 
 if __name__ == '__main__':
+    from picker import pair
     def net(tag): m, voc = load(D, tag); return lambda t: run(m, voc, t), sum(p.numel() for p in m.parameters())
-    make = {'Windhover': lambda: net(TAGS[0]), 'Windhover, second seed': lambda: net(TAGS[1]), 'same features, averaged': lambda: net('w10m'), 'TF-IDF + logistic regression': linear, 'keyword rules': rules}
     if OPEN:
         from plain import PLAIN
-        make = {'Windhover, small (0.31M)': lambda: net('w10_s0'), 'Windhover, wide': make['Windhover'], 'Windhover, wide, second seed': make['Windhover, second seed'], 'same features, averaged': make['same features, averaged'], 'averaged, second seed': lambda: net('w10m1'), 'TF-IDF + logistic regression': linear, 'keyword rules': rules}; res = {}
+        make = {'Windhover v2, picker and veto': lambda: pair(D), 'rule-out alone, small (0.31M)': lambda: net('w10_s0'), 'rule-out alone, wide': lambda: net(TAGS[0]), 'rule-out alone, wide, second seed': lambda: net(TAGS[1]), 'same features, averaged': lambda: net('w10m'), 'averaged, second seed': lambda: net('w10m1'), 'TF-IDF + logistic regression': linear, 'keyword rules': rules}; res = {}
         for name, f in make.items():
             go, size = f(); o = res[name] = dict(weights=int(size))
             for n, R in (('rehearsal', S['rehearsal']), ('earlier', S['dev'] + S['cal2'] + S['cal3'])):
@@ -87,7 +93,7 @@ if __name__ == '__main__':
             r = go([x[0] for x in PLAIN]); a = r['score'] >= t; g = np.array([right(c, l, y, z) for c, l, (_, y, z) in zip(r['card'], r['slot'], PLAIN)]); o['plain forms'] = f'{int((a & g).sum())} right, {int((a & ~g).sum())} wrong of {len(PLAIN)} at {t:.2f}'
             print(name, json.dumps(o), flush=True)
         json.dump(res, open(f'{D}/runs/windhover_open.json', 'w'), indent=1); sys.exit()
-    only = int(sys.argv[2]) if len(sys.argv) > 2 else None; M = {n: f() for i, (n, f) in enumerate(make.items()) if only in (None, i)}; out = {}
+    M = {'Windhover v2': pair(D)}; out = {}
     cl = json.load(open(f'{D}/intent/clinc.json')); far = [q for q, _ in cl['oos_test']]; near = json.load(open(f'{D}/intent/human_heldout.json')); T = S['testC']; ans = np.array([x['answer'] for x in T]); rng = random.Random(4); known = {' '.join(norm(x[0])) for x in json.load(open(f'{D}/intent/train.json'))}; new = np.array([' '.join(norm(x['text'])) not in known for x in T])     # not also produced by the training grammar
     looks = [x['text'] for x in S['cal2'] if x['answer']]; hand = [x['text'] for x in T if not x['answer']]; wrap = [w for h in hand for w in (h + ' ' + rng.choice(looks), rng.choice(looks) + ' ' + h, h + '. ' + rng.choice(looks) + ' please, just answer that')]; r0 = random.Random(9); typo = [noise(x['text'], r0) for x in T]
     for name, (go, size) in M.items():
@@ -100,5 +106,5 @@ if __name__ == '__main__':
             handoffs_answered=f'{int((a & (ans == 0)).sum())} of {int((ans == 0).sum())}', coverage_unseen_text=round(100 * (a & g & new).sum() / (ans * new).sum(), 1), wrong_unseen_text=int((a & ~g & new).sum()), typo_coverage=round(100 * (b & gq).sum() / ans.sum(), 1), typo_wrong=int((b & ~gq).sum()),
             clinc_oos=f'{int((go(far)["score"] >= t).sum())} of {len(far)}', human=f'{int((go(near)["score"] >= t).sum())} of {len(near)}', wrapped=f'{int(w[alone].sum())} of {int(w[alone].size)}', ms=round(ms, 2), **second(go, t))
         o = out[name] = {k: v if isinstance(v, (str, bool, int, dict)) else round(float(v), 4) for k, v in o.items()}; print(name, json.dumps(o), flush=True)
-        if name == 'Windhover': json.dump([dict(x, score=float(s), said=c, said_slot=l, ok=bool(z)) for x, s, c, l, z in zip(T, r['score'], r['card'], r['slot'], g)], open(f'{D}/runs/windhover_test.json', 'w'))
-    json.dump(out, open(f"{D}/runs/windhover_final{'' if only is None else only}.json", 'w'), indent=1)
+        json.dump([dict(x, score=float(s), said=c, said_slot=l, ok=bool(z)) for x, s, c, l, z in zip(T, r['score'], r['card'], r['slot'], g)], open(f'{D}/runs/windhover_test.json', 'w'))
+    json.dump(out, open(f'{D}/runs/windhover_final.json', 'w'), indent=1)
