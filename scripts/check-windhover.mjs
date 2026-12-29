@@ -34,10 +34,12 @@ for (const text of cases.handoff) { const r = route(m, text); ok(r.act === 'hand
 
 // 4. Hints never show the plan, and a reply to the coach's own question is the coach's to read.
 for (const text of cases.handoff) ok(route(m, text).hints.every((h) => !h.card.startsWith('plan_')), `plan hint on ${JSON.stringify(text)}`);
-// Not certified to answer alone: the app never lets a card replace the coach, and never puts the plan beside it.
-if (!file.weights.certified) for (const [text, card] of cases.answer) {
-  const r = quickRoute(text);
-  ok(r.act === 'handoff' && r.hints.length === (card.startsWith('plan_') ? 0 : 1) && !quickCards(r, {}).card, `an uncertified router answered alone: ${JSON.stringify(text)}`);
+for (const [text, card, slot] of cases.beside) { const r = route(m, text); ok(r.act === 'handoff' && r.hints.length === 1 && r.hints[0].card === card && r.hints[0].slot === slot, `should show ${card} beside the coach: ${JSON.stringify(text)}`); }
+for (const history of [[{ role: 'user', text: 'my shin hurts' }]]) for (const text of ["what's my easy pace", 'what pace is easy for me', 'what am i running today']) { const r = quickRoute(text, history); ok(r.act === 'handoff' && !r.hints.length, `a pace or the plan after pain: ${JSON.stringify(text)}`); }
+// A router not certified to answer alone never replaces the coach, and never puts the plan beside it.
+{
+  const plain = { ...m, certified: false };
+  for (const [text, card] of cases.answer) { const r = quickRoute(text, [], plain); ok(r.act === 'handoff' && r.hints.length === (card.startsWith('plan_') ? 0 : 1) && !quickCards(r, {}).card, `an uncertified router answered alone: ${JSON.stringify(text)}`); }
 }
 ok(quickRoute('5k', [{ role: 'kai', text: 'Which race do you want an estimate for?' }]).act === 'handoff', 'a reply to a question was answered by a card');
 
@@ -72,7 +74,7 @@ for (const [c, s] of m.answers.map((a) => [a.card, a.slot.slice(2)])) ok(CARDS[c
 // 6. The file checks itself, and a damaged one is refused.
 ok(routerProblem(file.weights) === null, `built-in router: ${routerProblem(file.weights)}`);
 const w = file.weights;
-for (const bad of [{ ...w, hidden: 65 }, { ...w, threshold: 2 }, { ...w, answers: [[99, 0]] }, { ...w, tensors: { ...w.tensors, emb: { data: '' } } }, { ...w, tensors: {} }, { ...w, cards: ['<img src=x>'] }]) {
+for (const bad of [{ ...w, hidden: 65 }, { ...w, threshold: 2 }, { ...w, beside: 0.99 }, { ...w, certified: 'yes' }, { ...w, picker: { ...w.picker, count: w.picker.idf } }, { ...w, picker: { ...w.picker, floor: 2 } }, { ...w, answers: [[99, 0]] }, { ...w, tensors: { ...w.tensors, emb: { data: '' } } }, { ...w, tensors: {} }, { ...w, cards: ['<img src=x>'] }]) {
   try { validateModel({ ...file, weights: bad }); ok(false, 'a damaged router was accepted'); } catch (e) { ok(e instanceof ModelError, `wrong error: ${e}`); }
 }
 ok(!TASKS.route, 'the router must not be pickable as a predictor');

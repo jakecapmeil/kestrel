@@ -47,7 +47,7 @@ export function loadRouter(file) {
   const cards = w.cards, slots = w.slots, whole = w.whole;
   const answers = w.answers.map(([c, s]) => ({ card: cards[c], slot: s < 0 ? '' : slots[s], c, s }));
   const up = answers.map((a) => (a.slot && whole[a.card] ? answers.findIndex((b) => b.card === whole[a.card]) : -1));
-  return { T, picker: w.picker ? loadPicker(w.picker) : null, B: w.buckets, d: w.dim, h: w.hidden, cards, slots, answers, up, threshold: w.threshold, certified: w.certified === true, name: file.name };
+  return { T, picker: w.picker ? loadPicker(w.picker) : null, B: w.buckets, d: w.dim, h: w.hidden, cards, slots, answers, up, threshold: w.threshold, beside: w.beside ?? null, certified: w.certified === true, name: file.name };
 }
 
 function loadPicker(p) {
@@ -144,14 +144,16 @@ const held = (text) => vetoed(text) || COACH.test(plain(text));
 /**
  * Decide what to do with one message. { act: 'answer', card, slot, score } when one card holds the whole answer, otherwise
  * { act: 'handoff', score, open, reason, hints }: open is how far the best answer survived. hints are cards to show while the coach
- * writes, and only when every part of the message is a lookup with a card ("my 5k pr and my easy pace"). A part the router cannot
- * place might be the one that matters, so then nothing is shown. The plan is never a hint.
+ * writes: a card that scores just under the threshold (at least `beside`), or one for each part of a message that is nothing but
+ * lookups ("my 5k pr, my mile pr"). A part the router cannot place might be the one that matters, so then nothing is shown. The
+ * plan is never a hint.
  */
 export function route(m, text, threshold = m.threshold) {
   const j = judge(m, text), hold = held(text);
   if (!hold && j.answer && j.score >= threshold) return { act: 'answer', card: j.answer.card, slot: j.answer.slot.slice(2), score: j.score };
   const out = { act: 'handoff', score: hold ? 0 : j.score, open: j.open, reason: reason(m, j), hints: [] };
   if (hold || j.ws.length > L) return out;
+  if (m.beside && j.answer && j.score >= Math.min(m.beside, threshold)) { if (!j.answer.card.startsWith('plan_')) out.hints = [{ card: j.answer.card, slot: j.answer.slot.slice(2) }]; return out; }
   const parts = String(text).split(CLAUSE).filter((p) => p && !POLITE.test(p));
   const found = parts.length > 1 ? parts.map((p) => { const k = judge(m, p); return k.answer && k.score >= threshold && { card: k.answer.card, slot: k.answer.slot.slice(2) }; }) : [];
   if (found.length && found.every((h) => h && !h.card.startsWith('plan_'))) out.hints = found.filter((h, i) => found.findIndex((x) => x.card === h.card && x.slot === h.slot) === i).slice(0, 2);
@@ -166,6 +168,7 @@ export function routerProblem(w) {
   if (!Array.isArray(w.answers) || !w.answers.length || w.answers.length > 1000 || !w.answers.every((a) => Array.isArray(a) && int(a[0], 0, w.cards.length - 1) && int(a[1], -1, w.slots.length - 1))) return 'weights.answers: pairs of a card and a slot (-1 for none)';
   if (!w.whole || typeof w.whole !== 'object') return 'weights.whole is required';
   if (!(w.threshold > 0 && w.threshold < 1)) return 'weights.threshold must be between 0 and 1';
+  if (w.beside !== undefined && !(w.beside > 0 && w.beside <= w.threshold)) return 'weights.beside must be above 0 and at most the threshold';
   if (w.certified !== undefined && typeof w.certified !== 'boolean') return 'weights.certified must be true or false';
   const C = w.cards.length, S = w.slots.length, size = { emb: (w.buckets + 1) * w.dim, b: NG * w.hidden, card: w.hidden * C, slot: w.hidden * S, cb: NG * C, sb: NG * S };
   for (let g = 1; g <= NG; g++) size[`A${g}`] = g * w.dim * w.hidden;

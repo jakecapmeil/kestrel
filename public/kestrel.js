@@ -2580,7 +2580,7 @@ window.kestrelRenderPower = async (el) => {
       ${local.length ? html`<optgroup label="On this computer">${local.map((id) => html`<option value="${id}" ${id === cur ? 'selected' : ''}>${modelName(id)}</option>`)}</optgroup>` : ''}
     </select>
     <button type="button" class="k-link" id="kChatAdd">Add model</button>
-    <label class="k-check" title="When you ask for a number Kestrel already has, like your mile PR, a card with it shows while the coach writes. The coach still answers every message."><input type="checkbox" id="kQuick" ${K.me?.prefs?.quick_answers ? 'checked' : ''}><span>Quick cards</span></label>
+    <label class="k-check" title="When you ask for something Kestrel already knows, like your mile PR or tomorrow’s run, a card answers straight away. Everything else goes to the coach."><input type="checkbox" id="kQuick" ${K.me?.prefs?.quick_answers ? 'checked' : ''}><span>Quick cards</span></label>
     ${AI.legacyKeys(K.ai).length ? html`<button class="k-link" type="button" data-movekeys>Move saved key to account</button>` : ''}`.s;
   wireMoveKeys(el, redrawAi);
   $('kChatAdd').onclick = () => openAddModel();
@@ -2588,7 +2588,7 @@ window.kestrelRenderPower = async (el) => {
     const on = e.target.checked;
     await api('/api/me/prefs', { method: 'PUT', body: JSON.stringify({ quick_answers: on }) });
     K.me.prefs = { ...K.me.prefs, quick_answers: on };
-    toast(on ? 'Cards with your numbers now show while the coach writes.' : 'Quick cards are off.');
+    toast(on ? 'Simple questions now get a card straight away.' : 'Every message goes to the coach.');
   }, e.target);
   $('kChatProv').onchange = (e) => attempt(async () => {
     const [id, model] = e.target.value.split('|');
@@ -2617,8 +2617,8 @@ function parseLoose(text) {
   return null;
 }
 
-// Quick cards, if turned on: { hints: [cards] } to show while the coach writes, or { card } from a router certified to answer alone.
-// Any trouble just means the coach answers.
+// Quick cards, if turned on: { card } when a card is the answer, or { hints: [cards] } to show while the coach writes. Any trouble
+// just means the coach answers.
 window.kestrelQuick = async (turns) => {
   if (!K.me?.prefs?.quick_answers) return null;
   try { return await api('/api/coach/quick', { method: 'POST', body: JSON.stringify({ history: turns }) }); } catch { return null; }

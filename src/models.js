@@ -43,7 +43,7 @@ export const PURPOSES = {
   course: { group: 'Course', label: 'What a flat-course time is worth on a course (Van Cortlandt, Franklin Park, ...)', model: true },
   coach: { group: 'Coach', label: 'Coaching chat and run reports', model: false },
   // Built in, not picked: it sits in front of whichever coach you chose.
-  route: { group: 'Coach', label: 'Quick cards: which questions get a card with your numbers', model: false },
+  route: { group: 'Coach', label: 'Quick cards: which questions a card answers', model: false },
 };
 // The purposes a weights file can fill.
 export const TASKS = Object.fromEntries(Object.entries(PURPOSES).filter(([, p]) => p.model).map(([k, p]) => [k, p.label]));

@@ -2922,7 +2922,7 @@ async function route(request, env, url) {
 
   // Kestrel AI. ask: the free default answers on the server. prompt + apply: any other model, called from the
   // browser with the same prompt and schema, then its answer is checked and saved the same way.
-  // Quick cards, when turned on: cards with the runner's own numbers to look at while the coach writes.
+  // Quick cards, when turned on: a card with the runner's own numbers, or cards to look at while the coach writes.
   if (path === '/api/coach/quick') {
     const history = Array.isArray(b.history) ? b.history.slice(-7) : [];
     const text = str(history.at(-1)?.text, 1000);

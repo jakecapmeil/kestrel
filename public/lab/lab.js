@@ -17,7 +17,7 @@ const KIND_LABEL = {
   'marathon-trees': 'Boosted trees over training (KestrelPredict-Marathon format)',
   'speed-curve': 'Speed curve (one curve per runner)',
   'load-curve': 'Speed curve from training load',
-  router: 'Elimination network (Windhover format)',
+  router: 'Picker and veto network (Windhover format)',
   riegel: 'Riegel formula',
   vdot: 'Daniels VDOT (oxygen-cost curves)',
   tanda: 'Tanda marathon formula (weekly distance and pace)',
@@ -164,7 +164,7 @@ async function viewLab() {
       <dl class="lab-kv">
         <dt>Speed-curve</dt><dd>One curve of speed against time for each runner, fitted to all their results. A longer race never comes out at a faster pace.</dd>
         <dt>Load-curve</dt><dd>The same curve for the marathon, from training days and 26 weeks of load.</dd>
-        <dt>Router</dt><dd>Sorts chat questions: a card with your numbers, or the coach alone. Each phrase can only rule answers out.</dd>
+        <dt>Router</dt><dd>Sorts chat questions: a card with your numbers, or the coach. One part picks the card, the other can only rule cards out.</dd>
         <dt>Riegel</dt><dd>Exponent-based race time predictor from your nearest PR. Race and short events.</dd>
         <dt>Lite-trees</dt><dd>Gradient-boosted trees over 21 KestrelPredict-Lite features. The one to fine-tune for race predictions.</dd>
         <dt>Short-pairs</dt><dd>Log-log lines between event pairs, for sprints and steeplechase (100-1000 m).</dd>
@@ -328,7 +328,7 @@ async function viewModel(id, tab = 'card') {
           <div class="k-row"><button class="k-btn primary">Add version</button>${m.source_url ? html`<button type="button" class="k-btn" id="verPull">Update from source</button>` : ''}</div></form>` : ''}</section>`;
   } else if (tab === 'try') {
     body = isRoute
-      ? html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">Type something a runner might ask. The model either picks the card that answers it or sends it to the coach, and says which words decided it. Nothing you type is saved. To see these cards beside the coach’s answers, turn on Quick cards above the Kestrel AI chat.</p>
+      ? html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">Type something a runner might ask. The model either picks the card that answers it or sends it to the coach, and says which words decided it. Nothing you type is saved. To use it in your own chat, turn on Quick cards above the Kestrel AI chat.</p>
           <form id="routeForm">
             <label class="k-label" for="routeText">Message</label><input class="k-input" id="routeText" maxlength="300" placeholder="what's my 5k pr" required>
             <div class="k-row" style="flex-wrap:wrap">${['what’s my 5k estimate', 'what do i have tomorrow', 'my shin hurts, whats my easy pace', 'should i run tomorrow'].map((t) => html`<button type="button" class="k-btn small" data-route>${t}</button>`)}</div>
@@ -447,7 +447,7 @@ async function viewModel(id, tab = 'card') {
         const { decision: d } = await api('/api/lab/try', { method: 'POST', body: JSON.stringify({ model: m.id, text: $('routeText').value }) });
         $('tryOut').innerHTML = (d.act === 'answer'
           ? html`<div class="lab-result">Card: ${nameOf(d.card, d.slot)}</div><p class="k-small">Score ${d.score.toFixed(2)}. The app fills this card with the runner's own numbers.</p>`
-          : html`<div class="lab-result">Goes to the coach</div><p class="k-small">${d.reason ? html`The closest card was ${nameOf(d.reason.card, d.reason.slot)}. “${d.reason.phrase}” did most to rule it out.` : 'No card came close.'}</p>${d.hints.length ? html`<p class="k-small">Shown while the coach writes: ${d.hints.map((h) => nameOf(h.card, h.slot)).join(', ')}.</p>` : ''}`).s;
+          : html`<div class="lab-result">Goes to the coach</div><p class="k-small">${d.open > 0.5 && d.score > 0 ? `Nothing in it rules a card out, but the model is not sure enough to answer alone (score ${d.score.toFixed(2)}).` : d.reason ? html`The closest card was ${nameOf(d.reason.card, d.reason.slot)}. “${d.reason.phrase}” did most to rule it out.` : 'No card came close.'}</p>${d.hints.length ? html`<p class="k-small">Shown while the coach writes: ${d.hints.map((h) => nameOf(h.card, h.slot)).join(', ')}.</p>` : ''}`).s;
       }, e.submitter);
     };
     $lab.querySelectorAll('[data-route]').forEach((b) => { b.onclick = () => { $('routeText').value = b.textContent; $('routeForm').requestSubmit(); }; });
