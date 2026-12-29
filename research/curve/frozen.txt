@@ -13,3 +13,13 @@ Rules:
 - The frozen college test and the sealed survey half are then scored once each with v6. Both had been opened for v5, and the paper says so.
 - Trees that also see how old each result is (trees_nrcd.py) are fitted on the same rows, chosen on the same validation runners and scored
   on the same sets. If they tie or beat the curve, the paper says that.
+
+Amendment, after the made-up sweep and sets A and B, before the sealed sets:
+- v6_enc_s2 has the lowest validation likelihood (-1.5798) and ships.
+- It failed the sweep. A lone slow race's pull on the curve is capped, and the average runner's is capped at `reach` spreads. The cap only works if it
+  is shorter than the point where the average runner wins (release() in train_nrcd.py). That was 3.2 spreads for v5 and is 2.15 for v6, because the
+  right sex makes the average runner sharper. So reach is now set from the weights and not kept at 3: 2.0. No score was used to pick it.
+- With reach 2.0 a slower lone 5 km gives a slower estimate everywhere from 13 to 60 minutes. Known faults left in: a lone 800 m slower than about 6:08
+  can jump, and a lone race of 8 km or more slower than about a 33-minute 5 km gives an 800 m estimate that dips by up to 0.9%.
+- The frozen test and the sealed survey half are opened now, once, with v6_enc_s2 at reach 2.0 and the trees of trees_nrcd.py. Hash of the weights:
+ce26c532fb0521798d99cdb2bfa1001ac00b26ce4e46894f65219293d75f53ad

@@ -10,7 +10,7 @@ from curve import FAMILIES, emg_nll, emg_quantile, fit, log_time
 sp = nn.functional.softplus
 inv = lambda x: math.log(math.expm1(x))
 GATE = (1.0, 1.0)       # the network is fully on within one prior spread of the average runner's critical speed and fades out beyond
-REACH = 3.0             # the average runner's pull stops growing past this many prior spreads. Added after the weights were fixed: see 2.3 of the paper
+REACH = 2.0             # the average runner's pull stops growing past this many prior spreads. Must be under release() for the weights in use: see 2.3 of the paper
 
 OPEN = (1e6, 1.0)       # no gate
 
@@ -18,6 +18,14 @@ OPEN = (1e6, 1.0)       # no gate
 def inside(z0, mu0, C, gate):
     """1 for runners like the ones the network was fitted on, falling to 0 outside: there the plain curve answers."""
     u = (z0[:, 0] - mu0[:, 0]).abs() / C[0, 0].sqrt(); return torch.exp(-.5 * ((u - gate[0]).clamp_min(0) / gate[1]) ** 2).unsqueeze(-1)
+
+
+@torch.no_grad()
+def release(m):
+    """How many prior spreads from the average a lone slow race stops counting, at the distance and surface where that comes first. Its pull is
+    capped at 1/tau. A Gaussian prior pulls back harder than that from here on, so every slower time would read as the same runner on a worse day."""
+    lam = 100 / sp(m.tau); C = m.cov(); d = torch.log(torch.tensor([800., 1609.344, 5000., 10000., 21097.5])); z = m.mu.mean(0).expand(5, -1).clone(); z[:, 0] -= .5
+    J = log_time(m.fam, d, z)[1]; return float((torch.sqrt(((J @ C) * J).sum(1))[:, None] * lam[None]).min())
 
 
 class CurveModel(nn.Module):
