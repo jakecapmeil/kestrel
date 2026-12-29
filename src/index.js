@@ -10,7 +10,7 @@
 import { authUser, AuthError } from './auth.js';
 import { OPENAI_MCP, OPENAI_SCOPE, openaiOAuth, openaiConsent, openaiChallenge, openaiPerson, openaiConnections, disconnectOpenai, expireOpenai, readBoundedBody } from './openai-connector.js';
 import { EVENT, EVENTS, parseTime } from './events.js';
-import { BUILTIN, DEFAULTS, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, courseSlot, PLATFORM_NAME, predictEvent, marathonAny, modelSet, toCourse, validateModel, ModelError, MAX_MODEL_BYTES } from './models.js';
+import { BUILTIN, DEFAULTS, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, courseSlot, PLATFORM_NAME, predictEvent, hoverPredict, marathonAny, modelSet, toCourse, validateModel, ModelError, MAX_MODEL_BYTES } from './models.js';
 import { PLANS, plansOf, rankOf, milesOfRank, rankForMiles, libraryRank, validateTeamPlans, expandPlanSpec, PlanFormatError, levelByMiles, scaleLevel, setPlanCell, addLevel, removeLevel } from './train/plans.js';
 import { getLog, sessionsOf, setRunTag, addCustomTag, removeCustomTag, saveDay, setDayTrack, libraryMeta, setFiveK, fiveKFor, setPrs, getPrs, LogError } from './train/log.js';
 import { WORKOUTS, WORKOUT_GROUPS, workoutGroup, workoutTargets, personalWorkout } from './train/workouts.js';
@@ -44,6 +44,7 @@ import { authorizeUrl as stravaAuthorizeUrl, handleCallback as stravaCallback, v
 import { feedActivities, setActivityPrivacy, friendsView, requestFriend, respondFriend, removeFriend, boardView, addBoardLink, deleteBoardLink, addStandard, deleteStandard, SocialError } from './social.js';
 import { quickRoute, quickCards } from './train/quick.js';
 import { loadRouter, route as sortMessage } from './train/windhover.js';
+import { hoverLog } from './train/hoverlog.js';
 import { TrackError, prefsOf, cleanPrefs, trackMeta, xtrainView, saveXtrain, deleteXtrain, foodView, saveFood, deleteFood, recentFoods, goalsView, saveGoal, deleteGoal, goalFromProfile, setGoals, deleteGoalForCoach } from './train/tracking.js';
 import { shareOf, cleanShare, ShareError, exportDataset } from './train/dataset.js';
 import { getDays, rolesOf } from './train/log.js';
@@ -1348,11 +1349,12 @@ async function syncBudget(db, me) {
 // How many days ago a result was, or null. Only the speed curve reads it.
 const ageOf = (date) => { const n = isDate(date) ? Math.round((Date.parse(todayInTz()) - Date.parse(date)) / 864e5) : -1; return n >= 0 ? n : null; };
 
+// PRs are stored under the app's names (5K, 2000 SC); the Lab's events use metres.
+const PR_TO_EVENT = { '100': '100', '200': '200', '400': '400', '600': '600', '800': '800', '1000': '1000', '1600': '1600', '3200': '3200', '5K': '5000', '2000 SC': 'S2000', '3000 SC': 'S3000' };
+
 // Leave-one-out on your own PRs: hide each result, ask the model for it from the others, compare. Nothing is saved.
 async function workbench(db, me, ids) {
   const prs = await getPrs(db, me.id);
-  // PRs are stored under the app's names (5K, 2000 SC); the Lab's events use metres.
-  const PR_TO_EVENT = { '100': '100', '200': '200', '400': '400', '600': '600', '800': '800', '1000': '1000', '1600': '1600', '3200': '3200', '5K': '5000', '2000 SC': 'S2000', '3000 SC': 'S3000' };
   const have = Object.entries(PR_TO_EVENT).filter(([k]) => prs[k]?.time).map(([k, key]) => {
     const e = EVENT.get(key);
     const days = ageOf(prs[k].date);
@@ -1396,6 +1398,7 @@ async function apiKeyUser(db, request) {
 }
 
 // { model, event, prs: [{ event, time }], sex } or { model, training: [{ date, miles, minutes }], today }
+// Curve Hover also takes runs: [{ date, miles, minutes, elapsed_min?, hr?, max_hr? }], or my_log: true for the signed-in athlete's own log.
 async function apiPredict(db, viewerId, b) {
   const model = await findModel(db, viewerId, str(b.model, 80) || DEFAULTS.race);
   if (!model) throw new NotFound('Model not found.');
@@ -1426,6 +1429,7 @@ async function apiPredict(db, viewerId, b) {
     const days = ageOf(p?.date);
     return e && sec > 0 ? { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, sec, ...(days === null ? {} : { days }) } : null;
   }).filter(Boolean);
+  if (model.kind === 'curve-hover' && (b.my_log === true || Array.isArray(b.runs))) return hoverAsk(db, viewerId, model, ev, prs, b);
   if (!prs.length) throw new BadRequest('Send at least one PR: { "event": "1600", "time": "5:05.3" }.');
   const sex = ['f', 'm'].includes(b.sex) ? b.sex : '';
   const r = predictEvent(model, prs, ev, sex);
@@ -1433,6 +1437,25 @@ async function apiPredict(db, viewerId, b) {
   // Fitted to the same results as the prediction above it, which leaves out the event being predicted.
   const curve = model.kind === 'speed-curve' && sex ? modelSet({ race: model }, sex).curveNumbers(prs.filter((p) => !p.steeple && p.key !== ev.key), true) : null;
   return { model: model.id, event: ev.key, prediction: r && { sec: r.sec, lo: r.lo, hi: r.hi, range: '80%' }, ...(curve ? { curve } : {}), note: r ? undefined : 'This model cannot predict that event from those results.' };
+}
+
+// Curve Hover on a training log: the viewer's own (never anyone else's), or the runs in the request. Every race counts here, the event being asked for included.
+async function hoverAsk(db, viewerId, model, ev, prs, b) {
+  const today = todayInTz();
+  let sex = ['f', 'm'].includes(b.sex) ? b.sex : '', age = Number(b.age) >= 10 && Number(b.age) <= 95 ? Number(b.age) : null, log;
+  if (b.my_log === true) {
+    if (!viewerId) throw new AuthError('Sign in to use your own log.');
+    const me = await db.prepare('SELECT sex FROM people WHERE id = ?').bind(viewerId).first(), mine = await getPrs(db, viewerId);
+    sex = me?.sex || sex;
+    const dated = Object.entries(PR_TO_EVENT).map(([k, key]) => { const e = EVENT.get(key), days = ageOf(mine[k]?.date), sec = parseTime(mine[k]?.time); return e && !e.steeple && days >= 1 && sec > 0 ? { m: e.m, sec, surf: e.surf, days } : null; }).filter(Boolean);
+    const { results } = await db.prepare("SELECT date, category, distance_mi, moving_sec, elapsed_sec, avg_hr, max_hr, laps, surface, course, course_id FROM workouts WHERE person_id = ? AND sport = 'Run' AND date >= date(?, '-730 days') ORDER BY date DESC LIMIT 900").bind(viewerId, today).all();
+    log = hoverLog(results, dated, today);
+  } else {
+    const n = (x, k = 1) => (Number(x) > 0 ? Number(x) * k : undefined);
+    log = { races: prs.filter((p) => !p.steeple), runs: b.runs.slice(0, 500).map((r) => ({ m: n(r?.miles, 1609.344), sec: n(r?.minutes, 60), days: ageOf(str(r?.date, 10)), elapsed: n(r?.elapsed_min, 60), hr: n(r?.hr), hr_max: n(r?.max_hr) })).filter((r) => r.m && r.sec && r.days >= 1) };
+  }
+  const r = hoverPredict(model, { ...log, age }, ev, sex);
+  return { model: model.id, event: ev.key, prediction: r && { sec: r.sec, lo: r.lo, hi: r.hi, range: '80%' }, ...(r ? { path: r.path, used: r.used, trusted: r.trusted } : {}), note: r ? undefined : 'There is no race or run here to go on.' };
 }
 
 // ------------------------------------------------------------------ calendar feed
@@ -3012,6 +3035,7 @@ function weightsSummary(m) {
   if (m.kind === 'lite-trees' || m.kind === 'marathon-trees') return { trees: w.trees?.length || 0, nodes: (w.trees || []).reduce((a, t) => a + t.f.length, 0), features: w.feats?.length || 0 };
   if (m.kind === 'short-pairs') return { pairs: w.pairs?.length || 0, events: Object.keys(w.events || {}).length };
   if (m.kind === 'speed-curve') return { 'curve numbers': w.mu[0].length, 'encoder size': w.enc?.tok?.[1]?.b.length || 0 };
+  if (m.kind === 'curve-hover') return { 'curve numbers': w.fit.mu[0].length, trees: Object.values(w.trees).reduce((a, t) => a + t.trees.length, 0), 'weeks of log': 40 };
   if (m.kind === 'load-curve') return { 'curve numbers': w.mu[0].length, 'weeks of load': 26, 'recurrent size': w.inp.b.length };
   if (m.kind === 'router') return { 'phrase length': '1 to 4 words', cards: w.cards.length, answers: w.answers.length, threshold: Math.round(w.threshold * 1000) / 1000 };
   if (m.kind === 'riegel') return { exponent: w.exponent, sd: w.sd };

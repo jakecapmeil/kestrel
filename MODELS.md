@@ -116,6 +116,21 @@ The same kind of curve from training alone. The best runs of the last 26 weeks a
 
 Limits: as above, with `b` up to 1, `t` up to 50 and `age` up to 3.
 
+### `curve-hover` (task `race`)
+
+Curve Hover, one front door for whatever a runner has (`src/hover.js`). It looks at what is there and goes one of three ways:
+
+| What the runner has | What answers |
+|---|---|
+| Races only | The Kestrel Curve, unchanged |
+| Three runs or more, with or without races | Half way between two answers: one curve fitted to every race and run together, and the set of trees made for that kind of runner |
+| A race and one or two runs | A third or two thirds of the way from the first to the second, so one jog cannot make the estimate jump |
+
+Picked as an account's race model it only sees results, so it gives the Kestrel Curve's numbers. In the Lab and through `/api/lab/try` it also reads runs: `runs` (`[{ date, miles, minutes, elapsed_min, hr, max_hr }]`), or `my_log: true` for the signed-in person's own log and nobody else's. The reply has `path` (which way it went), `used` (what it read) and `trusted` (how hard each source pulls on the answer, as shares).
+
+- `fit`: the curve. `mu`, `age`, `prec`: the average runner and how sure that is. `habits`: spread of how hard people train, and of their heart rate's offset and slope. `walk`: how fast fitness drifts. `race`, `target`, `noise`: spread and slowdown of a race, of the race being predicted, and of a run without and with heart rate. `gap`: how much slower than flat out a run is. `weight`, `wrong`: how much a run counts, and the chance that it is simply wrong. `both`: how much of the training habit is kept once heart rate is known. `net`: three layers that adjust gap, spread and slowdown for each run.
+- `trees`: four sets, named `no race`, `no race, heart rate`, `race` and `race, heart rate`. Each is `{ features: 58, start, trees }`, and a node is `[-1, value]` or `[feature, threshold, missing goes left, left, right]`.
+
 ### `router` (task `route`)
 
 Windhover, the small model that decides whether a message can be answered with a card (`src/train/windhover.js`). A picker chooses the card, and a veto network can only rule cards out. It is not something an athlete picks for predictions. It runs only for people who turn on **Quick cards**. The Lab can run it on any text. In a chat the app adds its own rule on top (`src/train/lookup.js`), which can only take cards away: a card stands in for the coach only when every word of the message is one people use to look things up.

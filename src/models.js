@@ -6,6 +6,7 @@
 //   short-pairs     short     KestrelPredict-Short format: log-log lines between event pairs, inverse-variance combined.
 //   marathon-trees  marathon  KestrelPredict-Marathon format: boosted trees over 16 weeks of training features.
 //   speed-curve     race      Kestrel Curve format: one speed-duration curve per runner (src/curve.js), fitted to all their results.
+//   curve-hover     race      Curve Hover format (src/hover.js): the Kestrel Curve when there are only races, one fit of races and runs when there is a log.
 //   load-curve      marathon  the same kind of curve from training days plus 26 weeks of load.
 //   router          route     Windhover format (src/train/windhover.js): which questions a card can answer.
 //   riegel          race | short   t2 = t1 * (d2/d1)^exponent from the nearest PR, with a log-SD for the range.
@@ -22,14 +23,16 @@ import TANDA from '../models/tanda-2011.json' with { type: 'json' };
 import VC_FLAT from '../models/vc-flat-factor.json' with { type: 'json' };
 import CURVE from '../models/kestrel-curve.json' with { type: 'json' };
 import CURVE_MARATHON from '../models/kestrel-curve-marathon.json' with { type: 'json' };
+import HOVER from '../models/curve-hover.json' with { type: 'json' };
 import WINDHOVER from '../models/windhover.json' with { type: 'json' };
 import { fitCurve, loadCurve, describe, speedScore, curveProblem } from './curve.js';
+import { hover, hoverProblem } from './hover.js';
 import { routerProblem } from './train/windhover.js';
 
 // The platform's name, in one place. Server text uses it directly; /api/config hands it to the browser.
 export const PLATFORM_NAME = 'Kestrel Lab';
 
-export const BUILTIN = [LITE, SHORT, MARATHON, CURVE, CURVE_MARATHON, RIEGEL, VDOT, TANDA, VC_FLAT, WINDHOVER].map((m) => ({ ...m, id: `kestrel/${m.slug}`, builtin: true }));
+export const BUILTIN = [LITE, SHORT, MARATHON, CURVE, HOVER, CURVE_MARATHON, RIEGEL, VDOT, TANDA, VC_FLAT, WINDHOVER].map((m) => ({ ...m, id: `kestrel/${m.slug}`, builtin: true }));
 
 
 // PURPOSES are the places in the app where a model does a job. A published model declares exactly one (its `task`),
@@ -70,7 +73,7 @@ export const courseSlot = (slot) => { const m = COURSE_SLOT.exec(slot); return m
 
 export const KINDS = {
   'lite-trees': ['race'], 'short-pairs': ['short'], 'marathon-trees': ['marathon'], riegel: ['race', 'short'],
-  'speed-curve': ['race'], 'load-curve': ['marathon'],
+  'speed-curve': ['race'], 'curve-hover': ['race'], 'load-curve': ['marathon'],
   vdot: ['race'], tanda: ['marathon'], 'course-transfer': ['course'],
   // An open-weight language model card for the coach. Not a predictor: it points at weights hosted elsewhere and can
   // never be picked for a prediction purpose (`coach` is not in TASKS).
@@ -338,6 +341,16 @@ const sound = (r) => (r && [r.sec, r.lo, r.hi].every((x) => Number.isFinite(x) &
 // results: [{ m, sec, surf, days? }], days = how long ago (a year when not given).
 export const curvePredict = (w, results, target, sex) => bothSexes((male) => sound(fitCurve(w, results, male)?.predict(target.m, target.surf)), sex);
 
+/**
+ * Curve Hover, for whatever there is. log: { races: [{ m, sec, surf, days }], runs: [{ m, sec, days, hr?, ... }], age? } (src/hover.js). Sex not given: both, as above.
+ * -> { sec, lo, hi, path, used, trusted } or null.
+ */
+export function hoverPredict(model, log, target, sex) {
+  let last = null;
+  const r = bothSexes((male) => { const f = hover(model.weights, CURVE.weights, { ...log, male }); last = f || last; return sound(f?.predict(target.m, target.surf)); }, sex);
+  return r && { ...r, path: last.path, used: last.used, trusted: last.trusted(target.m) };
+}
+
 // training: [{ date, miles, minutes }], as marathonPredict, but up to 26 weeks of it.
 export function loadCurvePredict(w, training, today, sex = '', age = 3) {
   const t0 = dayNumber(today);
@@ -461,6 +474,7 @@ export function predictEvent(model, prs, ev, sex) {
   if (model.kind === 'riegel') return riegelPredict(w, others, ev);
   if (model.kind === 'vdot') return vdotPredict(w, others.filter((p) => !p.steeple), ev);
   if (model.kind === 'speed-curve') return curvePredict(w, others.filter((p) => !p.steeple), ev, sex);
+  if (model.kind === 'curve-hover') return hoverPredict(model, { races: others.filter((p) => !p.steeple) }, ev, sex); // results alone: the Kestrel Curve's own answer
   if (model.kind === 'lite-trees') {
     const results = others.filter((p) => !p.steeple);
     if (!results.length) return null;
@@ -572,6 +586,7 @@ export function validateModel(m) {
     weights = checkLlm(w);
   }
   if (m.kind === 'speed-curve' || m.kind === 'load-curve') { const e = curveProblem(m.kind, w); if (e) throw new ModelError(e); }
+  if (m.kind === 'curve-hover') { const e = hoverProblem(w); if (e) throw new ModelError(e); }
   if (m.kind === 'router') { const e = routerProblem(w); if (e) throw new ModelError(e); }
   if (m.kind === 'lite-trees') checkTrees(w, LITE_FEATS);
   if (m.kind === 'marathon-trees') checkTrees(w, MARATHON_FEATS);
@@ -634,8 +649,11 @@ function shortSourceIn(events, m, sec) {
   return null;
 }
 
+// The training engine hands the race model races only, and with races only Curve Hover is the Kestrel Curve.
+const onRaces = (m) => (m?.kind === 'curve-hover' ? BY_ID.get('kestrel/kestrel-curve') : m);
+
 export function modelSet(picked = {}, sex = '') {
-  const race = picked.race || BY_ID.get(DEFAULTS.race);
+  const race = onRaces(picked.race || BY_ID.get(DEFAULTS.race));
   const short = picked.short || BY_ID.get(DEFAULTS.short);
   const marathon = picked.marathon || BY_ID.get(DEFAULTS.marathon);
   const slots = picked.$slots || {};
@@ -655,7 +673,7 @@ export function modelSet(picked = {}, sex = '') {
 
   // results: [{ m, sec, surf, days? }]  target: { m, surf }  event: Fitness event key -> { sec, lo, hi, buckets } | null
   function raceAny(results, target, event) {
-    const model = forSlot('race', event, race);
+    const model = onRaces(forSlot('race', event, race));
     const clean = (results || []).filter((r) => r && r.m > 0 && r.sec > 0);
     if (!clean.length) return null;
     if (model.kind === 'riegel') { const r = riegelPredict(model.weights, clean, target); return r && { ...r, buckets: 1 }; }

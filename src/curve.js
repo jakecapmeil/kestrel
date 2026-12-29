@@ -5,19 +5,19 @@
 // fits, they are not lab measurements. Every clue (a race, a training day, weeks of load) adds a Gaussian factor to the
 // same estimate: with no training data it is the race estimate, with no races it is the average runner and a wide range.
 const TSTAR = 1800, EMAX = 0.2, KN = 8, L2PI = Math.log(2 * Math.PI);
-const sp = (x) => (x > 30 ? x : Math.log1p(Math.exp(x)));
-const sig = (x) => 1 / (1 + Math.exp(-x));
+export const sp = (x) => (x > 30 ? x : Math.log1p(Math.exp(x)));
+export const sig = (x) => 1 / (1 + Math.exp(-x));
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 // ---- the race likelihood: fitness plus noise plus a slowdown that is never negative ----
-function lnNdtr(u) { // ln of the normal CDF (Numerical Recipes erfc in log form: no underflow)
+export function lnNdtr(u) { // ln of the normal CDF (Numerical Recipes erfc in log form: no underflow)
   const z = Math.abs(u) / Math.SQRT2, t = 1 / (1 + 0.5 * z);
   const le = Math.log(t) - z * z - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277))))))));
   return u < 0 ? le - Math.LN2 : Math.log1p(-0.5 * Math.exp(le));
 }
-const mills = (u) => Math.exp(-0.5 * u * u - 0.5 * L2PI - lnNdtr(u));
+export const mills = (u) => Math.exp(-0.5 * u * u - 0.5 * L2PI - lnNdtr(u));
 const emgCdf = (r, s, lam) => Math.exp(lnNdtr(r / s)) - Math.exp(0.5 * (lam * s) ** 2 - lam * r + lnNdtr(r / s - lam * s));
-function emgQuantile(q, s, lam) {
+export function emgQuantile(q, s, lam) {
   let lo = -8 * s, hi = 8 * s + 12 / lam;
   for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (emgCdf(m, s, lam) < q) lo = m; else hi = m; }
   return (lo + hi) / 2;
