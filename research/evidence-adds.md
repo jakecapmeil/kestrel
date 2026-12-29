@@ -110,11 +110,11 @@ College runners are fast and young. Vickers and Vertosick [21] surveyed 2,303 re
 | New trees, with dates | 6.51% | 4.97% | 6.24% | 7.02% | 10.31% | 5.52% | 7.18% |
 | KestrelPredict-Lite | 6.99% | 5.59% | 6.84% | 7.35% | 10.29% | 6.47% | 8.75% |
 
-**This is where the shape pays.** The trees that tied with the curve on college runners are 0.72 points behind it here (95% interval 0.60 to 0.85), and behind Riegel's one-line formula too. The curve is 0.56 better than Riegel (0.40 to 0.73). Its 80% range held 81.2% of the times.
+**This is where the shape pays.** The trees that tied with the curve on college runners are 0.72 points behind it here (95% interval 0.60 to 0.85), and behind Riegel's one-line formula too. With every result counted as 90 days old, their date features have nothing to say here. But that cannot explain it all, because the current trees, which never see a date, do worse still. The curve is 0.56 better than Riegel (0.40 to 0.73). Its 80% range held 81.2% of the times.
 
 The credit goes to the curve and not to the network, which adds nothing here (0.02 points, −0.05 to 0.09) and does harm at the marathon, 7.46% against 5.84%. College results say little about 42 km. The curve also runs a little fast for this group, by 1.9% on average and 6.2% at the marathon. That is the gap section 3 tries to fill.
 
-This half had been scored before too: with the first weights: before the cap, after it, and by the review. Our scoring script then also dropped every time faster than 4:00 a kilometre, a sixth of the data, and the numbers above are after fixing that. On the same races the first weights, with the wrong sexes, score 5.67%, slightly better than the ones we ship, and their network did help here, by 0.23 points. We keep the refit, as we had said we would.
+This half had been scored before too, three times with the first weights: before the cap, after it, and by the review. Our scoring script then also dropped every time faster than 4:00 a kilometre, a sixth of the data, and the numbers above are after fixing that. On the same races the first weights, with the wrong sexes, score 5.67%, slightly better than the ones we ship, and their network did help here, by 0.23 points. We keep the refit, as we had said we would.
 
 ## 3. Adding training
 
@@ -316,9 +316,10 @@ The parts are known: power-duration curves [1, 2, 12, 13, 14], hierarchical crit
 ```
 python3 research/curve/data_nrcd.py <data>            # then again with --train
 python3 research/curve/train_nrcd.py <data> omni4 --enc --epochs 14 --seed 2 --tag v6_enc_s2
-python3 research/curve/trees_nrcd.py <data>           # the fair opponent
+python3 research/curve/trees_nrcd.py <data> --final   # the fair opponent
 python3 research/curve/eval_nrcd.py <data> v6_enc_s2 omni4 B --enc --order
 python3 research/curve/eval_vickers.py <data> test v6_enc_s2
+python3 research/curve/hr_external.py <data>          # section 4
 python3 research/curve/data_bmclab.py <data> && python3 research/curve/train_load.py <data> load --final
 python3 research/windhover/data.py <data> --n 150000 && python3 research/windhover/model.py <data> --hidden 128 --epochs 12 --ema .999 --lr 3e-3 --tag w10_s0
 python3 research/windhover/picker.py <data>             # the picker
