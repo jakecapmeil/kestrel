@@ -1,5 +1,5 @@
 """The picker of Windhover v2: a sparse linear model small enough for the app. It says which answer fits; the network in model.py can still rule everything out.
-  python3 picker.py <data dir> [--features 22000] [--weights 120000]     -> runs/picker.npz
+  python3 picker.py <data dir> [--features 36000] [--weights 72000]     -> runs/picker.npz
 Features: phrases of one to three words, and pieces of two to five letters inside a word (with its ends). Each block is weighted by how rare the feature
 is and scaled to length one. One yes-or-no regression for each answer and one for "none of these", fitted three times: on every feature, on the ones that
 matter most, and on the weights that survive pruning. Settings are picked on held-back training rows and the earlier open sets, never on the rehearsal."""
@@ -66,7 +66,7 @@ def report(name, R, s, card, slot):
 
 
 if __name__ == '__main__':
-    D = sys.argv[1]; g = lambda k, d: int(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d; F, N = g('--features', 22000), g('--weights', 120000); t0 = time.time()
+    D = sys.argv[1]; g = lambda k, d: int(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d; F, N = g('--features', 36000), g('--weights', 72000); t0 = time.time()
     R = json.load(open(f'{D}/intent/train.json')); ix = {(c, s): i for i, (c, s) in enumerate(ANS)}; K = len(ANS) + 1; y = np.array([ix[x[2], x[3]] if x[1] else K - 1 for x in R]); V = [x for s in ('dev', 'cal2', 'cal3') for x in json.load(open(f'{D}/intent/blind/{s}.json'))]
     G = [grams(x[0]) for x in R]; GV = [grams(x['text']) for x in V]; df = Counter(h for a, b in G for h in {*a, *b}); ids = np.array(sorted(h for h, n in df.items() if n >= 3), np.int64); idf = lambda ids: np.clip(np.round((np.log((1 + len(R)) / (1 + np.array([df[int(h)] for h in ids]))) + 1) / STEP), 1, 255)
     show = lambda n, ids, q, W, b: (lambda s, a: report(n, V, np.where([held(x['text']) for x in V], 0, s), [ANS[i][0] for i in a], [ANS[i][1] for i in a]))(*pick(matrix(GV, ids, q * STEP), W, b))
