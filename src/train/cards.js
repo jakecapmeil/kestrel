@@ -38,7 +38,7 @@ const dayDetail = (d) => (d.source === 'kept' && str(d.session?.text)) || str(d.
 // This week's miles with hand-typed days counted, as the log counts them.
 const milesSoFar = (ctx) => (ctx.weekly_totals_16_weeks || []).find((w) => w.week_of === ctx.this_week?.week_of)?.miles ?? ctx.this_week?.miles_done;
 
-// Hurt, sick or marked sore: whether to do the planned run is the coach's question, so no plan card.
+// Hurt, sick or marked sore: whether to do the planned run, and at what pace, is the coach's question, so no plan or pace card.
 const unwell = (ctx) => { const h = ctx.health || {}, st = h.status || {}; return !!((st.health && st.health !== 'healthy') || st.training === 'resting' || (h.body || []).some((m) => m.status === 'pain' || m.recent)); };
 
 function planDay(ctx, slot) {
@@ -89,13 +89,13 @@ export const CARDS = {
   } },
   pace_zone: { slot: 'zone', tool: 'Fitness and race estimates', build(ctx, z) {
     const hit = Object.entries(ctx.fitness_projections?.pace_zones_per_mile || {}).find(([k]) => ZONE_RE[z]?.test(k));
-    if (!hit) return null;
+    if (!hit || unwell(ctx)) return null;
     const name = hit[0].replace(/\s*\(.*\)$/, ''), pace = rangeText(hit[1]);
     return { title: `${name}${/pace$/i.test(name) ? '' : ' pace'}`, view: 'run/fitness', rows: [['Per mile', pace]], answer: `Your ${name.replace(/ pace$/i, '').toLowerCase().replace(/^(\d+)k$/, '$1K')} pace is ${pace} a mile.` };
   } },
   all_zones: { slot: null, tool: 'Fitness and race estimates', build(ctx) {
     const z = Object.entries(ctx.fitness_projections?.pace_zones_per_mile || {});
-    return z.length < 2 ? null : { title: 'Your training paces', view: 'run/fitness', rows: z.map(([k, v]) => [k.replace(/\s*\(.*\)$/, ''), rangeText(v)]), note: 'Per mile', answer: 'Here are your training paces per mile, from your current fitness.' };
+    return z.length < 2 || unwell(ctx) ? null : { title: 'Your training paces', view: 'run/fitness', rows: z.map(([k, v]) => [k.replace(/\s*\(.*\)$/, ''), rangeText(v)]), note: 'Per mile', answer: 'Here are your training paces per mile, from your current fitness.' };
   } },
   pr: { slot: 'event', tool: 'Records', build(ctx, ev) {
     const hit = Object.entries(ctx.prs || {}).find(([k]) => EVENT_RE[ev]?.test(k)), t = prTime(hit?.[1]);
@@ -117,7 +117,7 @@ export const CARDS = {
   weekly_miles: { slot: null, tool: null, build(ctx) {
     const now = milesSoFar(ctx), avg = ctx.fitness_projections?.weekly_miles_last_4_weeks, past = (ctx.weekly_totals_16_weeks || []).filter((w) => w.week_of < (ctx.this_week?.week_of || '9999')).slice(-4);
     if (!(now >= 0) && !(avg > 0)) return null;
-    const plan = ctx.this_week?.planned_miles;
+    const plan = !unwell(ctx) && ctx.this_week?.planned_miles;
     return { title: 'Weekly miles', view: 'calendar/log', rows: [...(now >= 0 ? [['This week so far', `${now} mi${plan ? ` of ${plan}` : ''}`]] : []), ...past.map((w) => [`Week of ${niceDate(w.week_of).replace(/^\w+, /, '')}`, `${w.miles} mi`])],
       answer: `${now >= 0 ? `You’ve run ${now} miles this week${plan ? ` of ${plan} planned` : ''}.` : ''}${avg > 0 ? ` Your last four weeks average ${avg}.` : ''}`.trim() };
   } },
@@ -156,11 +156,15 @@ export const CARDS = {
 const ORDER = Object.fromEntries(['100', '200', '400', '600', '800', '1000', '1600', '3200', '5K', '10K', 'half', 'marathon'].map((e, i) => [e, i]));
 export const SLOTS = { event: EVENT_SLOTS, day: DAY_SLOTS, zone: ZONE_SLOTS, topic: TOPIC_SLOTS };
 
+// A goal, meet or plan in the runner's own words can be about weight. That is never a card's to repeat: the coach answers.
+const WEIGHT = /\b(?:weigh\w*|los(?:e|t|ing) \d+|lbs?|pounds?|kgs?|kilos?|calori\w*|diet\w*|skinn\w*|thin(?:ner)?|fat|bmi)\b/i;
+
 // One card for this runner, or null when it can't be filled, its slot is wrong or its tool is turned off.
 export function buildCard(id, slot, ctx) {
   const c = CARDS[id];
   if (!c || !ctx || (c.slot && !SLOTS[c.slot].includes(slot)) || (c.tool && hidden(ctx, c.tool))) return null;
   const out = c.build(ctx, slot);
+  if (out && id !== 'howto' && WEIGHT.test(JSON.stringify([out.title, out.rows, out.answer]))) return null;
   // text is the whole card in words: what the saved chat keeps and what the coach reads on the next turn.
   return out ? { id, slot: c.slot ? slot : null, title: out.title, rows: out.rows, note: out.note || '', answer: out.answer, view: out.view || '',
     text: [out.answer, ...out.rows.filter(([, v]) => !out.answer.includes(v)).map(([k, v]) => `- ${k}: ${v}`)].join('\n') } : null;

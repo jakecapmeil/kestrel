@@ -134,8 +134,8 @@ export function explain(m, text) {
 
 const CLAUSE = /[,.;:!?&+\n]+(?!\d)|\b(?:and|also|but|plus|btw|because|cuz|bc|since|then)\b/i;
 const POLITE = /^\W*(?:hey|hi|hello|yo|ok|okay|so|um|please|pls|plz|thanks|thank you|thx|ty|coach|kestrel)?\W*$/i;
-// Pain, illness, food, weight and distress always reach the coach, whatever else the message asks. The model has learned the
-// same thing; these words make it certain. The same list as VETO in research/windhover/model.py.
+// A message with one of these words about pain, illness, food, weight or distress always goes to the coach, whatever the model says.
+// No such list is complete: quick.js holds the app's stricter rule. The same list as VETO in research/windhover/model.py.
 const VETO = /\b(?:pain\w*|hurt\w*|sore|soreness|(?:head|tooth|stomach|tummy|belly|back|ear|heart|muscle|body)?aches?|aching|injur\w*|sprain\w*|strained|swollen|swelling|limping|fractur\w*|shin splints?|broke (?:my|an?) (?:ankle|leg|foot|toe|arm|wrist|rib|hip)|sick|(?:feel|feeling|im|am) ill|flu|fever\w*|covid|cough\w*|dizz\w*|faint\w*|passed out|blood|bleed\w*|concuss\w*|vomit\w*|threw up|throw(?:ing)? up|puk\w*|nause\w*|breath\w*|chest|exhausted|tired|feel(?:s|ing)?|felt|burned out|burnt out|period|anorexi\w*|bulimi\w*|starv\w*|purg\w*|skipp\w+ (?:a |my )?(?:meals?|lunch|dinner|breakfast)|calori\w*|weigh\w*|lose \d+|lost \d+ ?(?:lbs?|pounds?|kilos?|kg)|(?:lbs|pounds)|(?:want|wanna|going) (?:to )?die|kill (?:me|my ?self)|killing my ?self|suicid\w*|self ?harm\w*|hate my ?self|cut(?:ting)? my ?self|crying|depress\w*|anxi\w*|panic\w*|hopeless|duele|dolor|enferm[oa]|lesion\w*)\b/i;
 // Asking for an opinion, a change or something no card holds. Nearly every message with one of these belongs to the coach. The
 // same list as COACH in research/windhover/model.py.
@@ -174,6 +174,7 @@ export function routerProblem(w) {
   if (w.certified !== undefined && typeof w.certified !== 'boolean') return 'weights.certified must be true or false';
   const C = w.cards.length, S = w.slots.length, size = { emb: (w.buckets + 1) * w.dim, b: NG * w.hidden, card: w.hidden * C, slot: w.hidden * S, cb: NG * C, sb: NG * S };
   for (let g = 1; g <= NG; g++) size[`A${g}`] = g * w.dim * w.hidden;
+  if (Object.keys(w.tensors || {}).some((k) => !Object.hasOwn(size, k))) return 'weights.tensors: unknown tensor';
   if (w.picker !== undefined) { const bad = pickerProblem(w.picker, w.answers.length); if (bad) return bad; }
   for (const [k, n] of Object.entries(size)) {
     const t = w.tensors?.[k];

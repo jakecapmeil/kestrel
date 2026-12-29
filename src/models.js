@@ -310,7 +310,7 @@ export function marathonPredict(w, training, today) {
   for (const d of training) {
     if (!(d.miles > 0 && d.minutes > 0) || d.type === 'cross-train') continue;
     const off = t0 - dayNumber(d.date);
-    if (off < 1 || off > 112) continue;
+    if (!(off >= 1 && off <= 112)) continue; // also a missing or bad date
     const e = byDay.get(off) || { off, km: 0, min: 0 };
     e.km += d.miles * KM_PER_MI;
     e.min += d.minutes;
@@ -344,7 +344,7 @@ export function loadCurvePredict(w, training, today, sex = '', age = 3) {
   const byDay = new Map();
   for (const d of training) {
     const off = t0 - dayNumber(d.date);
-    if (!(d.miles > 0 && d.minutes > 0) || d.type === 'cross-train' || off < 1 || off > 182) continue;
+    if (!(d.miles > 0 && d.minutes > 0) || d.type === 'cross-train' || !(off >= 1 && off <= 182)) continue; // also a missing or bad date
     const e = byDay.get(off) || { off, ago: off, km: 0, min: 0 };
     e.km += d.miles * KM_PER_MI;
     e.min += d.minutes;

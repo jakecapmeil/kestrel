@@ -4532,23 +4532,30 @@ const ASK_SUGGESTIONS = ['How was my week?', 'What should I run tomorrow?', 'My 
 // 12 turns go to the server so Kestrel AI remembers what it just asked.
 let kaiChat = { personId: null, id: null, turns: [] };
 const newChatId = ()=> 'c_' + (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+// The chat still waiting for an answer, which may not be the open one.
+let kaiWaiting = null;
 async function saveKaiChat(c = kaiChat){
-  if(!c.id || !c.turns.some(t=> t.role === 'user')) return;
-  try{ await fetch('/api/chats/' + c.id, { method:'PUT', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ turns: c.turns }) }); }catch(e){}
+  if(!c.id || c.deleted || !c.turns.some(t=> t.role === 'user')) return;
+  try{ await fetch('/api/chats/' + c.id, { method:'PUT', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ turns: c.turns.filter(t=> !t.failed) }) }); }catch(e){}
   if(!$('kaiHist').hidden) renderKaiHistory();
 }
 function drawKaiTurns(){
   $('kaiThread').innerHTML = '';
   for(const t of kaiChat.turns) kaiBubble(t.role === 'user' ? 'user' : 'kai', t.role === 'user' ? escapeHtml(t.text) : miniMarkdown(t.text));
+  if(kaiWaiting === kaiChat && kaiChat.typing) $('kaiThread').appendChild(kaiChat.typing);
 }
 async function newKaiChat(){
-  kaiChat = { personId: activePersonId, id: newChatId(), turns: [] };
+  const chat = kaiChat = { personId: activePersonId, id: newChatId(), turns: [] };
   $('kaiThread').innerHTML = '';
   const opener = await kaiOpener();
-  kaiChat.turns.push({ role: 'kai', text: opener });
+  chat.turns.unshift({ role: 'kai', text: opener });
+  if(kaiChat !== chat) return;
   kaiBubble('kai', escapeHtml(opener));
 }
 async function openKaiChat(id){
+  // Already open, or still waiting for its answer: that chat, not a second copy from the server without what was just asked.
+  const held = [kaiChat, kaiWaiting].find(c=> c?.id === id && c.personId === activePersonId);
+  if(held){ if(held !== kaiChat){ kaiChat = held; drawKaiTurns(); } toggleKaiHistory(false); return; }
   try{
     const res = await fetch('/api/chats/' + encodeURIComponent(id), { cache:'no-store' });
     const d = await res.json();
@@ -4576,6 +4583,7 @@ async function renderKaiHistory(){
   el.querySelectorAll('[data-open]').forEach(b=> b.onclick = ()=> openKaiChat(b.dataset.open));
   el.querySelectorAll('[data-del]').forEach(b=> b.onclick = async ()=>{
     if(!confirm('Delete this chat?')) return;
+    for(const c of [kaiChat, kaiWaiting]) if(c?.id === b.dataset.del) c.deleted = true; // an answer still on its way must not save it again
     await fetch('/api/chats/' + encodeURIComponent(b.dataset.del), { method:'DELETE' }).catch(()=>{});
     if(b.dataset.del === kaiChat.id) await newKaiChat();
     renderKaiHistory();
@@ -4669,15 +4677,18 @@ async function askCoachNow(skipQuick){
   // The runner can open another chat while this one waits: the answer is kept with the chat it belongs to and drawn only if that chat is open.
   const personId = activePersonId, chat = kaiChat, here = ()=> kaiChat === chat && personId === activePersonId;
   $('askInput').value = '';
-  chat.turns.push({ role: 'user', text: q });
+  const asked = { role: 'user', text: q };
+  chat.turns.push(asked);
   kaiBubble('user', escapeHtml(q));
   const typing = kaiBubble('kai typing', 'Kestrel AI is thinking…');
+  kaiWaiting = chat; chat.typing = typing;
   $('askBtn').disabled = true; $('askStatus').textContent = '';
   // Quick cards: a simple question gets its card straight away; a card the router is less sure of shows while the coach writes.
-  const quick = skipQuick ? null : await window.kestrelQuick?.(chat.turns.slice(-7));
-  if(personId !== activePersonId){ $('askBtn').disabled = false; typing.remove(); return; }
+  const quick = skipQuick ? null : await window.kestrelQuick?.(chat.turns);
+  const done = ()=>{ $('askBtn').disabled = false; typing.remove(); kaiWaiting = null; };
+  if(personId !== activePersonId) return done();
   if(quick?.card){
-    $('askBtn').disabled = false; typing.remove();
+    done();
     const turn = { role: 'kai', text: quick.card.text, model: 'Instant answer' };
     chat.turns.push(turn);
     saveKaiChat(chat);
@@ -4692,12 +4703,11 @@ async function askCoachNow(skipQuick){
     return;
   }
   if(here() && typing.parentNode) (quick?.hints || []).forEach(c=> $('kaiThread').insertBefore(kaiBubble('kai', kaiCard(c)), typing));
-  const res = await window.kestrelAsk(chat.turns.slice(-12));
-  $('askBtn').disabled = false;
-  typing.remove();
+  const res = await window.kestrelAsk(chat.turns.filter(t=> !t.failed).slice(-12));
+  done();
   if(personId !== activePersonId) return;
   if(!res?.answer){
-    chat.turns.pop();
+    asked.failed = true; // kept so a card never answers as if it had not been said, but not sent to the coach again or saved
     if(here()) kaiBubble('kai', escapeHtml(res?.error || 'Couldn’t reach Kestrel. Check your connection.'));
     return;
   }

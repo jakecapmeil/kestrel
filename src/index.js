@@ -2924,8 +2924,9 @@ async function route(request, env, url) {
   // browser with the same prompt and schema, then its answer is checked and saved the same way.
   // Quick cards, when turned on: a card with the runner's own numbers, or cards to look at while the coach writes.
   if (path === '/api/coach/quick') {
-    const history = Array.isArray(b.history) ? b.history.slice(-7) : [];
-    const text = str(history.at(-1)?.text, 1000);
+    // The whole chat, and lines the coach never got to answer: earlier pain or bad news changes what may be shown.
+    const turns = (a, n) => (Array.isArray(a) ? a : []).slice(-n).map((t) => ({ role: t?.role === 'user' ? 'user' : 'kai', text: str(t?.text, 1000) }));
+    const history = turns(b.history, 200), text = history.at(-1)?.text;
     if (!prefsOf(settingsOf(me)).quick_answers || !text) return json({ hints: [] });
     const r = quickRoute(text, history.slice(0, -1));
     if (r.act !== 'answer' && !r.hints.length) return json({ hints: [] });

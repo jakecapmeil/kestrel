@@ -38,8 +38,10 @@ which who whole will with wk wonder wondering words work working workout workout
 const FINE = /\b(?:(?:cant|cannot|can not|dont|do not) (?:quite |really |even )?(?:remember|recall|find|see|know)|(?:i )?(?:forgot|forget)|not sure|not linked|good (?:morning|afternoon|evening)|(?:id|would) love|(?:you|u|ya) think|do(?:nt)? (?:i|you|u) use|i (?:never|dont) use|turn(?:ing)? (?:\w+ )?off|(?:come|came|work|figure|find) out|(?:have|got|put) (?:me |\w+ )?down(?: for)?|down for|rest day|day off|off day|over (?=\d)|no rush)\b/gi;
 // And things people say with only listed words that are not lookups at all.
 const ORDINARY = /\b(?:(?:im|i am|i was|be|am) (?:so |just |all |really )*(?:done|going away)(?! (?:this|for|so)\b)|do(?:ing)? it\b|had it|the use\b|it all\b|one last|last (?:\w+ )?ever|(?:today|tomorrow|tonight|this|it|that|week) (?:is|was|(?:will|might|may|could|would) be) (?:my|the) last|(?:got|have|had|has) the runs|the runs (?:all|since|again|last)|private (?:session|practice|training|workout|run|time|meet)\w*)/i;
+// Distances, times and small counts. Not 102, which is more often a fever.
+const NUMBER = /^(?:[0-4]?\d(?:\.\d+)?|\d+[:.]\d\d(?:[:.]\d+)*|[1-9]00|1[056]00|[35]000|3200|10000|1609|5k|10k)$/;
 const bare = (text) => String(text).replace(/['’]/g, '');
-const unknown = (text) => words(bare(text).replace(FINE, ' ')).filter((w) => !LOOKUP.has(w) && !/^[0-9]/.test(w)).length;
+const unknown = (text) => words(bare(text).replace(FINE, ' ')).filter((w) => !LOOKUP.has(w) && !NUMBER.test(w)).length;
 export const plainLookup = (text) => !ORDINARY.test(bare(text)) && !unknown(text);
 
 // Danger, abuse and not eating. No card of any kind, beside the coach or alone, now or later in the chat.

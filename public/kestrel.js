@@ -2621,7 +2621,7 @@ function parseLoose(text) {
 // just means the coach answers.
 window.kestrelQuick = async (turns) => {
   if (!K.me?.prefs?.quick_answers) return null;
-  try { return await api('/api/coach/quick', { method: 'POST', body: JSON.stringify({ history: turns }) }); } catch { return null; }
+  try { return await api('/api/coach/quick', { method: 'POST', body: JSON.stringify({ history: turns.slice(-200).map((t) => ({ role: t.role, text: String(t.text).slice(0, 1000) })) }) }); } catch { return null; }
 };
 
 // turns: [{ role: 'user' | 'kai', text }] -> { answer, saved, refused } or { error }
