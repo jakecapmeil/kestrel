@@ -1,6 +1,6 @@
 // Windhover, the small model in front of the coach. It answers plain lookups ("what's my 5K estimate") with a card built
-// from the runner's own numbers and hands everything else to the coach. Trained in research/windhover, about 0.3 million
-// 8-bit weights, no network call. Every phrase of one to four words can only rule answers out, so words added around a
+// from the runner's own numbers and hands everything else to the coach. Trained in research/windhover, 8-bit weights, no
+// network call. Every phrase of one to four words can only rule answers out, so words added around a
 // message can never bring a ruled-out answer back: a pain word, another runner's name or a second request hands it off.
 const L = 40, NF = 16, NG = 4;
 const erf = (x) => { // Numerical Recipes erfc, error below 1.2e-7
@@ -11,9 +11,9 @@ const erf = (x) => { // Numerical Recipes erfc, error below 1.2e-7
 const gelu = (x) => 0.5 * x * (1 + erf(x / Math.SQRT2));
 const softplus = (x) => (x > 30 ? x : Math.log1p(Math.exp(x)));
 
-/** Lower case, apostrophes dropped, words of letters or digits. The same as norm() in research/windhover/model.py. */
+/** Lower case, apostrophes dropped, "1,600" one number, words of letters or digits. The same as norm() in research/windhover/model.py. */
 export function words(text) {
-  return String(text).toLowerCase().replaceAll('’', "'").replaceAll("'", '').match(/[a-z]+|[0-9]+(?:[.:][0-9]+)*|[^\x00-\x7f]/gu) || [];
+  return String(text).toLowerCase().replaceAll('’', "'").replaceAll("'", '').replace(/([0-9]),(?=[0-9]{3}(?![0-9]))/g, '$1').match(/[a-z]+|[0-9]+(?:[.:][0-9]+)*|[^\x00-\x7f]/gu) || [];
 }
 function fnv(s) {
   let h = 2166136261;
@@ -46,16 +46,19 @@ export function loadRouter(file) {
   const cards = w.cards, slots = w.slots, whole = w.whole;
   const answers = w.answers.map(([c, s]) => ({ card: cards[c], slot: s < 0 ? '' : slots[s], c, s }));
   const up = answers.map((a) => (a.slot && whole[a.card] ? answers.findIndex((b) => b.card === whole[a.card]) : -1));
-  return { T, B: w.buckets, d: w.dim, h: w.hidden, cards, slots, answers, up, threshold: w.threshold, name: file.name };
+  const row = new Map((w.words ? w.words.split(' ') : []).map((x, i) => [x, i]));
+  return { T, row, B: w.buckets, d: w.dim, h: w.hidden, cards, slots, answers, up, threshold: w.threshold, name: file.name };
 }
 
 /** Evidence against each answer: a total, and the share each phrase added. */
 function evidence(m, ws) {
-  const { T, d, h, B } = m, nC = m.cards.length, nS = m.slots.length, n = ws.length;
+  const { T, d, h, B, row } = m, nC = m.cards.length, nS = m.slots.length, n = ws.length;
   const E = ws.map((w) => {
     const e = new Float64Array(d), f = feats(w, B);
     for (const id of f) for (let k = 0; k < d; k++) e[k] += T.emb[id * d + k];
     const s = Math.sqrt(f.length); for (let k = 0; k < d; k++) e[k] /= s;
+    const r = row.get(w); // a common word also has a vector of its meaning, so one the training never used still lands near its kin
+    if (r !== undefined) for (let k = 0; k < d; k++) e[k] += T.words[r * d + k];
     return e;
   });
   const total = new Float64Array(m.answers.length), phrases = [];
@@ -136,6 +139,10 @@ export function routerProblem(w) {
   if (!(w.threshold > 0 && w.threshold < 1)) return 'weights.threshold must be between 0 and 1';
   const C = w.cards.length, S = w.slots.length, size = { emb: (w.buckets + 1) * w.dim, b: NG * w.hidden, card: w.hidden * C, slot: w.hidden * S, cb: NG * C, sb: NG * S };
   for (let g = 1; g <= NG; g++) size[`A${g}`] = g * w.dim * w.hidden;
+  if (w.words !== undefined) {
+    if (typeof w.words !== 'string' || w.words.length > 400000 || !/^[a-z]+(?: [a-z]+)*$/.test(w.words)) return 'weights.words: lower-case words with one space between them';
+    size.words = w.words.split(' ').length * w.dim;
+  }
   for (const [k, n] of Object.entries(size)) {
     const t = w.tensors?.[k];
     if (typeof t?.data !== 'string' || (t.scale !== undefined && typeof t.scale !== 'string')) return `weights.tensors.${k} is missing`;

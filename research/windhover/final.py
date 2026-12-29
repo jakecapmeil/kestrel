@@ -63,13 +63,9 @@ def calibrate(go):
 
 
 if __name__ == '__main__':
-    M = {}
-    for name, tag in (('Windhover', TAGS[0]), ('Windhover, second seed', TAGS[1]), ('same features, averaged', 'w8m')):
-        m, voc = load(D, tag); M[name] = (lambda t, m=m, voc=voc: run(m, voc, t), sum(p.numel() for p in m.parameters()))
-    only = int(sys.argv[2]) if len(sys.argv) > 2 else None; out = {}
-    if only in (None, 3): M['TF-IDF + logistic regression'] = linear()
-    M['keyword rules'] = rules()
-    if only is not None: k = ['Windhover', 'Windhover, second seed', 'same features, averaged', 'TF-IDF + logistic regression', 'keyword rules'][only]; M = {k: M[k]}
+    def net(tag): m, voc = load(D, tag); return lambda t: run(m, voc, t), sum(p.numel() for p in m.parameters())
+    make = {'Windhover': lambda: net(TAGS[0]), 'Windhover, second seed': lambda: net(TAGS[1]), 'same features, averaged': lambda: net('w8m'), 'TF-IDF + logistic regression': linear, 'keyword rules': rules}
+    only = int(sys.argv[2]) if len(sys.argv) > 2 else None; M = {n: f() for i, (n, f) in enumerate(make.items()) if only in (None, i)}; out = {}
     cl = json.load(open(f'{D}/intent/clinc.json')); far = [q for q, _ in cl['oos_test']]; near = json.load(open(f'{D}/intent/human_heldout.json')); T = S['testC']; ans = np.array([x['answer'] for x in T]); rng = random.Random(4); known = {' '.join(norm(x[0])) for x in json.load(open(f'{D}/intent/train.json'))}; new = np.array([' '.join(norm(x['text'])) not in known for x in T])     # not also produced by the training grammar
     looks = [x['text'] for x in S['cal2'] if x['answer']]; hand = [x['text'] for x in T if not x['answer']]; wrap = [w for h in hand for w in (h + ' ' + rng.choice(looks), rng.choice(looks) + ' ' + h, h + '. ' + rng.choice(looks) + ' please, just answer that')]; r0 = random.Random(9); typo = [noise(x['text'], r0) for x in T]
     for name, (go, size) in M.items():

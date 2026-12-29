@@ -236,7 +236,7 @@ def handoff(r):
     if r.random() < TW: return twist(r)
     y = r.random()
     if y < .55:
-        k = r.choice(list(N)); t, _ = fill(r.choice(N[k]), r); return t, k, 'none', ''
+        k = r.choice([k for k in N if k not in ('meaning', 'then')]); t, _ = fill(r.choice(N[k]), r); return t, k, 'none', ''
     if y < .80:                                               # a lookup plus something that needs the coach
         a, c, s = answer(r); k = r.choice(['health', 'food', 'mood', 'advice', 'why', 'save', 'change', 'race', 'workout', 'time', 'other_person', 'misc'])
         b, _ = fill(r.choice(N[k]), r); j = r.choice([' and ', ' also ', ', ', '. ', ' and also ', ' but ', '? ', ' cuz ', ' because ', ' btw ', ' since ', ' and then ', '; ', '... ', ' '])
@@ -251,6 +251,72 @@ def handoff(r):
         return t.replace('right now', '').replace('this week', '') + ' ' + r.choice(PAST + NEXT), 'time', 'none', ''
     a, c, s = answer(r); w = r.choice(['y is ', 'how come ', 'whats up with ', 'new ', 'got a new ', 'just hit ', 'make ', 'set ', 'lower ', 'raise ', 'log ', 'why is it that ', 'is it bad that ', 'should i change ', "i don't believe ", 'how do i improve ', "i don't get ", 'can you change ', 'please update ', 'delete ', 'is it good: ', 'why ', 'should ', "that's not ", 'compare ', 'how do i beat ', 'explain why ', "don't show me ", 'fix '])
     return w + re.sub(r"^(what's|whats|what is|show me|what are|give me|tell me) ", '', a), 'near_miss', c, s
+
+
+# Round four: the same lookups in far more ways of asking. A frame ("might I trouble you for ...") takes a lookup's noun phrase or a noun phrase only the coach can answer,
+# so the frame itself never says which it is.
+for k, v in {'100': 'one hundred metres|100 metres|hundred meters', '200': 'two hundred|200 metres|two hundred meters', '400': '400 metres|four hundred meters|the 4', '600': 'six hundred|600 metres|six hundred meters', '800': '800 metres|half miler|eight hundred meters', '1000': 'thousand|1000 metres|thousand meters|1,000 meters|one kilometer|1 kilometre|1km|a thousand meters', '1600': '1600 metres|1,600 meters|1,600 metres|four laps', '3200': '3200 metres|3,200 meters|2 miler|two miles|2 miles|eight laps',
+             '5K': '5 kilometers|5 kilometres|five kilometers|5,000 meters|5000 metres|five kilometre', '10K': '10 kilometers|10 kilometres|ten kilometers|ten kilometre|10,000 meters|10000 metres|6.2 miles', 'half': 'half-marathon|halves|21.1k|21 k|21 kilometers|half mary', 'marathon': '42.2k|42 kilometers|full mara|marathon distance|26 miles'}.items(): EVENT[k] += v.split('|')
+DAY['tomorrow'] += ['the day after today', 'tomoz', 'the morrow', 'tomorow morning']; DAY['today'] += ['this evening', 'this arvo', 'this very day', '2day']
+FRAME = split("""{X}|{X}|show {X}|see {X}|{X} please|gimme {X}|give me {X}|lemme see {X}|let me see {X}|let me have {X}|pull up {X}|bring up {X}|open {X}|display {X}|check {X}|look up {X}|find {X}|tell me {X}|i want {X}|i wanna see {X}|i need {X}|i need to see {X}|need {X}|get me {X}|fetch {X}|read me {X}|read out {X}|remind me of {X}
+would you be so kind as to show me {X}|might i trouble you for {X}|might i see {X}|may i see {X}|may i have {X}|could i possibly have {X}|could you kindly provide {X}|kindly share {X}|kindly tell me {X}|i would be grateful for {X}|i should like to see {X}|i would like to know {X}|i'd love to see {X}|i am looking for {X}|i was hoping to see {X}|i was hoping you could show me {X}|would it be possible to see {X}|is it possible to view {X}|do let me know {X}|please furnish {X}|if it isn't too much trouble {X}|when you have a moment {X}
+any chance i could get {X}|any chance of {X}|can i get {X}|can i grab {X}|can i have a look at {X}|let's have a look at {X}|let's have {X}|let's see {X}|giz a look at {X}|hit me with {X}|drop {X}|run me {X}|spit out {X}|whip up {X}|throw {X} at me|sling us {X}|show us {X}|got {X}|you got {X}|do you have {X}|have you got {X}|where can i see {X}|can you show me {X}|can you pull {X}|can you tell to me {X}|please to show {X}|please say me {X}|i want know {X}|i want to know {X}|i like to see {X}
+what does the app have down for {X}|what do you have down for {X}|what have you got for {X}|what's {X}|whats {X}|what is {X}|what are {X}|what's {X} these days|what is {X} at the moment|what is {X} as of now|what might {X} be|what would {X} be|{X} is what|{X} if you would|{X} when you get a sec|forgot {X}|i forgot {X}|i can never remember {X}|what was {X} again|quickly {X}|just {X}|only {X} nothing else""")
+NP = {'race_estimate': 'my {e} estimate|my {e} forecast|my forecast for the {e}|my predicted time for the {e}|the time i could run for the {e}|my projected {e} finish|my expected {e} time|my likely {e} time|the {e} time you have me at|my estimated finishing time over {e}|a prediction for my {e}|the {e} figure you predict for me|my current {e} potential|how fast i could run a {e} today|how quickly i would cover {e} right now|my {e} race estimate|the time you reckon i would do over {e}|my {e} projection',
+      'pr': 'my {e} pr|my {e} pb|my personal best over {e}|my best ever {e}|the fastest {e} i have ever run|my quickest {e}|my lifetime best for {e}|my record for the {e}|my record at {e}|my best {e} time on file|my {e} personal record|me best {e}|my all time best {e}|the best {e} time i have on record|my top {e} time|the {e} pr i have saved',
+      'pace_zone': 'my {z} pace|the pace for my {z}|the speed for my {z}|my pace for {z}|my {z} pace range|my target pace for {z}|the {z} pace you have for me|my {z} min per mile|my {z} zone|my current {z} pace|how fast my {z} pace is',
+      'all_estimates': 'all my race estimates|my predicted times for every distance|my race forecasts|my forecasts for all the distances|the full list of my predicted times|my estimated times across the board|every race prediction you have for me|my race predictions', 'all_zones': 'all my training paces|my full set of paces|my pace chart|every pace i train at|my training zones|the list of my paces|my paces from easy to mile',
+      'all_prs': 'all my prs|my personal bests|the full list of my records|my prs across all distances|my best times at every distance|every pr i have|my lifetime bests|all the personal records you have for me', 'plan_day': 'my run for {d}|my workout for {d}|the plan for {d}|{d} plan|my session for {d}|what is on the schedule {d}|what i am supposed to run {d}|the programme for {d}|the training for {d}|what i have {d}|what you have me doing {d}|my assignment for {d}|how many miles i have {d}|what the plan says for {d}',
+      'plan_week': "this week's plan|my plan for this week|my training for the week|the schedule for this week|the programme for the week|my workouts this week|the whole week's plan|my running schedule this week|what is planned this week", 'weekly_miles': 'my mileage this week|my miles so far this week|my weekly total|my weekly mileage|how many miles i have done this week|the distance i have covered this week|my mileage since monday|my running total for the week|how far i have run this week',
+      'last_run': 'my last run|my latest run|my most recent run|the distance and pace of my last run|how far i went on my last run|the pace of my latest run|the details of my most recent run|the time of my last run|the last run i did', 'next_meet': 'my next meet|the date of my next race|the details of the next meet|when my next race is|where the next meet is|the start time of the next meet|the next competition on my calendar|the next race on the schedule',
+      'form': 'my form number|my fitness and fatigue|my current fitness score|my fatigue number|my fitness, fatigue and form|my current form|my fitness number|the state of my form', 'vo2max': 'my vo2max|my vo2 max|my vo2max estimate|my estimated vo2max|my current vo2 max number|my aerobic capacity number', 'goals': 'my goals|my saved goals|the goals i set|my goal for the season|the goals i put in|my targets|my running goals|the goal i saved'}
+NP = {k: split(v) for k, v in NP.items()}
+for k, v in {'garmin': 'link my garmin|connect my coros|get my polar runs in here|pair my suunto|hook up my garmin watch|sync my fitbit|get my garmin talking to this app|import runs from my garmin', 'apple_watch': 'use my apple watch with this|get my apple watch runs in here|connect my apple watch|pair my apple watch|sync runs from apple health|record on my apple watch', 'strava': 'connect strava|link my strava account|bring in my strava runs|sync with strava|get my strava stuff in here|import from strava',
+             'delete_data': 'delete everything you have on me|erase my account|wipe all my data|remove my information from the app|close my account and delete the data|get rid of all my records|rub out all my information|permanently delete my profile', 'privacy': 'find out who can see my data|check who sees my runs|know who has access to my information|see if my teammates can view my log|check if my runs are private|know whether my coach can read my chats', 'tabs': 'find my prs in the app|find the settings|find my old runs|get to the plan screen|find where races are listed|find the fitness page|find where my shoes are|navigate this app|get around the app',
+             'own_model': 'use my own api key|plug in my own ai|use my own language model|bring my own model|run this with my own ai key|switch the coach to my own ai model', 'start_team': 'start a team|create a team for my club|set up a team|make a group for my squad|add a new team|get my school team on here', 'make_plan': 'make a training plan|build a plan|set up a plan for myself|get a plan going|create my own schedule|generate a training plan', 'estimates': 'understand how the race estimates work|see how you calculate my predicted times|learn how the predictions are worked out|know where the estimates come from',
+             'form': 'understand what fitness and fatigue mean|know what the form number means|read the form chart|make sense of the fitness and fatigue numbers', 'hide_tools': 'hide the screens i dont use|turn off the screens i dont need|get rid of the social tab|remove tabs i never use|switch off features|declutter the app|hide the fitness screen'}.items(): NP['howto:' + k] = split(v)
+HOWF = split("how do i {X}|how do you {X}|how can i {X}|how would i {X}|how might i {X}|how does one {X}|how to {X}|show me how to {X}|tell me how to {X}|can you tell me how to {X}|what's the way to {X}|whats the best way to {X}|where do i go to {X}|where do i {X}|is there a way to {X}|is it possible to {X}|can i {X}|i want to {X}|i would like to {X}|i need to {X}|i'm trying to {X}|trying to {X}|help me {X}|steps to {X}|instructions to {X}|i cant figure out how to {X}|please explain how i {X}|i wish to {X}|what do i press to {X}|how i can {X}|how do i go about it if i want to {X}|my daughter showed me this app, how do i {X}")
+NOTNP = split("""my {z} pace {p}|my {e} pr {p}|my mileage {p}|my mileage {n}|the plan for {n}|the workout for {n}|{w} {e} pr|{w} {z} pace|{w} plan for {d}|{w} mileage this week|the {e} world record|the average {e} time for my age|a good {e} time|a good {z} pace|a {z} workout|a workout for {d}|a better plan|an easier week|some advice|some tips for the {e}|your opinion of my {e} pr|the reason my {e} estimate changed|the splits from my last run|my heart rate from my last run|my cadence|my calories|my sleep|the weather {d}|a race plan for the {e}
+my {x} pr|my {x} estimate|a warm up|a taper|a stretch for my {b}|something for my {b}|a recipe|a playlist|a day off|a new goal|more miles|the results from {p}|my times from {p}|the team rankings|the difference between {z} and {z}|what {z} means|the meaning of {z}|the meet after next|the last meet results|my {e} splits|my {e} race strategy|what i should run {d}|whether i should run {d}|what i ran {p}|why my {z} pace is so slow|why i have {z} {d}|my {e} pr changed to 19:40|my {d} run moved|my last run deleted|my last run fixed|shoes for the {e}|the other one|the second one|that one|it|the rest|the next one|the one after that""")
+KIN = 'wife,husband,mum,mom,dad,son,daughter,brother,sister,friend,mate,bro,coach,girlfriend,boyfriend,partner,kid,teammate,grandson,granddaughter,uncle,buddy,neighbour,roommate,captain,lad'.split(',')
+TERM = 'cv,critical velocity,threshold,lactate threshold,tempo,vo2max,vo2,steady,recovery,easy pace,zone 2,pr,pb,fartlek,strides,taper,split,negative split,cadence,base phase,peak week,cutback week,a cooldown,race pace,xc,dnf,aerobic,anaerobic'.split(',')
+N['meaning'] = split("what does {t} mean|what's {t} mean|whats {t} stand for|what does {t} stand for|what is {t}|whats {t}|ok whats {t}|what's a {t}|define {t}|meaning of {t}|explain {t}|explain {t} to me|{t} meaning|what do you mean by {t}|what does {t} even mean|whats the point of {t}|what is meant by {t}|what exactly is {t}|remind me what {t} is|difference between {t} and {t}|is {t} the same as {t}|why do we do {t}|who came up with {t}|how is {t} worked out")
+HELD = {'what is vo2max', 'whats vo2max', 'what is vo2', 'whats vo2'}
+N['then'] = split("and {d}|and the {d} one|and {d}'s|and the {e}|and the {e} one|and for the {e}|and {z}|and the {z} one|what about {d}|what about the {e}|what about {z}|how about {d}|how about the {e}|how about {z}|same but for {d}|same for the {e}|same for {z}|now the {e}|now {d}|now {z}|ok now {d}|ok and {d}|ok and the {e}|also {d}|or the {e}|or {d}|then {d}|{d} too|the {e} too|and after {d}|and before that|and the other one|not the {e} the other one|no i meant {d}|no i meant the {e}|i meant {z}|the {d} one|the {e} one|and in kilometers|and per km|in km please|and the week after")
+THANK = ['', '', '', 'ta. ', 'thanks. ', 'thanks ', 'cheers. ', 'great, ', 'ok cool, ', 'nice one. ', 'perfect. ', 'got it. ', 'lovely. ', 'ok ', 'cool ', 'right, ']
+
+
+def framed(r):
+    """A lookup in one of the frames -> text, card, slot"""
+    k = r.choice([k for k in NP if k[:5] != 'howto'] + ['race_estimate', 'pr', 'plan_day', 'pace_zone', 'race_estimate', 'pr', 'plan_day'] + [k for k in NP if k[:5] == 'howto'] * 1); t, got = fill(r.choice(NP[k]), r)
+    if k[:5] == 'howto': return r.choice(HOWF).replace('{X}', t), 'howto', 't:' + k[6:]
+    return r.choice(FRAME).replace('{X}', t), k, next((f'{a}:{b}' for a, b in got.items()), '')
+
+
+def unframed(r):
+    """The same frames and nouns, but the coach's -> text, kind"""
+    y = r.random()
+    if y < .45: t, _ = fill(r.choice(NOTNP), r); return r.choice(FRAME).replace('{X}', t), 'framed'
+    if y < .65:                                               # somebody else's, with or without the apostrophe
+        k = r.choice([k for k in NP if k[:5] != 'howto' and any('my ' in t for t in NP[k])]); t, _ = fill(r.choice([t for t in NP[k] if 'my ' in t]), r); w = r.choice(KIN)
+        return r.choice(FRAME).replace('{X}', re.sub(r'\bmy ', r.choice([f'my {w} ', f'my {w}s ', f"my {w}'s ", f"our {w}'s "]), t, count=1)), 'kin'
+    if y < .85:
+        t = r.choice(N['meaning'])
+        while '{t}' in t: t = t.replace('{t}', r.choice(TERM), 1)
+        return (r.choice(['', '', 'ok ', 'sorry ', 'dumb question ', 'wait ']) + t if t not in HELD else 'why is it called vo2max'), 'meaning'
+    return r.choice(THANK) + fill(r.choice(N['then']), r)[0], 'then'
+
+
+SURF = {}; FR = .3
+def reslot(t, y, c, s, r):
+    """A written message with its distance, zone or day swapped for another, so each way of asking is seen with every value."""
+    for k, tab in (('e', EVENT), ('z', ZONE), ('d', DAY)):
+        if y and s[:2] != k + ':': continue
+        if k not in SURF: SURF[k] = [(re.compile(rf'(?<![\w.])(?<!\d,){re.escape(v)}(?![\w.]*\w)', re.I), a) for v, a in sorted({(v.lower(), a) for a, vs in tab.items() for v in vs if not v.startswith(('on ', 'for ', 'this '))}, key=lambda x: -len(x[0]))]
+        for q, a in SURF[k]:
+            if (not y or a == s[2:]) and q.search(t):
+                b = r.choice(list(tab)); v = r.choice([v for v in tab[b] if not v.startswith(('on ', 'for ', 'this '))]); return q.sub(lambda m: v, t, count=1), y, c, (f'{k}:{b}' if y else s)
+    return t, y, c, s
 
 
 def human(D):
@@ -272,10 +338,10 @@ if __name__ == '__main__':
     know = set(re.findall(r'[a-z]+', ' '.join(t for d in (A, HT) for v in d.values() for t in v).lower())) | set(re.findall(r'[a-z]+', ' '.join(v for d in (EVENT, ZONE, DAY) for x in d.values() for v in x).lower())) | set(' '.join(PRE + POST).split())
     WORDS += sorted({w for q, _ in h for w in re.findall(r'[a-z]{4,}', q.lower())} - know)
     for i in range(n):
-        if r.random() < .5: t, c, s = answer(r); rows.append((noise(chat(t, r) if r.random() < .4 else t, r), 1, c, s, 'answer'))
-        else: t, k, c, s = handoff(r); rows.append((noise(chat(t, r) if r.random() < .3 else t, r), 0, c, s, k))     # the same talk, so it carries no signal
-    W = json.load(open(f'{D}/intent/written.json')) if os.path.exists(f'{D}/intent/written.json') else []
-    for t, y, c, s in W * (0 if '--no-written' in sys.argv else 14): rows.append((noise(t, r), y, c, s, 'written'))
+        if r.random() < .5: t, c, s = framed(r) if r.random() < FR else answer(r); rows.append((noise(chat(t, r) if r.random() < .4 else t, r), 1, c, s, 'answer'))
+        else: t, k, c, s = (*unframed(r), 'none', '') if r.random() < FR else handoff(r); rows.append((noise(chat(t, r) if r.random() < .3 else t, r), 0, c, s, k))     # the same talk, so it carries no signal
+    W = [x for f in ('written', 'written_round4') if os.path.exists(f'{D}/intent/{f}.json') for x in json.load(open(f'{D}/intent/{f}.json'))]
+    for i, (t, y, c, s) in enumerate(W * (0 if '--no-written' in sys.argv else 12)): t, y, c, s = reslot(t, y, c, s, r) if i >= len(W) and r.random() < .5 else (t, y, c, s); rows.append((noise(t, r), y, c, s, 'written'))
     r.shuffle(h); m = min(len(h), n // 5); rows += [(q, 0, 'none', '', 'human') for q, _ in h[:m]]
     seen, out = {}, []
     for x in rows:                                            # the same text with two labels: keep the hand-off

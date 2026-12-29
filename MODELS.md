@@ -98,17 +98,22 @@ The fit starts from a prior for women or men and adds one term per result. A res
 
 - `mu`: two rows (women, men) of `ln CS`, `ln((Vmax - CS)/CS)`, `ln D'` and the logit of the endurance fade. Leave the fourth number out for a curve with no fade.
 - `cov`: the prior's covariance, 4 x 4 (or 3 x 3).
-- `off`, `offd`: for cross country, track, indoor and road, how much slower a race is than track (log time), and how that changes with ln distance.
+- `off`, `offd`: for cross country, track, indoor and road, how much slower a race is than track (log time), and how that changes with ln distance. `offd` cannot be negative, so a longer race is never predicted faster on any surface.
 - `s`, `tau`: spread of a normal day and mean slowdown of a race on each surface (log time). `q`: extra spread per square-root year of age. `trend`: change per year (women, men).
 - `enc` (optional): the set encoder. `tok` reads each result (13 numbers), `out` adjusts how far to trust it (3 numbers), `glob` adds one more term to the fit. Each is two layers `{ "w": [[...]], "b": [...] }`.
+- `gate` (required with `enc`): `[a, b]`. The networks count fully for a runner within `a` standard deviations of the average critical speed and fade out beyond that at scale `b`, so far from the training data only the plain curve is left.
+
+Limits, so that a broken file cannot give a broken curve: variances up to 4, `q`, `s`, `tau`, `off`, `offd` and `trend` up to 0.5.
 
 ### `load-curve` (task `marathon`)
 
-The same curve from training alone. The best runs of the last 26 weeks at eight lengths count as results with a large possible slowdown, and a small recurrent network reads weekly load and adds its own term to the fit. With no usable training it has no estimate.
+The same curve from training alone. The best runs of the last 26 weeks at eight lengths count as results with a large possible slowdown, and a small recurrent network reads weekly load and adds its own term to the fit. That term is scaled by the share of the 26 weeks that hold any running, so an empty log adds exactly nothing. With no usable training it has no estimate.
 
 - `mu`, `cov`, `q`: as above. `age`: one row per age group (18-34, 35-54, 55 and over, unknown), added to `mu`.
 - `b`, `t`, `sg`: offset, slowdown and spread of a training run, `sm`, `tm`: spread and slowdown of the marathon itself.
-- `tok`, `out`: the encoder over training runs. `inp`, `gru`, `head`: the network over the 26 weeks (8 numbers a week, oldest first).
+- `tok`, `out`: the encoder over training runs. `inp`, `gru`, `head`: the network over the 26 weeks (8 numbers a week, oldest first). `gate`: as above.
+
+Limits: as above, with `b` up to 1, `t` up to 50 and `age` up to 3.
 
 ### `router` (task `route`)
 
@@ -117,6 +122,7 @@ Windhover, the small model that decides whether a message can be answered with a
 - `cards`, `slots`, `answers`: the cards, the values they can take, and the allowed pairs. `whole`: for a card about one value, the card that shows them all.
 - `buckets`, `dim`, `hidden`: sizes. `threshold`: the lowest score that shows a card.
 - `tensors`: 8-bit numbers in base64, with one scale per row.
+- `words` (optional): common words with one space between them. `tensors.words` holds a meaning vector for each, added to what its letters say, so a word the training never used lands near its synonyms.
 
 ### `llm` (task `coach`)
 
