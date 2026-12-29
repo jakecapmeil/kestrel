@@ -4,7 +4,7 @@
                             this runner has (reader.py: race or no race, heart rate or none)
   a race and 1 or 2 runs    a fixed ramp from the race curve to that, so one jog cannot make the answer jump
 Heart rate reaches the curve only when there are few runs and no race, the one place it helped; the trees read it whenever it is there.
-Cadence, climb and weekly load are noticed and not used: on unseen runners they made nothing better. Weight is never asked for.
+Cadence, climb and weekly load are noticed and not used: on unseen runners neither the trees nor the curve gained from them over what they do without (paper, 8.3). Weight is never asked for.
   python3 hover.py <data dir> question.json      {"races": [{"m", "sec", "days", "surf"}], "runs": [{"m", "sec", "days", "elapsed", "hr", "hr_max", "hr_5min", "best": {"m", "sec", "hr"}}], "target": {"m", "surf"}, "sex", "age"}
 A race needs m and sec (no date counts as a year old, no surface as a track, both as in the race curve); a run needs m, sec and days, and `best`, its fastest
 stretch of 1 km or more, helps. Runs of today, and anything a person cannot run, are left out."""

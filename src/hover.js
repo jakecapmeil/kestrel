@@ -4,7 +4,7 @@
 //                            runner has (race or no race, heart rate or none)
 //   a race and 1 or 2 runs   a fixed ramp from the race curve to that, so one jog cannot make the answer jump
 // Heart rate reaches the curve only when there are few runs and no race, the one place it helped; the trees read it whenever it is there.
-// Cadence, climb and weekly load are not used: on runners the model had never seen they made nothing better. Weight is never asked for.
+// Cadence, climb and weekly load are not used: on runners never seen, neither the trees nor the curve gained from them over what they do without (paper, 8.3). Weight is never asked for.
 // Trained in research/curve (sense.py, hover.py); scripts/check-hover.mjs holds this file to Python's answers.
 import { fitCurve, logTime, emgQuantile, lnNdtr, mills, sp, sig } from './curve.js';
 
