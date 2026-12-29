@@ -51,6 +51,15 @@ All errors below are mean absolute error in percent of race time, on data the mo
 - **Limits:** adults who ran a World Marathon Major and posted their training.
 - **Weights licence:** CC BY 4.0. Credit the BMClab dataset (Figshare 16620238).
 
+## Curve Hover v1 (`curve-hover.json`)
+
+- **Task:** race time from whatever a runner has: one race, a few runs, or a watch log with heart rate. Try it in the Lab. It is not a default, and as an account's race model it gives the Kestrel Curve's numbers.
+- **How:** races only go to the Kestrel Curve, unchanged. With runs the answer is half way between one curve fitted to every race and run together and one of four sets of boosted trees, chosen by whether there is a race and whether there is heart rate. With a race and one or two runs it moves from the first to the second in steps, so one jog cannot make the estimate jump. It says how hard each source pulled on the answer.
+- **Trained on:** GoldenCheetah OpenData (OSF 6hfpz, CC0), 1,452 race-like runs from 435 runners, with the curve's shape taken from the Kestrel Curve (NRCD v2.0.0, CC BY 4.0). No Kestrel athlete's data was used.
+- **How good:** on 881 race-like runs of 279 unseen runners, scored once: 6.28% from past races, 4.53% with the whole log added, 4.92% from the log alone, 8.28% from one run with heart rate. A router with a separate model for each set of inputs does about as well (4.74%, 5.07% and 8.02% on the last three). Part of the gain from the log comes from how the test races were picked: on stricter ones it is 0.7 points, not 1.75. Heart rate helps with one to three runs and no race, and adds about nothing after that.
+- **Limits:** nearly all men. Races were inferred from pace, not labelled. Not tested with runs under 5 km, on a track, in cross country or on teenagers. No help on the 21 marathons in the test. The 80% range held 76% to 85% on the main test and 65% to 81% on the stricter one. A bike ride saved as a run can fool it. It does not take weight or height.
+- **Weights licence:** CC BY 4.0. Credit GoldenCheetah OpenData and NRCD (Zenodo 20578527).
+
 ## Windhover v2 (`windhover.json`)
 
 - **Task:** decides whether a chat message is a plain lookup that a card of the runner's own numbers answers, or needs the coach. Runs only for people who turn on Quick cards.

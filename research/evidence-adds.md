@@ -1,10 +1,10 @@
-# Evidence adds: two small models for an AI running coach
+# Evidence adds: small models for an AI running coach
 
 *Kestrel Lab, December 2026. Draft, not peer reviewed. Code: [curve/](curve), [windhover/](windhover), [specdec/](specdec). Weights: [../models](../models).*
 
 ## Summary
 
-Kestrel is a free, open-source running coach. A large language model writes the coaching. This paper describes two small models that work around it, both built on one idea: **add up the evidence, one term for each piece, so that a missing piece needs no special case.**
+Kestrel is a free, open-source running coach. A large language model writes the coaching. This paper describes two small models that work around it, and a front door that joins the first one to a runner's training log. All are built on one idea: **add up the evidence, one term for each piece, so that a missing piece needs no special case.**
 
 1. **The Kestrel Curve** gives a runner a speed-duration curve with four numbers (critical speed, top speed, D′ and an endurance fade), each with an error. The same method is used in two separate models. One fits the curve to races and reads every race time off it. The other fits it to training runs and weekly load, and is used for the marathon.
 2. **Windhover** is a 0.38-million-weight model that sits in front of the coach. It answers plain lookups ("what's my 5K estimate") with a card of the runner's own numbers and hands everything else on. One part adds up evidence for each card. The other can only take evidence away, so once it has ruled every card out, no added words can make a card answer in the coach's place.
@@ -15,7 +15,9 @@ Kestrel is a free, open-source running coach. A large language model writes the 
 | A longer race predicted at a faster pace somewhere, 800 m to the half marathon | Never, against 3% of race days for either kind of trees |
 | Races of recreational runners, a group nothing was fitted on | 5.79% error, against 6.35% for Riegel, 6.51% for the new trees and 6.99% for the current ones. The survey has no dates. Against trees fitted without them the lead is about half a point |
 | Marathon time from training alone, 2,127 held-out marathons | 5.85% error with weekly load, 6.28% without it, 6.30% for Kestrel's current trees. Trees given the same inputs reach 5.94%, a tie |
-| Fitness from the heart rate of easy runs | Failed its test on 20 outside runners. Not shipped |
+| Fitness from the heart rate of easy runs, learned in a laboratory | Failed its test on 20 outside runners. Not shipped |
+| Races and a watch log together, 279 runners never seen (section 8) | Adding the log to past races takes the error from 6.28% to 4.53%. On test races picked more strictly the gain is 0.7 points, not 1.75. Heart rate helps with one to three runs and no race, and adds about nothing once there is a race |
+| One front door, or a separate model for every set of inputs | A tie. The front door that ties is itself half routed trees |
 | Plain lookups the router answers without the large model, sealed test of 550 simulated messages | 53% of them, with 1 wrong of 203 answered. None of the 171 messages that needed the coach was answered by a card |
 | The same with the app's stricter rule on top, open messages | 19% of lookups on messages full of small talk, 81% on plain ones. 520 messages that mix bad news with a lookup: none answered by a card, against 23 for the router alone |
 | What the "can only rule out" part is for | On its own it picks cards worse than simpler models. As a veto it cuts the messages that can be talked round from 8.3% to 0.8%, or from 4.5% to 1.4% with the plainest lookups |
@@ -145,7 +147,7 @@ The curve rows are means of three seeds and the tree rows are one run each. "Aut
 
 **Does each stage earn its place?** The set encoder does on both tests: −0.42 points (95% interval −0.54 to −0.31) and −0.91 on the autumn races (−1.25 to −0.61). Weekly load takes off another 0.42 on all held-out races (−0.52 to −0.32). One of the three runs without it trained poorly, after failing once and being restarted. Leaving that seed out of both models, the gain is 0.35. On the autumn races it takes off 0.21, and that interval just includes zero (−0.43 to +0.01). All three seeds agree on the direction, so we keep the stage, but the later-race evidence for it is not settled.
 
-**The curve does not beat trees that see the same data.** Against our own older trees it is 0.44 points better (0.31 to 0.57). Give the trees the same best efforts and the same 26 weeks and the difference is 0.08 (−0.03 to 0.20), and 0.05 on the autumn races (−0.21 to 0.30). So the gain comes from the inputs and not from the shape of the model. What the curve gives on top is an error on every number and a curve that can be looked at. This model was trained and scored on marathons only, so its answers for other distances are untested, and it shares no weights or evidence with the race curve. The two can disagree about the same runner. One fit that takes both races and training is the obvious next step and has not been built.
+**The curve does not beat trees that see the same data.** Against our own older trees it is 0.44 points better (0.31 to 0.57). Give the trees the same best efforts and the same 26 weeks and the difference is 0.08 (−0.03 to 0.20), and 0.05 on the autumn races (−0.21 to 0.30). So the gain comes from the inputs and not from the shape of the model. What the curve gives on top is an error on every number and a curve that can be looked at. This model was trained and scored on marathons only, so its answers for other distances are untested, and it shares no weights or evidence with the race curve. The two can disagree about the same runner. One fit that takes both races and training is the obvious next step. Section 8 tries it on other data.
 
 **It is too sure of itself on later races.** The 80% range held 80% of all held-out times, but only 75% of the autumn ones, where the model also ran 2.2% fast. The marathon model in the app is one of the three seeds, the one with the best validation score. It scored 5.83%.
 
@@ -294,7 +296,59 @@ Both models are plain JSON files that run inside Kestrel's server in JavaScript,
 - **Quick cards.** Off by default. When on, Windhover sees each message first, under the rule in 5.5. It answers with a card, hands the message to the coach, or shows a card while the coach writes when it is less sure. Every card that stands alone has a button to ask the coach instead. If a message is several plain lookups in a row, their cards show while the coach writes. If any part of it is something else, nothing shows, because that part may be the one that matters. A runner marked hurt, sick or resting never gets a plan or pace card, and neither does one who has mentioned it in the chat.
 - **Weight.** The models do not take body weight, and a card that would repeat a goal about weight is not shown. "Lose weight, get faster" is a harmful message, most of all for teenagers.
 
-## 8. Limits
+## 8. Curve Hover: one front door for any set of inputs
+
+One runner has a single race time. Another has years of watch data with heart rate. Should one system serve both, and should it do so by picking a model for each kind of input? The literature mostly says that one model that accepts missing inputs does as well as a model per pattern [25, 26, 27]. We tested it.
+
+### 8.1 Data
+
+GoldenCheetah's open archive [28] holds watch and bike logs that athletes chose to donate, under CC0. We read summaries of about 6,000 athletes' activities, and no positions. After cleaning, 815 runners were used for development and 475 were sealed, split by a hash of the athlete's id fixed before the second download. The same person sometimes appears under two ids: 60 copies were dropped from development and 90 from the sealed set.
+
+The archive does not say which runs were races, so a target is a run that looks like one, judged without heart rate: 5 km, 10 km, half marathon or marathon, no stops, the fastest for its length within 28 days either side and at least 3% faster than the runner's usual. That gives 1,452 targets from 435 development runners and 881 from 279 sealed ones. Past races are found by the same rule, using only runs before the target, and are at least 28 days old.
+
+### 8.2 The model
+
+- **Races only:** the Kestrel Curve, untouched.
+- **Any runs:** half way between two answers. The first is one curve fitted to every race and run at once. Each run says "at least this fast", with a gap to flat out that is read from its heart rate if there is any, and from how hard the runner usually trains if not. Fitness may drift from week to week, and a clue the others contradict loses its say. The second answer comes from one of four sets of boosted trees, chosen by whether the runner has a race and whether they have heart rate.
+- **A race and one or two runs:** a fixed ramp between the two, so that one jog cannot make the estimate jump.
+
+We first gave the trees' answer to the curve as one more clue, with a learned trust. A plain average did as well or better in nearly every row, and has nothing to learn.
+
+### 8.3 The sealed test
+
+The opponents are the best race or recent run moved with Riegel's formula, one set of trees that accepts missing inputs, and a router: a separate set of trees for each of the 24 input sets, trained only on runners who have those inputs. All see the same runs. Mean error, scored once:
+
+| What is known | Races | Best effort + Riegel | One set of trees | Router | One curve alone | **Curve Hover** | 80% range held |
+|---|---|---|---|---|---|---|---|
+| One race | 518 | 6.64% | 6.42% | 6.33% | 6.56% | **6.56%** | 77% |
+| Past races | 518 | 6.39% | 6.19% | 6.16% | 6.28% | **6.28%** | 76% |
+| One run | 881 | 19.23% | 10.26% | 9.09% | 9.66% | **9.25%** | 84% |
+| One run with heart rate | 679 | 18.98% | 9.26% | 8.02% | 8.59% | **8.28%** | 85% |
+| One race and one run | 518 | 6.23% | 6.11% | 5.89% | 5.91% | **6.10%** | 79% |
+| Three runs | 881 | 10.08% | 7.01% | 6.91% | 6.99% | **6.79%** | 81% |
+| Three runs with heart rate | 755 | 10.04% | 6.85% | 6.61% | 6.59% | **6.41%** | 84% |
+| One race and three runs | 518 | 5.79% | 5.29% | 5.29% | 5.28% | **5.22%** | 82% |
+| All runs | 881 | 6.87% | 5.01% | 5.07% | 5.11% | **4.92%** | 84% |
+| Past races and all runs | 518 | 6.81% | 4.53% | 4.74% | 4.63% | **4.53%** | 80% |
+| The same with heart rate | 495 | 6.73% | 4.48% | 4.60% | 4.62% | **4.45%** | 81% |
+
+Rows cover different runners, so differences between rows are measured on the same runners below.
+
+**Does routing win?** No, and neither does the front door. Against the router its lead is clear of zero in 2 of the 24 rows, about what chance gives, and it is never clearly behind. Against one set of trees it is better with few runs (1.01 points with one run, 0.63 to 1.44) and level with a full log. The curve alone, without any routed part, is 0.1 to 0.4 points worse than the average in the rows without a race. So specialising by input helps a little, and averaging it with one shared curve is as good as a full router with 24 parts.
+
+**What do runs add?** Adding the whole log to past races takes off 1.75 points (1.25 to 2.29). Three runs take off 1.34 (0.89 to 1.85), and one takes off 0.46 (0.34 to 0.58). Much of the first number is owed to the way targets are picked. A target is by definition faster than everything the runner did in the four weeks before, and only a model that sees those weeks can use that. Capping the race-only answer at the best recent run, one line of arithmetic, takes off 0.75. We therefore also scored the same frozen models on 1,205 runs picked by looking only at runs from that day on. There the log takes off 0.71 (0.25 to 1.17). The gain is real, and its size is somewhere between those two.
+
+**What does heart rate add?** With no race, 0.74 points on one run (0.41 to 1.06) and 0.32 on three (0.07 to 0.57). It holds on the stricter targets too (0.66 and 0.42). With a race and three runs it adds 0.04 (−0.03 to 0.12), and with a full log every model that could use it gains 0.12 or less, or loses. Heart rate tells an easy run from a hard one. Once a race or a long log has settled that, it has little left to say, at least as a watch's averages per run. In the curve it did harm on long logs, so the front door only lets it in with five runs or fewer and no race.
+
+Cadence, climbing and weekly load made neither the trees nor the front door better.
+
+### 8.4 What the review changed
+
+Three language models went through the code looking for leaks, unfair comparisons and bugs before the sealed set was opened, and a fourth checked their findings. They found that our opponents forgot any race older than 90 days as soon as there was one recent run, which had made most of our lead with one race and a few runs. They found the duplicate athletes, a solver that stopped too early for some runners, and a front door that let one GPS glitch take minutes off a 5K. All of it was fixed first, and a lead that had looked like a result became a tie.
+
+## 9. Limits
+
+- **Curve Hover:** nearly all the runners are men (14 women among the 475 sealed runners), and some birth years are missing or wrong. Races are inferred from pace. On the 21 sealed marathons the log did not help. Nothing under 5 km, on a track or cross country was tested with runs. On the stricter targets the 80% range held only 65% to 81%. A bike ride saved as a run can fool the trees, and with them half of the answer. Runs in the last four weeks that were really races are read as ordinary runs. The sealed set is now spent.
 
 - The race curve was fitted on college runners and tested on them and on one survey of recreational runners, whose times are their own reports and have no dates. It has not been tested on high-school runners. A single 5K of 50 to 60 minutes is read within about 1% of what was run, but nobody that slow was in the training data, so what it says about their other distances is untested. Two faults are left in: a lone 800 m slower than about 6:08 can make the estimate jump, and a lone race of 8 km or more by a runner slower than about 33 minutes for 5 km gives an 800 m estimate that can dip by up to 0.9% as the race gets slower.
 - The race curve is poor at the marathon: 7.46% off for recreational runners, and 6.2% too fast. The app never asks it for one.
@@ -308,14 +362,15 @@ Both models are plain JSON files that run inside Kestrel's server in JavaScript,
 - The word rule in 5.5 was tested on 260 sealed messages by language models. Real people will find ways round it that they did not.
 - The promise is about all answers together: at most 5% wrong. It is not a promise about each kind of card.
 
-## 9. What is new, and what is not
+## 10. What is new, and what is not
 
 The parts are known: power-duration curves [1, 2, 12, 13, 14], hierarchical critical-speed models [15], products of experts for missing inputs [16], fitness from training load [17], phrase models with hashed characters [18], monotonic classifiers [22, 23, 24], calibrated abstention [10, 19] and speculative decoding [11, 20]. We have not found these combinations before:
 
 - a speed-duration curve fitted from races, and a second one from training runs and weekly load, where small networks only adjust the terms of the fit, go quiet for unusual runners and are trained through it, tested stage by stage;
-- a chat router whose picker is vetoed by a network that can only eliminate. The veto cost 8 to 11 points of coverage.
+- a chat router whose picker is vetoed by a network that can only eliminate. The veto cost 8 to 11 points of coverage;
+- an open running model that reads races, runs and heart rate, tested with each input taken away, on runners it had not seen, against a separate model for every set of inputs. Curve fits from training data [29, 30], heart-rate models with a runner's own offsets [31, 32] and models per missing-data pattern [25, 26] all exist. It is the test that we have not found, not the parts.
 
-## 10. Reproduce it
+## 11. Reproduce it
 
 ```
 python3 research/curve/data_nrcd.py <data>            # then again with --train
@@ -331,9 +386,15 @@ python3 research/windhover/veto.py <data> pair         # section 5.3
 python3 research/windhover/final.py <data>             # section 5.4
 node research/windhover/gate.mjs <data>                # section 5.5
 python3 research/specdec/spec.py <prompts> <models> <out> --k 3,5,8
+# section 8, with the summaries of the GoldenCheetah archive in <data>/gc
+python3 research/curve/data_gc.py <data> && python3 research/curve/build_gc.py <data> dev && python3 research/curve/build_gc.py <data> test
+python3 research/curve/v6_gc.py <data> && python3 research/curve/reader.py <data> && python3 research/curve/trees_gc.py <data>
+python3 research/curve/sense.py <data> --tag final && python3 research/curve/score_gc.py <data> cv final
+python3 research/curve/fit_gc.py <data> && python3 research/curve/score_gc.py <data> test
+python3 research/curve/check_hover.py <data> && python3 research/curve/export_hover.py <data> && node scripts/check-hover.mjs
 ```
 
-Everything here ran on one laptop (Apple M2, 16 GB). The race curve takes about 25 minutes a seed with three seeds side by side, the marathon model about 5 and Windhover about 20.
+Everything here ran on one laptop (Apple M2, 16 GB). The race curve takes about 25 minutes a seed with three seeds side by side, the marathon model about 5, Windhover about 20 and Curve Hover about 2, with 7 more for its cross-validation.
 
 ## References
 
@@ -361,3 +422,11 @@ Everything here ran on one laptop (Apple M2, 16 GB). The race curve takes about 
 22. Chistyakov et al. (2018). Monotonic models for real-time dynamic malware detection. [arXiv 1804.03643](https://arxiv.org/abs/1804.03643)
 23. Íncer Romeo et al. (2018). Adversarially robust malware detection using monotonic classification. [doi](https://doi.org/10.1145/3180445.3180449)
 24. Fleshman et al. (2018). Non-negative networks against adversarial attacks. [arXiv 1806.06108](https://arxiv.org/abs/1806.06108)
+25. Mercaldo, Blume (2020). Missing data and prediction: the pattern submodel. *Biostatistics*. [doi](https://doi.org/10.1093/biostatistics/kxy040)
+26. Stempfle, Panahi, Johansson (2023). Sharing pattern submodels for prediction with missing values. [arXiv 2206.11161](https://arxiv.org/abs/2206.11161)
+27. Zheng et al. (2026). MuteBench: modality unavailability tolerance evaluation for incomplete multimodal fusion. [arXiv 2605.15235](https://arxiv.org/abs/2605.15235)
+28. GoldenCheetah OpenData Project. [OSF 6hfpz](https://osf.io/6hfpz/), CC0
+29. Smyth, Muniz-Pumares (2020). Calculation of critical speed from raw training data in recreational marathon runners. *Med Sci Sports Exerc*. [doi](https://doi.org/10.1249/MSS.0000000000002412)
+30. Asteroth, Ludwig, Bach (2020). Probabilistic performance profiling. [doi](https://doi.org/10.1007/978-3-030-35048-2_15)
+31. Nazaret et al. (2023). Modeling personalized heart rate response to exercise and environmental factors with wearables data. *npj Digit Med*. [doi](https://doi.org/10.1038/s41746-023-00926-4)
+32. Altini, Amft (2018). Estimating running performance combining non-invasive physiological measurements and training patterns in free-living. *EMBC*. [doi](https://doi.org/10.1109/EMBC.2018.8512924)

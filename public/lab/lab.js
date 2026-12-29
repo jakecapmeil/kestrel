@@ -491,10 +491,10 @@ async function viewModel(id, tab = 'card') {
 function hoverView(o) {
   const u = o.used, n = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`;
   if (!u.runs) return html`<p class="k-small">From ${n(u.races, 'race')}, read by the Kestrel Curve.</p>`;
-  const rows = [['curve', 'The Kestrel Curve on your races alone'], ['races', 'Your races, in one curve with your runs'], ['runs', 'Your runs'], ['trees', 'Decision trees reading the same log'], ['average', 'The average runner']].filter(([k]) => o.trusted[k] > 0.004);
+  const rows = [['curve', 'Races, on their own'], ['races', 'Your races'], ['runs', 'Your runs'], ['trees', 'Decision trees'], ['average', 'Average runner']].filter(([k]) => o.trusted[k] >= 0.005);
   return html`<p class="k-small">From ${n(u.races, 'race')} and ${n(u.runs, 'run')}, ${u.runs_with_heart_rate ? `${u.runs_with_heart_rate} with heart rate (read by ${u.heart_rate_read_by})` : 'none with heart rate'}. How much each counted:</p>
-    <dl class="lab-kv">${rows.map(([k, label]) => html`<dt>${label}</dt><dd>${Math.round(o.trusted[k] * 100)}%</dd>`)}</dl>
-    <p class="k-small">Tested on adults' races from 5K to the marathon. Shorter races and younger runners are untested once runs are used.</p>`;
+    <dl class="lab-kv">${rows.map(([k, label]) => html`<dt>${label}</dt><dd class="nowrap">${Math.round(o.trusted[k] * 100)}%</dd>`)}</dl>
+    <p class="k-small">The trees read the same races and runs a second way, and the answer is half way between the two. Tested on 5K to half marathon races of runners who were nearly all men. Shorter races and teenagers are untested once runs are used.</p>`;
 }
 
 // One runner's speed curve: pace against distance with its 80% range, and the four numbers behind it.
