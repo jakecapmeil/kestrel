@@ -12,7 +12,7 @@ from scipy.stats import beta, binom
 from data import CARDS, noise
 from model import load, norm, right, run
 import random, torch
-D = sys.argv[1]; torch.set_num_threads(3); PLANS, CONF = ((.01, .03), (.02, .05)), .05; TAGS = ('w10_s0', 'w10_s1')     # the first is the one that ships, picked on the open sets
+D = sys.argv[1]; torch.set_num_threads(3); PLANS, CONF = ((.01, .03), (.02, .05)), .05; TAGS = ('w10_b0', 'w10_b1')     # picked on the open sets
 S = {n: json.load(open(f'{D}/intent/blind/{n}.json')) for n in ('cal2', 'rehearsal', 'cal4', 'testA', 'testB', 'testC')}; txt = lambda R: [x['text'] for x in R]
 good = lambda R, r: np.array([x['answer'] == 1 and right(a, b, x['card'], x['slot']) for x, a, b in zip(R, r['card'], r['slot'])])
 upper = lambda k, n: float(beta.ppf(1 - CONF, k + 1, n - k)) if n > k else 1.

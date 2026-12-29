@@ -65,15 +65,15 @@ First, does the shape matter? With no network, on development set A (6,629 races
 
 | Curve | Error |
 |---|---|
-| Critical speed, 2 numbers | 4.47% |
+| Critical speed, 2 numbers | 4.52% |
 | Power law, 2 numbers | 4.39% |
-| Log curve with a bend at 6 min, 3 numbers | 4.34% |
-| Critical speed and top speed, 3 numbers | 4.33% |
-| The same with an endurance fade, 4 numbers | 4.33% |
+| Log curve with a bend at 6 min, 3 numbers | 4.32% |
+| Critical speed and top speed, 3 numbers | 4.35% |
+| The same with an endurance fade, 4 numbers | 4.34% |
 
-The fade earns nothing here, because college runners rarely race past 35 minutes. We keep it for the marathon, below. The family matters less than one would think: all but the first two are within 0.02 points.
+The fade earns nothing here, because college runners rarely race past 35 minutes. We keep it for the marathon, below. The family matters less than one would think: all but the first two are within 0.03 points.
 
-These runs came before the overlap above was found, and differ by at most a few hundredths of a point when it is removed. Then the network, with the overlap gone, over three seeds: 4.20%, 4.22% and 4.19%. The best on set A was scored on set B and then once on the frozen test set:
+Then the network, over three seeds: 4.20%, 4.22% and 4.19%. The best on set A was scored on set B and then once on the frozen test set:
 
 | Model | Set A | Set B | Frozen test |
 |---|---|---|---|
@@ -116,6 +116,8 @@ The marathon is predicted from training alone:
 - **Best efforts.** The three best training runs at each of eight lengths count as results, with a much larger possible slowdown than a race.
 - **Set encoder.** As above, over those runs.
 - **Weekly load.** A small recurrent network reads 26 weeks of distance, days, time, longest run and speed, and adds a term with its own precision and shift. The precision is multiplied by the share of the 26 weeks that have any running in them, so with no log the term is exactly zero.
+
+Both networks are gated here too, more loosely, at gate(u) = exp(−½·(max(0, u − 2))²). Five settings of the gate were tried on the validation runners and came within 0.05 points of each other, so we took the one with the best likelihood.
 
 {{m_table}}
 
@@ -163,7 +165,7 @@ A wrong answer is a card shown for a message that needed the coach, or a card th
 
 The guarantee needs the model to have learned that a word matters. For pain, illness, food, weight and distress we do not leave that to learning: a short list of words sends the message to the coach whatever the score, in the tests below and in the app.
 
-A second list holds phrases that ask for an opinion, a change or something no card has: "should I", "is it worth", "heart rate", "sign me up", "next week". In the open and training messages they appear in 453 hand-offs and in 3 lookups. A phrase model has to learn such a phrase again beside every noun. A rule needs one line.
+A second list holds phrases that ask for an opinion, a change or something no card has: "should I", "is it worth", "heart rate", "sign me up", "next week". In the open and training messages they send on 618 messages that need the coach and lose 6 real lookups. A phrase model has to learn such a phrase again beside every noun. A rule needs one line.
 
 ### 5.5 Results
 
