@@ -179,7 +179,7 @@
       const note = ($id('recNote')?.value || '').trim();
       const laps = sm.splits.length > 1 ? sm.splits.map(x=>({ m:x.m, s:x.s })) : undefined;
       const out = await apiPost('/api/log/run', { personId:activePersonId, date, distance_mi:Math.round(mi * 100) / 100, moving_sec:Math.round(sm.sec),
-        start_local:`${pad(sm.date.getHours())}:${pad(sm.date.getMinutes())}`, name:'Recorded with Kestrel GPS', laps });
+        start_local:`${pad(sm.date.getHours())}:${pad(sm.date.getMinutes())}`, name:'Recorded with Kestrel GPS', laps, track:trackOut() });
       if(!out || out.error) throw new Error(out?.error || 'Couldn’t save. Check your connection.');
       // How it felt goes in the day's notes.
       const extra = [effort >= 1 && effort <= 10 ? `Effort ${Math.round(effort)}/10.` : '', note].filter(Boolean).join(' ');
@@ -197,6 +197,13 @@
     }catch(e){ alert(e.message); btn.disabled = false; btn.classList.remove('busy'); }
   }
   const todayKeyOf = (d)=> `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  // The route to keep with the run: up to 1500 points of [lat, lon, altitude, moving seconds].
+  function trackOut(){
+    const step = Math.max(1, Math.ceil(R.pts.length / 1500));
+    return R.pts.filter((_, i)=> i % step === 0 || i === R.pts.length - 1)
+      .map((p)=> [+p.lat.toFixed(5), +p.lon.toFixed(5), p.alt == null ? null : Math.round(p.alt * 10) / 10, Math.round(p.el || 0)]);
+  }
 
   function gpx(){
     const pts = R.pts;

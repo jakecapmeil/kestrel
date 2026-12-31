@@ -1,6 +1,7 @@
 // GPS routes. A run's route is fetched from intervals.icu the first time someone opens it, downsampled to a few
 // hundred points and cached in run_tracks, so syncing stays light. Only the runner can read their own routes:
 // they are never part of a team view (a route shows where someone lives, and many athletes are minors).
+// A run recorded with Kestrel sends its own route when it is saved (saveRecordedTrack).
 // Runs that came through the Claude connectors carry no GPS, so they have no route.
 import { credentials, IntervalsError } from './intervals.js';
 
@@ -97,7 +98,24 @@ export async function getTrack(env, personId, stravaId) {
   return { pts, stats: trackStats(pts) };
 }
 
+// The route of a run recorded with Kestrel's own GPS: points are [lat, lon, altitude_m, moving seconds].
+// Returns whether there was a route worth keeping.
+export async function saveRecordedTrack(db, personId, id, points) {
+  if (!Array.isArray(points)) return false;
+  const p = points.slice(0, 5000).filter(Array.isArray);
+  const built = buildTrack([
+    { type: 'latlng', data: p.map((x) => [x[0], x[1]]) },
+    { type: 'altitude', data: p.map((x) => x[2]) },
+    { type: 'time', data: p.map((x) => x[3]) },
+  ]);
+  if (!built) return false;
+  await db.prepare('INSERT OR REPLACE INTO run_tracks (person_id, strava_id, points, created_at) VALUES (?, ?, ?, ?)')
+    .bind(personId, id, JSON.stringify(built), Date.now()).run();
+  return true;
+}
+
 async function fetchTrack(env, personId, stravaId) {
+  if (stravaId.startsWith('hand:')) return { error: 'no_gps', note: 'This run was added by hand, or recorded before Kestrel kept routes.' };
   if (!stravaId.startsWith('intervals:')) return { error: 'no_gps', note: 'This run came through a connector, which does not send GPS. Runs synced from a watch through intervals.icu have a route.' };
   let creds;
   try { creds = await credentials(env, personId); } catch (e) { return { error: 'no_gps', note: e instanceof IntervalsError ? e.message : 'Connect your watch to see routes.' }; }
