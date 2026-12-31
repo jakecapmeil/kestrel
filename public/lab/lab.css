@@ -183,3 +183,7 @@ a.lab-feature:hover{transform:translateY(-3px);box-shadow:var(--shadow-2);}
 .lab-curve .band{fill:var(--accent-subtle);}
 .lab-curve .line{fill:none;stroke:var(--accent);stroke-width:2;}
 .lab-curve circle{fill:var(--accent);}
+.lab-one{font-variant-numeric:tabular-nums;}
+.lab-one tr[aria-current]{background:var(--accent-subtle);font-weight:600;}
+.lab-one :is(th,td):nth-child(n+2){text-align:right;}
+.lab-one + details{margin-top:var(--s-4);}

@@ -8,6 +8,7 @@
 //   speed-curve     race      Kestrel Curve format: one speed-duration curve per runner (src/curve.js), fitted to all their results.
 //   curve-hover     race      Curve Hover format (src/hover.js): the Kestrel Curve when there are only races, one fit of races and runs when there is a log.
 //   load-curve      marathon  the same kind of curve from training days plus 26 weeks of load.
+//   unified-curve   race      Kestrel One, an experimental Lab fit from races and/or runs through marathon distance.
 //   router          route     Windhover format (src/train/windhover.js): which questions a card can answer.
 //   riegel          race | short   t2 = t1 * (d2/d1)^exponent from the nearest PR, with a log-SD for the range.
 //
@@ -23,16 +24,18 @@ import TANDA from '../models/tanda-2011.json' with { type: 'json' };
 import VC_FLAT from '../models/vc-flat-factor.json' with { type: 'json' };
 import CURVE from '../models/kestrel-curve.json' with { type: 'json' };
 import CURVE_MARATHON from '../models/kestrel-curve-marathon.json' with { type: 'json' };
+import ONE from '../models/kestrel-one.json' with { type: 'json' };
 import HOVER from '../models/curve-hover.json' with { type: 'json' };
 import WINDHOVER from '../models/windhover.json' with { type: 'json' };
 import { fitCurve, loadCurve, describe, speedScore, curveProblem } from './curve.js';
 import { hover, hoverProblem } from './hover.js';
+import { fitOne, oneProblem } from './one.js';
 import { routerProblem } from './train/windhover.js';
 
 // The platform's name, in one place. Server text uses it directly; /api/config hands it to the browser.
 export const PLATFORM_NAME = 'Kestrel Lab';
 
-export const BUILTIN = [LITE, SHORT, MARATHON, CURVE, HOVER, CURVE_MARATHON, RIEGEL, VDOT, TANDA, VC_FLAT, WINDHOVER].map((m) => ({ ...m, id: `kestrel/${m.slug}`, builtin: true }));
+export const BUILTIN = [CURVE, CURVE_MARATHON, ONE, HOVER, LITE, SHORT, MARATHON, RIEGEL, VDOT, TANDA, VC_FLAT, WINDHOVER].map((m) => ({ ...m, id: `kestrel/${m.slug}`, builtin: true }));
 
 
 // PURPOSES are the places in the app where a model does a job. A published model declares exactly one (its `task`),
@@ -73,7 +76,7 @@ export const courseSlot = (slot) => { const m = COURSE_SLOT.exec(slot); return m
 
 export const KINDS = {
   'lite-trees': ['race'], 'short-pairs': ['short'], 'marathon-trees': ['marathon'], riegel: ['race', 'short'],
-  'speed-curve': ['race'], 'curve-hover': ['race'], 'load-curve': ['marathon'],
+  'speed-curve': ['race'], 'curve-hover': ['race'], 'load-curve': ['marathon'], 'unified-curve': ['race'],
   vdot: ['race'], tanda: ['marathon'], 'course-transfer': ['course'],
   // An open-weight language model card for the coach. Not a predictor: it points at weights hosted elsewhere and can
   // never be picked for a prediction purpose (`coach` is not in TASKS).
@@ -474,6 +477,10 @@ export function predictEvent(model, prs, ev, sex) {
   if (model.kind === 'riegel') return riegelPredict(w, others, ev);
   if (model.kind === 'vdot') return vdotPredict(w, others.filter((p) => !p.steeple), ev);
   if (model.kind === 'speed-curve') return curvePredict(w, others.filter((p) => !p.steeple), ev, sex);
+  if (model.kind === 'unified-curve') {
+    if (ev.steeple || ev.m < 800) return null;
+    return bothSexes((male) => fitOne(w, { races: others, male })?.predict(ev.m, ev.surf), sex);
+  }
   if (model.kind === 'curve-hover') return hoverPredict(model, { races: others.filter((p) => !p.steeple) }, ev, sex); // results alone: the Kestrel Curve's own answer
   if (model.kind === 'lite-trees') {
     const results = others.filter((p) => !p.steeple);
@@ -587,6 +594,7 @@ export function validateModel(m) {
   }
   if (m.kind === 'speed-curve' || m.kind === 'load-curve') { const e = curveProblem(m.kind, w); if (e) throw new ModelError(e); }
   if (m.kind === 'curve-hover') { const e = hoverProblem(w); if (e) throw new ModelError(e); }
+  if (m.kind === 'unified-curve') { const e = oneProblem(w); if (e) throw new ModelError(e); }
   if (m.kind === 'router') { const e = routerProblem(w); if (e) throw new ModelError(e); }
   if (m.kind === 'lite-trees') checkTrees(w, LITE_FEATS);
   if (m.kind === 'marathon-trees') checkTrees(w, MARATHON_FEATS);
@@ -649,8 +657,8 @@ function shortSourceIn(events, m, sec) {
   return null;
 }
 
-// The training engine hands the race model races only, and with races only Curve Hover is the Kestrel Curve.
-const onRaces = (m) => (m?.kind === 'curve-hover' ? BY_ID.get('kestrel/kestrel-curve') : m);
+// Fitness only supports production predictors. A stale experimental pick gets the race default.
+const onRaces = (m) => (m?.kind === 'curve-hover' || m?.kind === 'unified-curve' ? BY_ID.get(DEFAULTS.race) : m);
 
 export function modelSet(picked = {}, sex = '') {
   const race = onRaces(picked.race || BY_ID.get(DEFAULTS.race));
@@ -759,10 +767,11 @@ export function modelSet(picked = {}, sex = '') {
 
 // One model by id for a purpose, for this viewer (private models count only for their owner), or null.
 async function resolveModel(db, personId, id, task) {
-  if (BY_ID.has(id)) return BY_ID.get(id).task === task ? BY_ID.get(id) : null;
+  const eligible = (m) => m.task === task && m.kind !== 'unified-curve' ? m : null;
+  if (BY_ID.has(id)) return eligible(BY_ID.get(id));
   const row = await db.prepare("SELECT body, task FROM models WHERE id = ? AND (visibility = 'public' OR owner_id = ?)").bind(id, personId).first();
   if (!row || row.task !== task) return null;
-  try { return { ...JSON.parse(row.body), id }; } catch { return null; }
+  try { return eligible({ ...JSON.parse(row.body), id }); } catch { return null; }
 }
 
 // The models an athlete picked (people.settings.models and .event_models), resolved to model files. A model that was

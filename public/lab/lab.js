@@ -18,6 +18,7 @@ const KIND_LABEL = {
   'speed-curve': 'Speed curve (one curve per runner)',
   'curve-hover': 'Speed curve from races, runs and heart rate',
   'load-curve': 'Speed curve from training load',
+  'unified-curve': 'Experimental · One curve from races and training',
   router: 'Picker and veto network (Windhover format)',
   riegel: 'Riegel formula',
   vdot: 'Daniels VDOT (oxygen-cost curves)',
@@ -103,6 +104,17 @@ function md(text) {
 }
 
 function builtinReadme(m) {
+  if (m.kind === 'unified-curve') return [
+    m.description,
+    '**How it works**',
+    'Past results set the starting curve. Recent training can adjust two things, sustained speed and how quickly pace fades in longer races. Every forecast uses the same fit. If you have only training, the model starts from Curve Marathon.',
+    '**What we tested**',
+    'On 2,796 recreational race results the average error was 5.31%, compared with 5.79% for Kestrel Curve. These survey results have no dates. On 2,594 collegiate races, the models were about even at 4.12% and 4.11%.',
+    '**Limits**',
+    'These tests have been used before. Mixed race and training data are especially limited for track events, teenagers and women. Trying the model here leaves your account predictions unchanged.',
+    m.trained_on,
+    `[Download and usage guide](${SOURCE}/research/one/USAGE.md) · [Model card](${SOURCE}/models/README.md) · ${m.license}`,
+  ].join('\n\n');
   return `${m.description}\n\n**Trained on:** ${m.trained_on}\n\n**Licence:** ${m.license}\n\nThe full model card (accuracy, limits, licence notes) is in [models/README.md](${SOURCE}/models/README.md). Training scripts and experiments: ${/^(speed-curve|curve-hover|load-curve|router)$/.test(m.kind) ? `[research/](${SOURCE.replace('/blob/', '/tree/')}/research)` : '[KestrelPredict research](https://github.com/jakecapmeil/hawks/tree/main/research/hawkspredict)'}.`;
 }
 
@@ -164,6 +176,7 @@ async function viewLab() {
       <h2>Model kinds</h2>
       <dl class="lab-kv">
         <dt>Speed-curve</dt><dd>One curve of speed against time for each runner, fitted to all their results. A longer race never comes out at a faster pace.</dd>
+        <dt>Unified-curve</dt><dd><a href="#/m/kestrel%2Fkestrel-one/try">Try Kestrel One</a>, an experimental model that fits one curve from your results and training, from 800 m through the marathon.</dd>
         <dt>Curve-hover</dt><dd>One front door for whatever you have. Races only: the Kestrel Curve. Runs too: one curve fitted to both, which says how much each was trusted.</dd>
         <dt>Load-curve</dt><dd>The same kind of curve for the marathon, from training days and 26 weeks of load.</dd>
         <dt>Router</dt><dd>Sorts chat questions: a card with your numbers, or the coach. One part picks the card, the other can only rule cards out.</dd>
@@ -307,6 +320,8 @@ async function viewModel(id, tab = 'card') {
   const isCourse = m.task === 'course';
   const isRoute = m.task === 'route';
   const isHover = m.kind === 'curve-hover';
+  const isOne = m.kind === 'unified-curve';
+  const historyEvents = isOne ? L.cfg.oneEvents : L.cfg.labEvents;
   const curl = isRoute
     ? `curl -X POST ${location.origin}/api/v1/predict \\\n  -H "Authorization: Bearer kst_YOUR_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","text":"whats my 5k pr"}'`
     : isCourse
@@ -314,7 +329,7 @@ async function viewModel(id, tab = 'card') {
     : m.task === 'marathon'
     ? `curl -X POST ${location.origin}/api/v1/predict \\\n  -H "Authorization: Bearer kst_YOUR_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","training":[{"date":"2026-10-01","miles":8,"minutes":64}]}'`
     : `curl -X POST ${location.origin}/api/v1/predict \\\n  -H "Authorization: Bearer kst_YOUR_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","event":"5000","prs":[{"event":"1600","time":"5:05.3"}]}'`;
-  const events = (L.cfg.labEvents || []).filter((e) => (m.task === 'short' ? e.task === 'short' : m.task === 'race' ? e.task === 'race' : false));
+  const events = (historyEvents || []).filter((e) => isOne ? e.m >= 800 : e.task === m.task);
   const chips = html`${m.task ? html`<span class="lab-chip">${TASK_LABEL[m.task] || m.task}</span>` : ''}${m.kind ? html`<span class="lab-chip">${KIND_LABEL[m.kind] || m.kind}</span>` : ''}${m.license ? html`<span class="lab-chip">${m.license}</span>` : ''}${m.builtin ? html`<span class="lab-chip builtin">Kestrel</span>` : ''}${m.visibility === 'private' ? html`<span class="lab-chip private">Private</span>` : ''}${m.base_model ? html`<span class="lab-chip red">fine-tuned from ${m.base_model}</span>` : ''}`;
   let body = html``;
   if (tab === 'card') {
@@ -347,18 +362,21 @@ async function viewModel(id, tab = 'card') {
           </form><div id="tryOut"></div></section>`
       : m.task === 'marathon'
       ? html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">${m.kind === 'load-curve' ? 'This model reads up to 26 weeks of training and needs 15 running days in the last 16 weeks.' : 'This model reads your recent training.'} Use this model in your account to see it on your own log, or call it through the API with your training days.</p></section>`
-      : html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">${isHover ? 'Give it what you have. With results only it is the Kestrel Curve. With your Kestrel log it reads your runs too, and says how much each kind of clue counted.' : 'Enter one or more results; the model predicts the event you pick, with its 80% range.'}</p>
+      : html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">${isOne ? 'Enter earlier results or use your own log. Every estimate comes from one curve. Dates help the model weigh recent races. Leave out today’s results.' : isHover ? 'Give it what you have. With results only it is the Kestrel Curve. With your Kestrel log it reads your runs too, and says how much each kind of clue counted.' : 'Enter one or more results; the model predicts the event you pick, with its 80% range.'}</p>
           <form id="tryForm">
-            ${isHover ? html`<label class="k-check"><input type="checkbox" id="tryLog"> Use my Kestrel log (races, runs and heart rate) instead of the results below</label>` : ''}
-            <div id="tryPrs">${prRow(0)}</div>
-            <button type="button" class="k-link" id="tryAdd">+ another result</button>
+            ${isHover || isOne ? html`<label class="k-check"><input type="checkbox" id="tryLog"> Use my Kestrel log ${isOne ? '(dated results and training runs)' : '(races, runs and heart rate)'} instead of the results below</label>` : ''}
+            <div id="tryHistory">
+              <div id="tryPrs">${prRow(0, historyEvents)}</div>
+              <button type="button" class="k-link" id="tryAdd">+ another result</button>
+              ${isOne ? html`<button type="button" class="k-link" id="tryExample">Try a 20:00 road 5K</button>` : ''}
+            </div>
             <label class="k-label" for="tryEvent">Predict</label>
-            <select class="k-input" id="tryEvent" name="event">${events.map((e) => html`<option value="${e.key}">${e.label}</option>`)}</select>
+            <select class="k-input" id="tryEvent" name="event">${events.map((e) => html`<option value="${e.key}" ${isOne && e.key === 'road10k' ? raw('selected') : ''}>${e.label}</option>`)}</select>
             <label class="k-label" for="trySex">Sex (optional)</label>
             <select class="k-input" id="trySex" name="sex"><option value="">Not given</option><option value="f">Female</option><option value="m">Male</option></select>
-            <div class="k-row"><button class="k-btn primary">Predict</button><a class="k-btn" href="#/workbench?m=${encodeURIComponent(m.id)}">Test on my PRs</a></div>
+            <div class="k-row"><button class="k-btn primary">${isOne ? 'Predict all distances' : 'Predict'}</button><a class="k-btn" href="#/workbench?m=${encodeURIComponent(m.id)}">Test on my PRs</a></div>
           </form>
-          <div id="tryOut"></div></section>`;
+          <div id="tryOut" aria-live="polite"></div></section>`;
   } else if (tab === 'api') {
     body = html`<section class="lab-panel"><h2>From your code</h2><p class="k-small">Make an API key in <a href="#/docs">Docs &amp; API</a>, then:</p><pre class="lab-code">${curl}</pre>
         <p class="k-small">Or download the weights and run them yourself: the evaluator is <a href="${SOURCE}/src/models.js" target="_blank" rel="noopener">src/models.js</a>, no dependencies.</p></section>`;
@@ -371,7 +389,7 @@ async function viewModel(id, tab = 'card') {
     <h1>${m.name} <span class="k-small">${m.version}</span></h1>
     <div class="lab-model-meta">${chips}</div>
     <div class="lab-model-actions">
-      ${isRoute || isHover ? '' : html`<button class="k-btn primary" type="button" id="useModelBtn">Use in my account</button>`}
+      ${isOne && tab !== 'try' ? html`<a class="k-btn primary" href="#/m/${encodeURIComponent(m.id)}/try">Try the model</a>` : isOne || isRoute || isHover ? '' : html`<button class="k-btn primary" type="button" id="useModelBtn">Use in my account</button>`}
       <button class="k-btn" type="button" id="forkBtn">Fork</button>
       <button class="k-btn" type="button" id="pushBtn">Push to GitHub / Hugging Face</button>
       <a class="k-btn ghost" href="/api/lab/models/${encodeURIComponent(m.id)}?download=1">Download</a>
@@ -470,7 +488,26 @@ async function viewModel(id, tab = 'card') {
   }
   if ($('tryForm')) {
     let n = 1;
-    $('tryAdd').onclick = () => { if (n < 5) $('tryPrs').insertAdjacentHTML('beforeend', prRow(n++).s); };
+    $('tryAdd').onclick = () => {
+      if (n < 5) $('tryPrs').insertAdjacentHTML('beforeend', prRow(n++, historyEvents).s);
+      $('tryAdd').hidden = n >= 5;
+    };
+    if ($('tryLog')) $('tryLog').onchange = () => {
+      $('tryHistory').hidden = $('tryLog').checked;
+      $('tryHistory').querySelectorAll('input, select').forEach((field) => { field.disabled = $('tryLog').checked; });
+      $('tryOut').replaceChildren();
+    };
+    if (isOne) {
+      $('tryPrs').oninput = () => {
+        $('tryExample').hidden = [...$('tryPrs').querySelectorAll('input')].some((field) => field.value);
+      };
+      $('tryExample').onclick = () => {
+        $('tp0').value = 'road5k';
+        $('tt0').value = '20:00';
+        $('tryExample').hidden = true;
+        $('tryForm').requestSubmit();
+      };
+    }
     $('tryForm').onsubmit = (e) => {
       e.preventDefault();
       const prs = [...$('tryPrs').querySelectorAll('.lab-prs')].map((row) => ({ event: row.querySelector('select').value, time: row.querySelector('input').value.trim(), date: row.querySelector('input[type=date]')?.value || undefined })).filter((p) => p.time);
@@ -478,7 +515,11 @@ async function viewModel(id, tab = 'card') {
         const mine = $('tryLog')?.checked;
         if (mine && !(await signedIn())) throw new Error('Sign in to Kestrel to use your own log.');
         const out = await api('/api/lab/try', { method: 'POST', body: JSON.stringify({ model: m.id, event: $('tryEvent').value, sex: $('trySex').value, ...(mine ? { my_log: true } : { prs }) }) });
-        const ev = (L.cfg.labEvents || []).find((x) => x.key === out.event);
+        const ev = events.find((x) => x.key === out.event);
+        if (isOne && out.prediction) {
+          $('tryOut').innerHTML = oneView(out, ev).s;
+          return;
+        }
         $('tryOut').innerHTML = out.prediction
           ? html`<div class="lab-result">${fmtTime(out.prediction.sec)}</div><p class="k-small">${ev?.label || out.event}, 80% range ${fmtTime(out.prediction.lo)} to ${fmtTime(out.prediction.hi)}</p>${out.curve ? curveView(out.curve) : m.kind === 'speed-curve' ? html`<p class="k-small">Pick a sex to see the whole curve.</p>` : ''}${out.used ? hoverView(out) : ''}`.s
           : html`<p class="k-small">${out.note}</p>`.s;
@@ -497,9 +538,33 @@ function hoverView(o) {
     <p class="k-small">The trees read the same races and runs a second way, and the answer is half way between the two. Tested on 5K to half marathon races of runners who were nearly all men. Shorter races and teenagers are untested once runs are used.</p>`;
 }
 
+function oneView({ prediction, curve, used, note }, event) {
+  const names = { 800: '800 m', 1000: '1,000 m', 1500: '1,500 m', 1609.344: 'Mile', 3000: '3,000 m', 5000: '5K', 10000: '10K', 21097.5: 'Half marathon', 42195: 'Marathon' };
+  const surfaces = { road: 'Road', track: 'Track', indoor: 'Indoor track', xc: 'Cross-country' };
+  const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  return html`<div class="lab-result">${fmtTime(prediction.sec)}</div>
+    <p>${event.label} · Provisional 80% range ${fmtTime(prediction.lo)} to ${fmtTime(prediction.hi)}</p>
+    <p class="k-small">Based on ${count(used.races, 'race')} and ${count(used.runs, 'run')}. ${note}</p>
+    ${curveView(curve)}
+    <p class="k-small">${surfaces[curve.surface]} equivalents. Faster pace is at the top. Shading shows the provisional range.</p>
+    <table class="lab-table lab-one"><thead><tr><th>Distance</th><th>Time</th><th>Pace/mi</th></tr></thead>
+      <tbody>${curve.line.map(([m, sec]) => html`<tr ${m === event.m ? raw('aria-current="true"') : ''}>
+        <td>${names[m] || event.label}</td><td>${fmtTime(sec)}</td><td>${fmtTime(sec * 1609.344 / m)}</td>
+      </tr>`)}</tbody>
+    </table>
+    ${Number.isFinite(curve.cs) ? html`<details><summary>How the curve fits</summary>
+      <dl class="lab-kv">
+        <dt>Critical speed</dt><dd>${curve.cs.toFixed(2)} m/s</dd>
+        <dt>Top speed</dt><dd>${curve.vmax.toFixed(2)} m/s</dd>
+        <dt>D′</dt><dd>${Math.round(curve.dprime)} m</dd>
+        <dt>Endurance fade</dt><dd>${(curve.e * Math.LN2).toFixed(2)} m/s per doubling of time past 30 minutes</dd>
+      </dl><p class="k-small">These are fitted estimates. A lab test would be needed to measure physiology.</p></details>` : ''}`;
+}
+
 // One runner's speed curve: pace against distance with its 80% range, and the four numbers behind it.
 function curveView(c) {
-  const W = 520, H = 220, L0 = 44, R = 10, T = 12, B = 28, MI = 1609.344;
+  if (c.line.length < 2) return '';
+  const W = 520, H = 220, L0 = 44, R = c.provisional ? 21 : 10, T = 12, B = 28, MI = 1609.344;
   const pts = c.line.map(([d, ...t]) => [Math.log(d), ...t.map((s) => (s / d) * MI)]);
   const lo = Math.min(...pts.map((p) => p[2])), hi = Math.max(...pts.map((p) => p[3])), x0 = pts[0][0], x1 = pts.at(-1)[0];
   const x = (v) => L0 + ((v - x0) / (x1 - x0)) * (W - L0 - R), y = (v) => T + ((v - lo) / (hi - lo)) * (H - T - B);
@@ -507,13 +572,16 @@ function curveView(c) {
   if (!(lo > 60 && hi < 7200)) return ''; // not a running pace: no chart
   const step = [30, 60, 120, 300, 600, 1200].find((x) => (hi - lo) / x <= 6) || 1800, ticks = [];
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
-  const names = { 400: '400', 800: '800', 1609.344: 'mile', 3200: '3200', 5000: '5K', 10000: '10K', 21097.5: 'half' };
+  const names = c.provisional ? { 800: '800', 1609.344: 'mile', 5000: '5K', 10000: '10K', 21097.5: 'half', 42195: '42K' }
+    : { 400: '400', 800: '800', 1609.344: 'mile', 3200: '3200', 5000: '5K', 10000: '10K', 21097.5: 'half' };
   const pm = (v, sd, digits, unit) => `${v.toFixed(digits)} ± ${sd.toFixed(digits)} ${unit}`;
-  return html`<svg class="lab-curve" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pace per mile at each distance, with the 80% range">
+  const plot = html`<svg class="lab-curve" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pace per mile at each distance, with the 80% range">
       ${ticks.map((v) => html`<line class="grid" x1="${L0}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text x="${L0 - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${fmtTime(v).replace(/\.0$/, '')}</text>`)}
       <polygon class="band" points="${[...path(2), ...path(3).reverse()].join(' ')}"/><polyline class="line" points="${path(1).join(' ')}"/>
       ${c.line.map(([d], i) => (names[d] ? html`<circle cx="${x(pts[i][0]).toFixed(1)}" cy="${y(pts[i][1]).toFixed(1)}" r="3"/><text x="${x(pts[i][0]).toFixed(1)}" y="${H - 8}" text-anchor="middle">${names[d]}</text>` : ''))}
-    </svg>
+    </svg>`;
+  if (c.provisional) return plot;
+  return html`${plot}
     <p class="k-small">Pace per mile, faster at the top. The band is the 80% range.</p>
     <dl class="lab-kv">
       <dt>Speed score</dt><dd>${c.score} of 100 (80% range ${c.score_range[0]} to ${c.score_range[1]})</dd>
@@ -556,8 +624,7 @@ function pushDialog(m) {
   d.showModal();
 }
 
-function prRow(i) {
-  const evs = (L.cfg.labEvents || []);
+function prRow(i, evs = L.cfg.labEvents || []) {
   return html`<div class="lab-prs"><div><label class="k-label" for="tp${i}">Result</label><select class="k-input" id="tp${i}">${evs.map((e) => html`<option value="${e.key}" ${e.key === '1600' ? raw('selected') : ''}>${e.label}</option>`)}</select></div>
     <div><label class="k-label" for="tt${i}">Time</label><input class="k-input" id="tt${i}" placeholder="5:05.3" inputmode="decimal"></div><div><label class="k-label" for="td${i}">Date (optional)</label><input class="k-input" id="td${i}" type="date" max="${new Date().toISOString().slice(0, 10)}"></div></div>`;
 }
@@ -649,6 +716,7 @@ A model is one JSON file:
 - \`lite-trees\`: gradient-boosted trees over KestrelPredict-Lite's 21 features (race). Use this to fine-tune Lite.
 - \`short-pairs\`: one log-log line per event pair (short).
 - \`marathon-trees\`: trees over 15 training features (marathon).
+- \`unified-curve\` (race) is experimental. Call it with earlier PRs, dated runs or both. Use \`marathon\` as the event for a marathon. The response includes all distances on one curve with provisional ranges.
 - \`speed-curve\` (race) and \`load-curve\` (marathon): one speed-duration curve per runner. Add \`"date"\` to each PR and it knows how old they are; with a \`"sex"\`, the answer includes the curve.
 - \`router\` (task \`route\`): sorts chat questions. Send \`"text"\` instead of PRs.
 - \`llm\` (task \`coach\`): a card for an open-weight language model. It points at weights on Hugging Face or Ollama and holds the tier (lite, standard, pro), parameters, memory needed, licence and eval scores. It is never used for a prediction.
@@ -803,7 +871,7 @@ async function viewWorkbench() {
   const list = await attempt(() => api('/api/lab/models'));
   if (!list) return;
   const models = list.models.filter((m) => m.task !== 'marathon');
-  const picked = new Set(want ? [want] : models.filter((m) => m.builtin).slice(0, 2).map((m) => m.id));
+  const picked = new Set(want ? [want] : [L.cfg.defaults.race, 'kestrel/kestrelpredict-lite']);
   render(html`
   <div class="k-kicker">Workbench</div>
   ${title('Test models on your results')}
@@ -811,12 +879,12 @@ async function viewWorkbench() {
     <div>
       <section class="lab-panel"><h2>Plan</h2>
         <p class="k-small">Each model predicts every PR you have from your <i>other</i> PRs, then Kestrel compares that with what you really ran. Nothing is saved or changed.</p>
-        <div class="lab-pick">${models.map((m) => html`<label class="k-check"><input type="checkbox" value="${m.id}" ${picked.has(m.id) ? raw('checked') : ''}> <span><b>${m.name}</b> <span class="k-small">${m.version} · ${TASK_LABEL[m.task]} · ${m.owner}</span></span></label>`)}</div>
+        <div class="lab-pick">${models.map((m) => html`<label class="k-check"><input type="checkbox" value="${m.id}" ${picked.has(m.id) ? raw('checked') : ''}> <span><b>${m.name}</b> <span class="k-small">${m.version} · ${TASK_LABEL[m.task]} · ${m.owner}${m.kind === 'unified-curve' ? ' · Experimental' : ''}</span></span></label>`)}</div>
         <div class="k-row"><button class="k-btn primary" type="button" id="wbRun">Run on my PRs</button></div></section>
       <div id="wbOut"></div>
     </div>
     <aside><section class="lab-panel"><h2>Act</h2>
-      <p class="k-small">When a model beats the one you use, press <b>Use this model</b> under its results. That sets it as your default for that task in Kestrel. You can switch back any time.</p>
+      <p class="k-small">For eligible models, press <b>Use this model</b> under its results. That sets it as your default for that task in Kestrel. You can switch back any time.</p>
       <p class="k-small">You need at least two PRs per task. Add them in Kestrel under You.</p></section></aside>
   </div>`);
   $('wbRun').onclick = (e) => attempt(async () => {
@@ -827,7 +895,7 @@ async function viewWorkbench() {
     $('wbOut').innerHTML = out.results.map((r) => html`<section class="lab-panel"><h2>${r.name} <span class="k-small">${r.version}</span></h2>
       ${r.rows.length ? html`<div class="lab-stats"><div><b>${(r.mae * 100).toFixed(1)}%</b><span>average error</span></div><div><b>${Math.round(r.coverage * 100)}%</b><span>inside the 80% range</span></div><div><b>${r.rows.length}</b><span>results tested</span></div></div>
         <table class="lab-table"><thead><tr><th>Event</th><th>You ran</th><th>Model said</th><th>Off by</th></tr></thead><tbody>${r.rows.map((x) => html`<tr><td>${x.label}</td><td>${fmtTime(x.actual)}</td><td>${fmtTime(x.predicted)} <span class="k-small">(${fmtTime(x.lo)}–${fmtTime(x.hi)})</span></td><td>${pct(x.err)}</td></tr>`)}</tbody></table>
-        <div class="k-row"><button class="k-btn small" type="button" data-use="${r.id}" data-task="${r.task}">Use this model</button></div>`
+        ${r.kind === 'unified-curve' ? html`<p class="k-small">Experimental. This check uses other PRs only. Your account settings stay the same.</p>` : html`<div class="k-row"><button class="k-btn small" type="button" data-use="${r.id}" data-task="${r.task}">Use this model</button></div>`}`
       : html`<p class="k-small">${r.note}</p>`}</section>`.s).join('');
     $lab.querySelectorAll('[data-use]').forEach((b) => { b.onclick = () => attempt(async () => { await api('/api/me', { method: 'PUT', body: JSON.stringify({ models: { [b.dataset.task]: b.dataset.use } }) }); toast('Set as your model in Kestrel.'); }, b); });
   }, e.currentTarget);
@@ -878,7 +946,7 @@ async function viewPurposes() {
     if (p.model === false) {
       return html`<div class="lab-purpose"><div><h3>${p.label}</h3><p class="k-small">Powered by a provider, not a weights file: the free Kestrel model, your own key (OpenAI, Anthropic, Gemini, OpenRouter, Groq) or a model on your own computer. The plan rules and safety checks are the same whatever you choose.</p></div><a class="k-btn small" href="/?ai=add">Choose a model</a></div>`;
     }
-    const options = list.models.filter((m) => m.task === key && m.kind !== 'curve-hover'); // that one answers from its own page: here it would only be the Kestrel Curve again
+    const options = list.models.filter((m) => m.task === key && !['curve-hover', 'unified-curve'].includes(m.kind));
     const cur = byId[picks[key]];
     const evs = (L.cfg.slotEvents || {})[key] || [];
     const nOver = evs.filter(([e]) => eventPicks[`${key}:${e}`]).length;

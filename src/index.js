@@ -45,6 +45,7 @@ import { feedActivities, setActivityPrivacy, friendsView, requestFriend, respond
 import { quickRoute, quickCards } from './train/quick.js';
 import { loadRouter, route as sortMessage } from './train/windhover.js';
 import { hoverLog } from './train/hoverlog.js';
+import { oneForecast } from './one.js';
 import { TrackError, prefsOf, cleanPrefs, trackMeta, xtrainView, saveXtrain, deleteXtrain, foodView, saveFood, deleteFood, recentFoods, goalsView, saveGoal, deleteGoal, goalFromProfile, setGoals, deleteGoalForCoach } from './train/tracking.js';
 import { shareOf, cleanShare, ShareError, exportDataset } from './train/dataset.js';
 import { getDays, rolesOf } from './train/log.js';
@@ -227,6 +228,7 @@ async function updateMe(db, me, b) {
       const m = await findModel(db, me.id, String(id));
       if (!m) throw new BadRequest('That model does not exist or is private.');
       if (m.task !== task) throw new BadRequest(`${m.name} is a ${m.task} model, not ${task}.`);
+      if (m.kind === 'unified-curve') throw new BadRequest('This experimental model is available for testing in Kestrel Lab only.');
       models[task] = m.id;
     }
     // Per-event picks, keyed `purpose:event` (see SLOT_EVENTS). An empty id clears the slot so it follows its purpose again.
@@ -239,6 +241,7 @@ async function updateMe(db, me, b) {
       const m = await findModel(db, me.id, String(id));
       if (!m) throw new BadRequest('That model does not exist or is private.');
       if (m.task !== purpose) throw new BadRequest(`${m.name} is a ${m.task} model, not ${purpose}.`);
+      if (m.kind === 'unified-curve') throw new BadRequest('This experimental model is available for testing in Kestrel Lab only.');
       eventModels[slot] = m.id;
     }
     settings = { ...settings, models, event_models: eventModels };
@@ -1346,8 +1349,11 @@ async function syncBudget(db, me) {
   if (use.calls > 30) throw new BadRequest('That is today\'s 30 imports and exports. Try again tomorrow.');
 }
 
-// How many days ago a result was, or null. Only the speed curve reads it.
-const ageOf = (date) => { const n = isDate(date) ? Math.round((Date.parse(todayInTz()) - Date.parse(date)) / 864e5) : -1; return n >= 0 ? n : null; };
+// How many days ago a result was, or null for missing, invalid or future dates.
+const ageOf = (date, today = todayInTz()) => { const n = isDate(date) ? Math.round((Date.parse(today) - Date.parse(date)) / 864e5) : -1; return n >= 0 ? n : null; };
+// Only One spans both race and marathon tasks. Keep other predictors' event lists unchanged.
+const ONE_EVENTS = [...EVENTS.filter((e) => !e.steeple && e.m >= 400), { key: 'marathon', label: 'Marathon', m: 42195, surf: 'road' }];
+const oneEvent = (key) => ONE_EVENTS.find((e) => e.key === key);
 
 // PRs are stored under the app's names (5K, 2000 SC); the Lab's events use metres.
 const PR_TO_EVENT = { '100': '100', '200': '200', '400': '400', '600': '600', '800': '800', '1000': '1000', '1600': '1600', '3200': '3200', '5K': '5000', '2000 SC': 'S2000', '3000 SC': 'S3000' };
@@ -1370,13 +1376,13 @@ async function workbench(db, me, ids) {
     if (model.task === 'course') { out.push({ id: model.id, name: model.name, version: model.version, task: model.task, rows: [], note: 'Course models convert a flat-course time into a course time, so the Workbench cannot score them on PRs. Pick one for a course on the Purposes page to see it in Fitness.' }); continue; }
     const rows = [];
     for (const p of have) {
-      if (p.ev.task !== model.task) continue;
+      if (p.ev.task !== model.task && !(model.kind === 'unified-curve' && p.ev.key === '1000')) continue;
       const r = predictEvent(model, have, p.ev, me.sex || '');
       if (!r) continue;
       rows.push({ event: p.key, label: p.ev.label, actual: p.sec, predicted: r.sec, lo: r.lo, hi: r.hi, err: (r.sec - p.sec) / p.sec, inside: p.sec >= r.lo && p.sec <= r.hi });
     }
     const mae = rows.length ? rows.reduce((a, r) => a + Math.abs(r.err), 0) / rows.length : null;
-    out.push({ id: model.id, name: model.name, version: model.version, task: model.task, rows, mae, coverage: rows.length ? rows.filter((r) => r.inside).length / rows.length : null,
+    out.push({ id: model.id, name: model.name, version: model.version, kind: model.kind, task: model.task, rows, mae, coverage: rows.length ? rows.filter((r) => r.inside).length / rows.length : null,
       note: rows.length ? undefined : 'Needs at least two PRs in this task to test.' });
   }
   return { results: out, prs: have.length };
@@ -1423,15 +1429,22 @@ async function apiPredict(db, viewerId, b) {
     const sex = ['f', 'm'].includes(b.sex) ? b.sex : '';
     return { model: model.id, course: model.course || null, flat_sec: flat, prediction: { sec: toCourse(model.weights, flat, sex) } };
   }
-  const ev = EVENT.get(str(b.event, 20));
+  const unified = model.kind === 'unified-curve';
+  const key = str(b.event, 20);
+  const ev = unified ? oneEvent(key) : EVENT.get(key);
+  if (unified && (!ev || ev.m < 800)) throw new BadRequest('Choose a running event from 800 m through the marathon, excluding steeplechase.');
   if (!ev) throw new BadRequest('event must be one of: ' + [...EVENT.keys()].join(', '));
+  const today = unified && !b.my_log && isDate(b.today) ? b.today : todayInTz();
   const prs = (Array.isArray(b.prs) ? b.prs : []).slice(0, 30).map((p) => {
-    const e = EVENT.get(str(p?.event, 20));
+    const e = unified ? oneEvent(str(p?.event, 20)) : EVENT.get(str(p?.event, 20));
     const sec = typeof p?.sec === 'number' ? p.sec : parseTime(p?.time);
-    const days = ageOf(p?.date);
+    const days = ageOf(p?.date, today);
+    if (unified && p?.date && !(days >= 1)) return null;
     return e && sec > 0 ? { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, sec, ...(days === null ? {} : { days }) } : null;
   }).filter(Boolean);
-  if (model.kind === 'curve-hover' && (b.my_log === true || Array.isArray(b.runs))) return hoverAsk(db, viewerId, model, ev, prs, b);
+  if (unified || (model.kind === 'curve-hover' && (b.my_log === true || Array.isArray(b.runs)))) {
+    return logPrediction(db, viewerId, model, ev, prs, b, today);
+  }
   if (!prs.length) throw new BadRequest('Send at least one PR: { "event": "1600", "time": "5:05.3" }.');
   const sex = ['f', 'm'].includes(b.sex) ? b.sex : '';
   const r = predictEvent(model, prs, ev, sex);
@@ -1441,20 +1454,38 @@ async function apiPredict(db, viewerId, b) {
   return { model: model.id, event: ev.key, prediction: r && { sec: r.sec, lo: r.lo, hi: r.hi, range: '80%' }, ...(curve ? { curve } : {}), note: r ? undefined : 'This model cannot predict that event from those results.' };
 }
 
-// Curve Hover on a training log: the viewer's own (never anyone else's), or the runs in the request. Every race counts here, the event being asked for included.
-async function hoverAsk(db, viewerId, model, ev, prs, b) {
-  const today = todayInTz();
+// Fit from the viewer's own log or the supplied history. Earlier races at the requested distance still count.
+async function logPrediction(db, viewerId, model, ev, prs, b, today) {
+  const unified = model.kind === 'unified-curve';
   let sex = ['f', 'm'].includes(b.sex) ? b.sex : '', age = Number(b.age) >= 10 && Number(b.age) <= 95 ? Number(b.age) : null, log;
   if (b.my_log === true) {
     if (!viewerId) throw new AuthError('Sign in to use your own log.');
     const me = await db.prepare('SELECT sex FROM people WHERE id = ?').bind(viewerId).first(), mine = await getPrs(db, viewerId);
     sex = me?.sex || sex;
-    const dated = Object.entries(PR_TO_EVENT).map(([k, key]) => { const e = EVENT.get(key), days = ageOf(mine[k]?.date), sec = parseTime(mine[k]?.time); return e && !e.steeple && days >= 1 && sec > 0 ? { m: e.m, sec, surf: e.surf, days } : null; }).filter(Boolean);
+    const keys = unified ? { ...PR_TO_EVENT, '10K': 'road10k', half: 'half', marathon: 'marathon' } : PR_TO_EVENT;
+    const dated = Object.entries(keys).map(([k, key]) => {
+      const e = unified ? oneEvent(key) : EVENT.get(key), days = ageOf(mine[k]?.date, today), sec = parseTime(mine[k]?.time);
+      return e && !e.steeple && days >= 1 && sec > 0 ? { m: e.m, sec, surf: e.surf, days } : null;
+    }).filter(Boolean);
     const { results } = await db.prepare("SELECT date, category, distance_mi, moving_sec, elapsed_sec, avg_hr, max_hr, laps, surface, course, course_id FROM workouts WHERE person_id = ? AND sport = 'Run' AND date >= date(?, '-730 days') ORDER BY date DESC LIMIT 900").bind(viewerId, today).all();
     log = hoverLog(results, dated, today);
   } else {
     const n = (x, k = 1) => (Number(x) > 0 ? Number(x) * k : undefined);
-    log = { races: prs.filter((p) => !p.steeple), runs: b.runs.slice(0, 500).map((r) => ({ m: n(r?.miles, 1609.344), sec: n(r?.minutes, 60), days: ageOf(str(r?.date, 10)), elapsed: n(r?.elapsed_min, 60), hr: n(r?.hr), hr_max: n(r?.max_hr) })).filter((r) => r.m && r.sec && r.days >= 1) };
+    const rows = Array.isArray(b.runs) ? b.runs : Array.isArray(b.training) ? b.training : [];
+    log = { races: prs.filter((p) => !p.steeple), runs: rows.slice(0, 500).map((r) => ({
+      m: n(r?.miles, 1609.344), sec: n(r?.minutes, 60), days: ageOf(str(r?.date, 10), today), type: r?.type,
+      elapsed: n(r?.elapsed_min, 60), hr: n(r?.hr), hr_max: n(r?.max_hr),
+    })).filter((r) => r.m && r.sec && r.days >= 1) };
+  }
+  if (unified) {
+    // A watch workout on a race day must not count the same performance again as training.
+    const raceDays = new Set(log.races.map((r) => r.days));
+    log.runs = log.runs.filter((r) => !raceDays.has(r.days));
+    const r = oneForecast(model.weights, log, ev, sex);
+    const result = { model: model.id, event: ev.key, experimental: true };
+    if (!r) return { ...result, prediction: null, note: 'Enter a prior result from the last two years or supply a log with at least 15 running days in the last 16 weeks and a usable run of 3 km or more.' };
+    return { ...result, ...r, prediction: { ...r.prediction, range: '80%' },
+      note: r.used.races ? 'Experimental estimates. The ranges are provisional.' : 'With training alone, only the marathon has been tested. Other distances are extrapolations. All ranges are provisional.' };
   }
   const r = hoverPredict(model, { ...log, age }, ev, sex);
   return { model: model.id, event: ev.key, prediction: r && { sec: r.sec, lo: r.lo, hi: r.hi, range: '80%' }, ...(r ? { path: r.path, used: r.used, trusted: r.trusted } : {}), note: r ? undefined : 'There is no race or run here to go on.' };
@@ -2206,7 +2237,7 @@ async function route(request, env, url) {
 
   // ---- public
   if (path === '/api/config') {
-    return json({ supabaseUrl: env.SUPABASE_URL || '', supabaseKey: env.SUPABASE_KEY || '', platform: PLATFORM_NAME, purposes: PURPOSES, slotEvents: SLOT_EVENTS, tasks: TASKS, kinds: KINDS, defaults: DEFAULTS, labEvents: EVENTS, freeAi: aiEnabled(env), bodyParts: BODY_PARTS, levels: [],
+    return json({ supabaseUrl: env.SUPABASE_URL || '', supabaseKey: env.SUPABASE_KEY || '', platform: PLATFORM_NAME, purposes: PURPOSES, slotEvents: SLOT_EVENTS, tasks: TASKS, kinds: KINDS, defaults: DEFAULTS, labEvents: EVENTS, oneEvents: ONE_EVENTS, freeAi: aiEnabled(env), bodyParts: BODY_PARTS, levels: [],
       // Whether the free default can read photos here. Which model it runs on is never sent to the app.
       freeVision: !!env.GEMINI_API_KEY,
       // Where donations go (Support Kestrel). Unset links are hidden. See docs/funding.md.
@@ -3041,6 +3072,7 @@ function weightsSummary(m) {
   if (m.kind === 'speed-curve') return { 'curve numbers': w.mu[0].length, 'encoder size': w.enc?.tok?.[1]?.b.length || 0 };
   if (m.kind === 'curve-hover') return { 'curve numbers': w.fit.mu[0].length, trees: Object.values(w.trees).reduce((a, t) => a + t.trees.length, 0), 'weeks of log': 40 };
   if (m.kind === 'load-curve') return { 'curve numbers': w.mu[0].length, 'weeks of load': 26, 'recurrent size': w.inp.b.length };
+  if (m.kind === 'unified-curve') return { status: 'Experimental', 'curve numbers': 4, 'weeks of load': 26, 'adjustment networks': w.heads.length };
   if (m.kind === 'router') return { 'phrase length': '1 to 4 words', cards: w.cards.length, answers: w.answers.length, threshold: Math.round(w.threshold * 1000) / 1000 };
   if (m.kind === 'riegel') return { exponent: w.exponent, sd: w.sd };
   // A language-model card is small and already validated, so the page gets all of it.

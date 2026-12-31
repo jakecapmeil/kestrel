@@ -2,7 +2,7 @@
 
 The built-in models, as open weights. Each `.json` file here is the complete model: download it, read it, retrain it, upload a new version through the Model hub. The file format is in [../MODELS.md](../MODELS.md). They were trained in the [Kestrel repository](https://github.com/jakecapmeil/hawks/tree/main/research/hawkspredict), where the training scripts and full results are (`RESULTS.md`, `DATASETS.md`).
 
-All errors below are mean absolute error in percent of race time, on data the model never saw.
+Unless stated otherwise, errors below are mean absolute percentage errors in race time. Some evaluation sets have been reused during development.
 
 ## KestrelPredict-Lite v1.1 (`kestrelpredict-lite.json`)
 
@@ -50,6 +50,16 @@ All errors below are mean absolute error in percent of race time, on data the mo
 - **How good:** 5.83% on 2,127 held-out races (5.85% over three seeds), against 6.30% for KestrelPredict-Marathon's trees. Trees given the same inputs reach 5.94%, a tie, so the gain comes from the inputs and not the shape. What the curve adds is an error on each number. It shares nothing with the race curve, and the two can disagree about a runner. 80% range coverage 80.6%, but only 76% when it was trained on races up to September and tested on October and November ones.
 - **Limits:** adults who ran a World Marathon Major and posted their training.
 - **Weights licence:** CC BY 4.0. Credit the BMClab dataset (Figshare 16620238).
+
+## Kestrel One research-1 (`kestrel-one.json`)
+
+[Try in Lab](https://kestrel.jakecapmeil.workers.dev/lab/#/m/kestrel%2Fkestrel-one/try) · [Architecture, API and local use](../research/one/USAGE.md)
+
+- **Status** — Experimental. A single fit estimates events from 800 m through the marathon. Trying it leaves account settings and training zones unchanged.
+- **Inputs** — Prior results, dated runs or both. Two frozen encoders and three small adjustment networks share a single speed curve. The file contains 22,852 numeric entries.
+- **Evaluation** — On 2,796 recreational survey results from 1,150 runners, One scored 5.31% and Curve 5.79%. These results are undated. Each target was hidden, other races were assigned an age of 90 days, and a separate group from the same survey was used for training. Across 2,594 collegiate races from 674 runners, the errors were 4.12% and 4.11% respectively. With training alone both One and Curve Marathon scored 5.89% on 2,127 marathons.
+- **Limits** — These are retrospective comparisons. They include reused benchmarks and do not establish future performance. The training-only path extrapolates outside the marathon. Mixed histories have limited coverage of teenagers, women and track events. The intervals need separate calibration.
+- **Attribution** — CC BY 4.0. The frozen encoders use [NRCD v2.0.0](https://doi.org/10.5281/zenodo.20578527) and [BMClab](https://doi.org/10.6084/m9.figshare.16620238). The adjustments use the design split of the Vickers and Vertosick (2016) recreational running survey and development runners from [GoldenCheetah OpenData](https://osf.io/6hfpz/) (CC0).
 
 ## Curve Hover v1 (`curve-hover.json`)
 

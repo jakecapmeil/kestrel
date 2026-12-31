@@ -116,6 +116,15 @@ The same kind of curve from training alone. The best runs of the last 26 weeks a
 
 Limits: as above, with `b` up to 1, `t` up to 50 and `age` up to 3.
 
+### `unified-curve` (task `race`, experimental)
+
+[Kestrel One](research/one/USAGE.md) is available in Lab and through the prediction API. It cannot be selected as an account or event default. An earlier performance at the requested distance is usable evidence in a forecast. The Workbench hides the target PR during evaluation.
+
+- `weights.race` holds four-coordinate `speed-curve` weights. `weights.load` holds four-coordinate `load-curve` weights.
+- `weights.heads` contains three networks, each an array of two layers with a row-major `w` matrix and a `b` vector. Shapes are 24 × 26 and 2 × 24. Both layers use tanh. Every weight and bias must be finite with magnitude at most 100.
+- The networks read ten race features and sixteen training features, independent of the query event. Their mean output adjusts log critical speed and the fade coordinate. The same fitted curve gives all times on a surface.
+- `curve.line` contains rows of metres, seconds, lower seconds and upper seconds. The range is provisional. With training alone the marathon is the only tested distance.
+
 ### `curve-hover` (task `race`)
 
 Curve Hover, one front door for whatever a runner has (`src/hover.js`). It looks at what is there and goes one of three ways:
