@@ -1146,7 +1146,7 @@ async function coachContext(db, person) {
   if (fit?.vo2r) {
     context.fitness_projections = {
       race_estimates: [...fit.estimates, ...(fit.course_estimates || [])].map((e) => ({
-        event: e.label, time: e.time, pace_per_mile: e.pace_mi, likely_range: e.range || null, confidence: e.confidence, current_pr: e.pr?.time || null,
+        event: e.label, time: e.time, pace_per_mile: e.pace_mi, typical_race: e.typical || null, likely_range: e.range || null, confidence: e.confidence, current_pr: e.pr?.time || null,
       })),
       race_vo2max: fit.vo2r, vo2max_estimate: fit.vo2max, confidence: fit.confidence, profile: fit.profile,
       based_on: (fit.sources || []).map((s) => `${s.label}${s.date ? ` (${s.date})` : ''}`),
@@ -1285,7 +1285,7 @@ async function listModels(db, viewerId, { task = '', q = '' } = {}) {
   const where = ["(m.visibility = 'public' OR m.owner_id = ?)"];
   const vals = [viewerId || ''];
   // Language-model cards (task `coach`) stay out of the predictor directory unless asked for.
-  if (task === 'marathon') where.push("(m.task = 'marathon' OR m.kind = 'unified-curve')");
+  if (task === 'marathon' || task === 'short') where.push(`(m.task = '${task}' OR m.kind = 'unified-curve')`);
   else if (PURPOSES[task]) { where.push('m.task = ?'); vals.push(task); } else where.push("m.task != 'coach'");
   if (q) { where.push('(m.name LIKE ? OR m.description LIKE ?)'); vals.push(`%${q}%`, `%${q}%`); }
   const { results } = await db.prepare(
@@ -1361,7 +1361,7 @@ async function syncBudget(db, me) {
 // How many days ago a result was, or null for missing, invalid or future dates.
 const ageOf = (date, today = todayInTz()) => { const n = isDate(date) ? Math.round((Date.parse(today) - Date.parse(date)) / 864e5) : -1; return n >= 0 ? n : null; };
 // Only One spans both race and marathon tasks. Keep other predictors' event lists unchanged.
-const ONE_EVENTS = [...EVENTS.filter((e) => !e.steeple && e.m >= 400), { key: 'marathon', label: 'Marathon', m: 42195, surf: 'road' }];
+const ONE_EVENTS = [...EVENTS, { key: 'marathon', label: 'Marathon', m: 42195, surf: 'road' }];
 const oneEvent = (key) => ONE_EVENTS.find((e) => e.key === key);
 
 // PRs are stored under the app's names (5K, 2000 SC); the Lab's events use metres.
@@ -1373,7 +1373,7 @@ async function workbench(db, me, ids) {
   const have = Object.entries(PR_TO_EVENT).filter(([k]) => prs[k]?.time).map(([k, key]) => {
     const e = EVENT.get(key);
     const days = ageOf(prs[k].date);
-    return { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, sec: parseTime(prs[k].time), ev: e, ...(days === null ? {} : { days }) };
+    return { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, best: true, sec: parseTime(prs[k].time), ev: e, ...(days === null ? {} : { days }) };
   }).filter((p) => p.sec > 0);
   const out = [];
   for (const id of ids.slice(0, 4)) {
@@ -1385,7 +1385,7 @@ async function workbench(db, me, ids) {
     if (model.task === 'course') { out.push({ id: model.id, name: model.name, version: model.version, task: model.task, rows: [], note: 'Course models convert a flat-course time into a course time, so the Workbench cannot score them on PRs. Pick one for a course on the Purposes page to see it in Fitness.' }); continue; }
     const rows = [];
     for (const p of have) {
-      if (p.ev.task !== model.task && !(model.kind === 'unified-curve' && p.ev.key === '1000')) continue;
+      if (!fits(model, p.ev.task)) continue;
       const r = predictEvent(model, have, p.ev, me.sex || '');
       if (!r) continue;
       rows.push({ event: p.key, label: p.ev.label, actual: p.sec, predicted: r.sec, lo: r.lo, hi: r.hi, err: (r.sec - p.sec) / p.sec, inside: p.sec >= r.lo && p.sec <= r.hi });
@@ -1442,7 +1442,7 @@ async function apiPredict(db, viewerId, b) {
   const unified = model.kind === 'unified-curve';
   const key = str(b.event, 20);
   const ev = unified ? oneEvent(key) : EVENT.get(key);
-  if (unified && (!ev || ev.m < 800)) throw new BadRequest('Choose a running event from 800 m through the marathon, excluding steeplechase.');
+  if (unified && !ev) throw new BadRequest('event must be one of: ' + ONE_EVENTS.map((e) => e.key).join(', '));
   if (!ev) throw new BadRequest('event must be one of: ' + [...EVENT.keys()].join(', '));
   const today = unified && !b.my_log && isDate(b.today) ? b.today : todayInTz();
   const prs = (Array.isArray(b.prs) ? b.prs : []).slice(0, 30).map((p) => {
@@ -1450,7 +1450,7 @@ async function apiPredict(db, viewerId, b) {
     const sec = typeof p?.sec === 'number' ? p.sec : parseTime(p?.time);
     const days = ageOf(p?.date, today);
     if (unified && p?.date && !(days >= 1)) return null;
-    return e && sec > 0 ? { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, sec, ...(days === null ? {} : { days }) } : null;
+    return e && sec > 0 ? { key: e.key, m: e.m, surf: e.surf, steeple: !!e.steeple, best: true, sec, ...(days === null ? {} : { days }) } : null;
   }).filter(Boolean);
   if (unified || (model.kind === 'curve-hover' && (b.my_log === true || Array.isArray(b.runs)))) {
     return logPrediction(db, viewerId, model, ev, prs, b, today);
@@ -1477,14 +1477,14 @@ async function logPrediction(db, viewerId, model, ev, prs, b, today) {
     const keys = unified ? { ...PR_TO_EVENT, '10K': 'road10k', half: 'half', marathon: 'marathon' } : PR_TO_EVENT;
     const dated = Object.entries(keys).map(([k, key]) => {
       const e = unified ? oneEvent(key) : EVENT.get(key), days = ageOf(mine[k]?.date, today), sec = parseTime(mine[k]?.time);
-      return e && !e.steeple && days >= 1 && sec > 0 ? { m: e.m, sec, surf: e.surf, days } : null;
+      return e && (unified || !e.steeple) && days >= 1 && sec > 0 ? { m: e.m, sec, surf: e.surf, days, best: true, ...(e.steeple ? { steeple: true } : {}) } : null;
     }).filter(Boolean);
     const { results } = await db.prepare("SELECT date, category, distance_mi, moving_sec, elapsed_sec, avg_hr, max_hr, laps, surface, course, course_id FROM workouts WHERE person_id = ? AND sport = 'Run' AND date >= date(?, '-730 days') ORDER BY date DESC LIMIT 900").bind(viewerId, today).all();
     log = hoverLog(results, dated, today);
   } else {
     const n = (x, k = 1) => (Number(x) > 0 ? Number(x) * k : undefined);
     const rows = Array.isArray(b.runs) ? b.runs : Array.isArray(b.training) ? b.training : [];
-    log = { races: prs.filter((p) => !p.steeple), runs: rows.slice(0, 500).map((r) => ({
+    log = { races: prs.filter((p) => unified || !p.steeple), runs: rows.slice(0, 500).map((r) => ({
       m: n(r?.miles, 1609.344), sec: n(r?.minutes, 60), days: ageOf(str(r?.date, 10), today), type: r?.type,
       elapsed: n(r?.elapsed_min, 60), hr: n(r?.hr), hr_max: n(r?.max_hr),
     })).filter((r) => r.m && r.sec && r.days >= 1) };
@@ -1609,7 +1609,7 @@ const WATCH_TOOLS = [
     }, additionalProperties: false },
   },
   { name: 'get_fitness_accuracy', description: "How Kestrel's race estimates compare with this athlete's actual PRs: each PR against the estimate made the day before the race (negative error = raced faster than estimated), whether it fell inside the 80% range, and per-event averages. Also the recent daily estimate history.", inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'get_fitness', description: "Fitness States: race estimates, VO2max estimate, weekly mileage, pace zones and what they're based on, plus runner_type: the athlete's strongest PRs and what kind of runner they are (sprinter, middle distance, distance, long distance), each PR compared with what their other PRs predict.", inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'get_fitness', description: "Fitness States: race estimates (time is what they could run on a good day, typical is an ordinary race), VO2max estimate, weekly mileage, pace zones and what they're based on, plus runner_type: the athlete's strongest PRs and what kind of runner they are (sprinter, middle distance, distance, long distance), each PR compared with what their other PRs predict.", inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
 ];
 
 // For a team's owner and captains: the team plan and who is on which level. Kestrel checks the role on every call.
@@ -3088,7 +3088,7 @@ function weightsSummary(m) {
   if (m.kind === 'speed-curve') return { 'curve numbers': w.mu[0].length, 'encoder size': w.enc?.tok?.[1]?.b.length || 0 };
   if (m.kind === 'curve-hover') return { 'curve numbers': w.fit.mu[0].length, trees: Object.values(w.trees).reduce((a, t) => a + t.trees.length, 0), 'weeks of log': 40 };
   if (m.kind === 'load-curve') return { 'curve numbers': w.mu[0].length, 'weeks of load': 26, 'recurrent size': w.inp.b.length };
-  if (m.kind === 'unified-curve') return { 'curve numbers': 4, 'weeks of load': 26, 'adjustment networks': w.heads.length };
+  if (m.kind === 'unified-curve') return { 'curve numbers': 4, 'weeks of load': 26, 'adjustment networks': w.heads.length, ...(w.races ? { 'race network width': w.races.att.inp.b.length } : {}) };
   if (m.kind === 'router') return { 'phrase length': '1 to 4 words', cards: w.cards.length, answers: w.answers.length, threshold: Math.round(w.threshold * 1000) / 1000 };
   if (m.kind === 'riegel') return { exponent: w.exponent, sd: w.sd };
   // A language-model card is small and already validated, so the page gets all of it.

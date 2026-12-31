@@ -1,11 +1,13 @@
-// Kestrel One: one front door for every distance from 800 m to the marathon. It answers with whatever tests best on the evidence it has.
-//   races only         the Kestrel Curve moved by a small head (road results, or a log with no usable runs)
+// Kestrel One: one front door for every distance from 55 m to the marathon. It answers with whatever tests best on the evidence it has.
+//   races only         the race curve (racefit.js). From 5K up, road results move it toward the head's curve, by the share of them that are road
 //   runs, no races     Curve Hover up to the half, the training-load curve at the marathon, a ramp between
-//   races and runs     the Kestrel Curve up to the mile (nothing has tested training data there); from 5K, HEAD parts the head's curve and
+//   races and runs     the race curve up to the mile (nothing has tested training data there); from 5K, HEAD parts the head's curve and
 //                      the rest Curve Hover; a ramp between
-// The head's encoders never receive a query distance, finish time or target event.
+// With a race to go on it gives two times: `fit`, what the runner could run with nothing going wrong, and `sec`, the middle of the races
+// they would actually run. `lo` and `hi` hold 80% of those races. The head's encoders never receive a query distance, finish time or event.
 import { fitCurve, loadCurve, logTime, curveProblem, describe } from './curve.js';
 import { hover, hoverProblem } from './hover.js';
+import { fitRaces, racesProblem } from './racefit.js';
 
 // Fixed on development runners (research/one/blend.py) before the held-out runners were scored. On the development runners the
 // head never saw, its gain over Curve Hover alone is not distinguishable from zero (research/one/V2.md).
@@ -121,13 +123,15 @@ export function fitOne(w, log = {}) {
     if (!a || !b) return null;
     return { used: a.used, predict(m, surf) {
       const x = a.predict(m, surf), y = b.predict(m, surf);
-      return x && y ? { sec: Math.sqrt(x.sec * y.sec), lo: Math.min(x.lo, y.lo), hi: Math.max(x.hi, y.hi) } : null;
+      return x && y ? bothWays(x, y) : null;
     } };
   }
   const head = fitHead(w, log);
-  return w.hover ? mixHover(w, log, head) : head;
+  return w.races || w.hover ? mix(w, log, head) : head;
 }
 
+// One answer for a runner whose sex is not given: the middle of the two, with the wider range.
+export const bothWays = (x, y) => ({ sec: Math.sqrt(x.sec * y.sec), lo: Math.min(x.lo, y.lo), hi: Math.max(x.hi, y.hi), ...(x.fit && y.fit ? { fit: Math.sqrt(x.fit * y.fit) } : {}) });
 // a and b in log time, u of the way to b; either may be missing
 const between = (a, b, u) => {
   if (!a || u >= 1) return b || a;
@@ -138,35 +142,44 @@ const between = (a, b, u) => {
 const ramp = (m, from, to) => Math.max(0, Math.min(1, Math.log(m / from) / Math.log(to / from)));
 // Mixing two curves can leave a longer race at a faster pace. These distances are where that is checked.
 const KNOTS = Array.from({ length: 41 }, (_, i) => 400 * (42195 / 400) ** (i / 40));
-const inRange = (m, surf) => Number.isFinite(m) && m >= 400 && m <= 45000 && ['road','track','indoor','xc'].includes(surf);
+const inRange = (m, surf) => Number.isFinite(m) && m >= 50 && m <= 45000 && ['road','track','indoor','xc'].includes(surf);
 
-function mixHover(w, log, head) {
-  const races = (log.races || []).filter((r) => usable(r) && !r.steeple && (r.days == null || r.days >= 1 && r.days <= 730));
+function mix(w, log, head) {
+  const dated = (log.races || []).filter((r) => r && (r.days == null || r.days >= 1 && r.days <= 730));
+  const races = dated.filter((r) => usable(r) && !r.steeple);
   const runs = (log.runs || []).filter((r) => r && r.type !== 'cross-train' && r.m > 0 && r.sec > 0 && r.days >= 1);
-  const h = runs.length ? hover(w.hover, w.race, { races, runs, male: log.male, age: log.age ?? null }) : null;
-  if (!h || !h.used.runs) return head;
-  const alone = races.length ? fitCurve(w.race, races, log.male) : null;
-  const mixed = (m, surf) => {
-    const x = h.predict(m, surf), o = head?.predict(m, surf);
-    // Past the half with no race, only the training-load curve has tested well: without it there is no answer.
-    if (!alone && !o && m > HALF) return null;
-    const r = alone ? between(alone.predict(m, surf), between(x, o, HEAD), ramp(m, MILE, 5000)) : between(x, o, o ? ramp(m, HALF, 42195) : 0);
-    return r && r.lo > 0 && r.lo <= r.sec && r.sec <= r.hi && r.sec <= 86400 ? r : null;
+  const h0 = w.hover && runs.length ? hover(w.hover, w.race, { races, runs, male: log.male, age: log.age ?? null }) : null, h = h0?.used.runs ? h0 : null;
+  const own = w.races ? fitRaces(w.races, dated, log.male) : null, alone = own || (races.length ? fitCurve(w.race, races, log.male) : null);
+  if (!h && !own) return head;
+  const road = races.length ? races.filter((r) => r.surf === 'road').length / races.length : 0;
+  const mixed = (m, surf, steeple) => {
+    const a = alone?.predict(m, surf, steeple);
+    let r = a;
+    if (!steeple && m >= 400) {
+      const x = h?.predict(m, surf), o = head?.predict(m, surf);
+      // Past the half with no race, only the training-load curve has tested well: without it there is no answer.
+      if (!alone && !o && m > HALF) return null;
+      if (!alone) r = between(x, o, o ? ramp(m, HALF, 42195) : 0);
+      else if (h) r = between(a, between(x, o, HEAD), ramp(m, MILE, 5000));
+      else if (road && o) r = between(a, o, road * ramp(m, MILE, 5000));
+    }
+    if (!(r && r.lo > 0 && r.lo <= r.sec && r.sec <= r.hi && r.sec <= 86400)) return null;
+    return a?.fit ? { sec: r.sec, lo: r.lo, hi: r.hi, fit: r.sec * a.fit / a.sec } : r;
   };
   const known = new Map(); // surface -> the mixed answers at KNOTS
-  const predict = (m, surf = 'road') => {
+  const predict = (m, surf = 'road', steeple = false) => {
     if (!inRange(m, surf)) return null;
-    const r = mixed(m, surf);
-    if (!r) return null;
+    const r = mixed(m, surf, steeple);
+    if (!r || steeple || m < 400) return r;
     if (!known.has(surf)) known.set(surf, KNOTS.map((k) => mixed(k, surf)));
     const out = { ...r };
     KNOTS.forEach((k, i) => {
       const q = known.get(surf)[i];
-      if (k < m && q) for (const key of ['sec','lo','hi']) out[key] = Math.max(out[key], q[key] * m / k);
+      if (k < m && q) for (const key of Object.keys(out)) out[key] = Math.max(out[key], q[key] * m / k);
     });
     return out;
   };
-  return { used: { races: races.length, runs: h.used.runs, load: !!head?.used.load, hover: true }, predict };
+  return { used: { races: own ? own.used : races.length, runs: h ? h.used.runs : 0, load: !!head?.used.load, ...(h ? { hover: true } : {}) }, ...(own ? { shape: { z: own.z, P: own.P } } : {}), ...(h || !own ? {} : { z: own.z, P: own.P }), predict };
 }
 
 // The head and its two frozen encoders, without Curve Hover.
@@ -192,13 +205,13 @@ export function fitHead(w, log) {
 export function oneForecast(weights, log, event, sex) {
   const male = sex === 'm' ? 1 : sex === 'f' ? 0 : undefined;
   const fit = fitOne(weights, { ...log, male });
-  const prediction = fit?.predict(event.m, event.surf);
+  const prediction = fit?.predict(event.m, event.surf, !!event.steeple);
   if (!prediction) return null;
-  const distances = [...new Set([800, 1000, 1500, 1609.344, 3000, 5000, 10000, 21097.5, 42195, event.m])];
+  const distances = [...new Set([...(event.m < 800 ? [100, 200, 400] : []), 800, 1000, 1500, 1609.344, 3000, 5000, 10000, 21097.5, 42195, event.m])];
   const line = [];
   for (const m of distances.sort((a, b) => a - b)) {
-    const r = m === event.m ? prediction : fit.predict(m, event.surf);
-    if (r) line.push([m, r.sec, r.lo, r.hi]);
+    const r = m === event.m && !event.steeple ? prediction : fit.predict(m, event.surf);
+    if (r) line.push([m, r.sec, r.lo, r.hi, ...(r.fit ? [r.fit] : [])]);
   }
   const curve = { line, surface: event.surf, provisional: true };
   if (fit.z) {
@@ -218,6 +231,10 @@ export function oneProblem(w) {
   }
   const vector = (a, n) => Array.isArray(a) && a.length === n && a.every((v) => Number.isFinite(v) && Math.abs(v) <= 100);
   const layer = (l, n, m) => vector(l?.b, m) && Array.isArray(l.w) && l.w.length === m && l.w.every((r) => vector(r, n));
+  if (w.races !== undefined) {
+    const problem = racesProblem(w.races);
+    if (problem) return `races: ${problem}`;
+  }
   if (w.hover !== undefined) {
     const problem = hoverProblem(w.hover);
     if (problem) return `hover: ${problem}`;

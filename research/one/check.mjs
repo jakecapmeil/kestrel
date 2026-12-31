@@ -7,6 +7,8 @@ import model from '../../models/kestrel-one.json' with { type:'json' };
 const w = model.weights;
 const distances = [400,800,1000,1500,1609.344,3000,5000,8000,10000,16093.44,21097.5,30000,42195];
 let count = 0;
+// Summing results in another order moves the last digits, nothing more.
+const close = (a, b) => assert(Math.abs(a / b - 1) < 1e-9, a+' is not '+b);
 function ordered(fit,surface) {
   let pace=0;
   for (const d of distances) {
@@ -26,14 +28,18 @@ assert.equal(demand(5000,0),null);
 for (const log of [{races},{runs},{races,runs}]) {
   const f=fitOne(w,log);
   const a=fitOne(w,{...log,male:0}), b=fitOne(w,{...log,male:1});
-  for (const m of [399,45001,NaN,Infinity]) assert.equal(f.predict(m),null);
+  for (const m of [49,45001,NaN,Infinity]) assert.equal(f.predict(m),null);
+  // Sprints need a race to go on; training alone says nothing about them.
+  assert.equal(!!f.predict(100,'track'),!!log.races);
   assert.equal(f.predict(5000,'bogus'),null);
   const g=fitOne(w,{races:[...(log.races||[]).slice().reverse(),{...races[0],days:-2}],runs:[...(log.runs||[]).slice().reverse(),{...runs[0],days:0},{...runs[1],type:'cross-train'}],ageGroup:-4});
   for (const surface of ['road','xc','track','indoor']) {
     ordered(f,surface);
     for (const m of distances) {
-      assert.deepEqual(f.predict(m,surface),g.predict(m,surface));
-      assert.equal(f.predict(m,surface).sec,Math.sqrt(a.predict(m,surface).sec*b.predict(m,surface).sec));
+      const x=f.predict(m,surface), y=g.predict(m,surface);
+      assert.deepEqual(Object.keys(x),Object.keys(y));
+      for (const k of Object.keys(x)) close(x[k],y[k]);
+      close(x.sec,Math.sqrt(a.predict(m,surface).sec*b.predict(m,surface).sec));
     }
   }
 }

@@ -308,6 +308,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
   const toFlatOn = (id, sec, m) => RM.toFlat(id, sec, m, factorOf(id));
   const toCourseOn = (id, flatSec, m) => RM.toCourse(id, flatSec, m, factorOf(id));
   const shortPrs = []; // PRs KestrelPredict-Short can use: { ev, sec, age }
+  const sprintPrs = []; // PRs only Kestrel One reads as evidence for other distances: the 100, the 200 and the steeples
 
   // 1. Max efforts.
   const seenCourse = new Set(); // one race can sit under two course PRs (a typed one and a found one): count it once
@@ -322,7 +323,10 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     const cid = ck ? ck.id : v?.course || '';
     const shortSrc = cid ? null : SHORT_ONLY_PR[event] ? { ev: SHORT_ONLY_PR[event], sec } : RM.shortSource(m, sec);
     if (shortSrc && !/XC|VC/.test(event)) shortPrs.push({ ...shortSrc, age });
-    if (SHORT_ONLY_PR[event]) continue;
+    if (SHORT_ONLY_PR[event]) {
+      if (age <= 730) sprintPrs.push({ m, sec, days: age, steeple: / SC$/.test(event), name: `${PR_NAMES[SHORT_ONLY_PR[event]]} PR`, label: `${PR_NAMES[SHORT_ONLY_PR[event]]} PR ${v.time}`, date: dated ? v.date : null });
+      continue;
+    }
     const onCourse = !!cid;
     if (onCourse) {
       const key = `${m}|${Math.round(sec)}`;
@@ -617,8 +621,9 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     && !(TUNE.undatedDays != null && s.kind === 'pr' && !s.date && newestRace <= TUNE.undatedDays)
     && !(TUNE.hardRunDays != null && s.kind === 'race' && s.quality < 1 && newestRealRace <= TUNE.hardRunDays));
   let lite = null;
-  if (liteIn.length) {
-    const results = liteIn.map((s) => ({ m: s.m, sec: s.s, surf: 'track', days: s.age }));
+  const results = [...liteIn.map((s) => ({ m: s.m, sec: s.s, surf: 'track', days: s.age, ...(s.kind === 'pr' ? { best: true } : {}), name: s.event ? `${s.event} PR` : `${EVENTS.find((e) => Math.abs(e.m - s.m) / e.m < 0.01)?.label || `${Math.round(s.m)}m`} race` })),
+    ...sprintPrs.map((p) => ({ m: p.m, sec: p.sec, surf: 'track', days: p.days, best: true, name: p.name, ...(p.steeple ? { steeple: true } : {}) }))];
+  if (results.length) {
     let by = {};
     for (const e of EVENTS) {
       by[e.key] = RM.raceAny(results, { m: e.m, surf: 'track' }, e.key);
@@ -633,6 +638,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
       const best = Math.min(...liteIn.map(at5k));
       for (const x of sources) x.used = false;
       for (const x of liteIn) { x.used = true; x.weight = at5k(x) <= best * 1.015 ? 1 : 0.1; }
+      if (RM.ids.race === RM.ids.short) for (const p of sprintPrs) sources.push({ kind: 'pr', label: p.label, date: p.date, weight: 0.5, used: true });
     }
   }
 
@@ -758,7 +764,9 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
   for (const e of EVENTS) {
     // A speed curve is already the runner's own shape, with a range that widens away from their races: used as it is.
     const curve = !!lite?.by[e.key].curve;
-    let t = lite ? lite.by[e.key].sec * (curve ? 1 : trendMul * extrapolation(e.m)) : e.m >= 1500 ? timeFor(vo2r, e.m) * Math.pow(e.m / 5000, speedIndex) : shortFromMile(mileT, e.m);
+    // `fit` is what the runner could run today; `sec` the middle of the races they would actually run, which go wrong more often than right.
+    const typical = lite?.by[e.key].fit ? lite.by[e.key].sec : null;
+    let t = lite ? (lite.by[e.key].fit ?? lite.by[e.key].sec) * (curve ? 1 : trendMul * extrapolation(e.m)) : e.m >= 1500 ? timeFor(vo2r, e.m) * Math.pow(e.m / 5000, speedIndex) : shortFromMile(mileT, e.m);
     if (!lite && cs && e.m >= 1500 && e.m <= 5000) t = 0.7 * t + 0.3 * ((e.m - cs.dPrime) / cs.speed);
     // A recent race or PR at this exact distance is the best evidence there
     // is; the model is pulled toward it (strongly for 400/800, where the
@@ -774,7 +782,8 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     const scale = t / raw;
     // A target far from every input is less certain than the model's own range says.
     const spread = lite && !curve && TUNE.rangeSpread ? 1 + TUNE.rangeSpread * Math.min(...liteIn.map((s) => Math.abs(Math.log(e.m / s.m)))) : 1;
-    est[e.key] = { ...e, sec: t, raw, lo: lite ? t * Math.pow(lite.by[e.key].lo / lite.by[e.key].sec, spread) : null, hi: lite ? t * Math.pow(lite.by[e.key].hi / lite.by[e.key].sec, spread) : null };
+    const lo = lite ? (typical ?? t) * (typical ? scale : 1) * Math.pow(lite.by[e.key].lo / lite.by[e.key].sec, spread) : null, hi = lite ? (typical ?? t) * (typical ? scale : 1) * Math.pow(lite.by[e.key].hi / lite.by[e.key].sec, spread) : null;
+    est[e.key] = { ...e, sec: t, raw, lo: typical ? Math.min(lo, t) : lo, hi, ...(typical ? { typical: typical * scale } : {}) };
   }
 
   // KestrelPredict-Short: the events Lite was not trained on. Its sources are Lite's own estimates (a little
@@ -788,6 +797,12 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     }
     for (const e of EXTRA_EVENTS) {
       if (!e.short) continue;
+      const read = RM.shortFrom(results, { m: e.m, surf: 'track', steeple: e.group === 'steeple' }, e.key);
+      if (read) {
+        const near = [...new Map([...results].sort((a, b) => Math.abs(Math.log(a.m / e.m)) - Math.abs(Math.log(b.m / e.m)) || a.sec - b.sec).map((x) => [x.name, x])).keys()].slice(0, 3), t = read.fit ?? read.sec;
+        est[e.key] = { ...e, sec: t, raw: t, lo: Math.min(read.lo, t), hi: read.hi, ...(read.fit ? { typical: read.sec } : {}), from: near, short: true, read: true };
+        continue;
+      }
       const own = shortPrs.filter((p) => p.ev === e.short).sort((a, b) => a.age - b.age)[0];
       // 400-to-5K PRs are already inside Lite's estimates, so only PRs at the events Short owns count as extra sources.
       const prsUsed = shortPrs.filter((p) => p.ev !== e.short && SHORT_OWN.has(p.ev)).map((p) => ({ ev: p.ev, sec: p.sec, extra: p.age > 365 ? 0.02 : 0.008, name: `${PR_NAMES[p.ev] || p.ev} PR` }));
@@ -846,7 +861,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
   }));
 
   const real = maxSrc.filter((s) => s.kind !== 'manual');
-  const overall = real.some((s) => s.age <= 90) ? 'high' : maxSrc.some((s) => s.age <= 365) ? 'medium' : 'low';
+  const overall = real.some((s) => s.age <= 90) ? 'high' : maxSrc.some((s) => s.age <= 365) || sprintPrs.some((p) => p.days <= 90) ? 'medium' : 'low';
   // VO2max: the watch's own number (Garmin or COROS, via intervals.icu) when it sends it; else the same kind
   // of heart-rate estimate Garmin makes; else race fitness.
   const hrV = sources.find((x) => x.kind === 'hr');
@@ -873,19 +888,21 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     estimates: [...EVENTS, ...EXTRA_EVENTS.filter((e) => est[e.key])].map((e) => {
       const x = est[e.key];
       // How sure the model is, as the half-width of its 80% range (+-3% of the time, say), turned into a word.
-      const hw = x.lo ? (x.hi - x.lo) / 2 / x.sec : null;
+      const hw = x.lo ? (x.hi - x.lo) / 2 / (x.typical ?? x.sec) : null;
       const wordFor = (h) => (h < 0.04 ? 'high' : h < 0.08 ? 'medium' : 'low');
       // No non-elite sprint data and few real 600 m or steeple marks stand behind these rows, so they never read surer than this
       // unless the runner has a PR at that very event.
       const ownPr = !!prOf(e.key);
       const capWord = (w, top) => (['low', 'medium', 'high'].indexOf(w) > ['low', 'medium', 'high'].indexOf(top) ? top : w);
-      const shortWord = (w) => (e.group === 'sprint' ? capWord(w, ownPr ? 'medium' : 'low') : capWord(w, ownPr ? 'high' : 'medium'));
+      const shortWord = (w) => (x.read ? (e.group === 'sprint' && !results.some((r) => r.m <= 400) ? 'low' : w) : e.group === 'sprint' ? capWord(w, ownPr ? 'medium' : 'low') : capWord(w, ownPr ? 'high' : 'medium'));
       return {
         event: e.key, label: e.label, meters: e.m, sec: Math.round(x.sec * 10) / 10,
         time: fmtTime(x.sec, { tenths: e.m <= 800 }), pace_mi: fmtPace((x.sec / e.m) * MILE),
         confidence: x.marathon ? wordFor(hw) : x.short ? shortWord(wordFor(hw)) : confFor(e.m),
         pr: prOf(e.key),
-        ...(x.lo ? { lo: Math.round(x.lo * 10) / 10, hi: Math.round(x.hi * 10) / 10, range: `${fmtTime(x.lo, { tenths: e.m <= 800 })}-${fmtTime(x.hi, { tenths: e.m <= 800 })}`, plus_minus_pct: Math.round(hw * 1000) / 10 } : {}),
+        ...(x.lo ? { lo: Math.round(x.lo * 10) / 10, hi: Math.round(x.hi * 10) / 10, range: `${fmtTime(x.lo, { tenths: e.m <= 800 })}-${fmtTime(x.hi, { tenths: e.m <= 800 })}`, ...(x.typical ? {} : { plus_minus_pct: Math.round(hw * 1000) / 10 }) } : {}),
+        // The time above is a good day. This is the middle of the races the range describes.
+        ...(x.typical ? { typical: fmtTime(x.typical, { tenths: e.m <= 800 }), typical_sec: Math.round(x.typical * 10) / 10 } : {}),
         ...(x.short || x.marathon ? { optional: true, group: e.group, from: x.from } : {}),
       };
     }),

@@ -67,7 +67,7 @@ const HOWTO = {
   own_model: ['Use your own AI model', 'Open You → Integrate → Add model to use your own API key, or a local model through Ollama or LM Studio.', 'you/integrations'],
   start_team: ['Start a team', 'Anyone can start a team from the Team tab. Others join with your invite code.', 'team/roster'],
   make_plan: ['Build a plan', 'Open Run → Plan and pick Build with Kestrel AI. You can change anything before you save it.', 'run/plan'],
-  estimates: ['How estimates work', 'Race estimates come from your PRs and recent race-like efforts. Each one is what you’d likely run today if rested, and the range is the likely span.', 'run/fitness'],
+  estimates: ['How estimates work', 'Race estimates come from your PRs and recent race-like efforts. Each one is what you could run today if you’re rested and the race goes well. The typical time beside it is an ordinary race day, and the range is where most races land.', 'run/fitness'],
   form: ['Fitness, fatigue and form', 'Fitness is your average training load over six weeks, fatigue is the same over one week, and form is fitness minus fatigue. Positive form means you’re fresh.', 'run/fitness'],
   hide_tools: ['Choose your tools', 'Open You → Settings → Customize Kestrel to turn tools on or off. Nothing is deleted when you hide one.', 'you/settings'],
 };
@@ -85,7 +85,7 @@ export const CARDS = {
   all_estimates: { slot: null, tool: 'Fitness and race estimates', build(ctx) {
     const rows = EVENT_SLOTS.map((ev) => [ev, estimateRow(ctx, ev)]).filter(([, e]) => e?.time).sort((a, b) => ORDER[a[0]] - ORDER[b[0]]);
     if (rows.length < 2) return null;
-    return { title: 'Race estimates', view: 'run/fitness', rows: rows.map(([ev, e]) => [cap(eventName(ev)), e.time]), answer: 'Here is what you’d likely run today at each distance if you were rested.' };
+    return { title: 'Race estimates', view: 'run/fitness', rows: rows.map(([ev, e]) => [cap(eventName(ev)), e.time]), answer: 'Here is what you could run today at each distance, rested and on a good day.' };
   } },
   pace_zone: { slot: 'zone', tool: 'Fitness and race estimates', build(ctx, z) {
     const hit = Object.entries(ctx.fitness_projections?.pace_zones_per_mile || {}).find(([k]) => ZONE_RE[z]?.test(k));

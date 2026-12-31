@@ -72,7 +72,7 @@ YOUR NOTE (summary, 2-4 sentences, on the session's main activity): what the ses
 
 TRACK: if a session was on a track (the watch says track run, the name says track, or the reps land on 200/400/800/1600 marks on flat ground), send surface "track". Report track reps as 200/400/800/1200/1600 m (round to the nearest 100 m, a mile is 1600 m) and track mileage in eighths of a mile. No elevation on the track.
 
-FITNESS STATES: fitness (in get_coach_context) holds the runner's current estimates for 400 to half marathon, VO2max estimate, recent mileage and pace zones. Use those paces for every workout target. Never invent a pace that isn't from there or from the library.
+FITNESS STATES: fitness (in get_coach_context) holds the runner's current estimates for 400 to half marathon (what they could run rested on a good day; a typical race is a little slower), VO2max estimate, recent mileage and pace zones. Use those paces for every workout target. Never invent a pace that isn't from there or from the library.
 
 DAILY LOG (log_day) — after logging runs, write one log_day per date like a coach's log: status (as_planned, harder, easier, missed, adjusted, rest), types, planned (the plan's session), day_line (one sentence on the whole day), summary (dose and pace vs prescription, HR drift, conditions), split_reps for reps, coach_note (what you'd change for the next days and why), load_note (rolling read on the last 7-10 days). Miles, minutes and difficulty come from the synced runs; don't send them for days with runs. A planned run day with no activity is "missed".
 

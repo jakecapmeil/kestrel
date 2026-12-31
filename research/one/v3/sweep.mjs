@@ -1,0 +1,10 @@
+// Do the answers hang together? Time must rise with distance, and past 400 m a longer race must not come out at a faster pace.   node sweep.mjs <v3 dir> <split> <tag>
+import { readFileSync } from 'node:fs';
+import { fitRaces } from '../../../src/racefit.js';
+const [, , dir, split, tag] = process.argv, w = JSON.parse(readFileSync(`${dir}/${tag}.weights.json`)), rows = JSON.parse(readFileSync(`${dir}/${split}.rows.json`)), S = ['xc', 'track', 'indoor', 'road', 'steeple'], M = Array.from({ length: 60 }, (_, i) => 55 * (42195 / 55) ** (i / 59)); let n = 0, slower = 0; const pace = [];
+rows.forEach((r, i) => { if (i % 25) return; n++; const f = fitRaces(w, r.h.map(([m, sec, k, days]) => ({ m, sec, surf: S[k], days })), r.male), q = M.map((m) => f.predict(m, 'track')); let bad = 0, back = 0;
+  for (let j = 1; j < M.length; j++) for (const k of ['fit', 'sec', 'lo', 'hi']) { if (!(q[j][k] > q[j - 1][k])) back = 1; if (M[j - 1] >= 400) bad = Math.max(bad, 100 * (1 - (q[j][k] / M[j]) / (q[j - 1][k] / M[j - 1]))); } slower += back; if (bad > 0) pace.push([bad, i]); });
+pace.sort((a, b) => b[0] - a[0]); console.log(`${n} runners: time not rising ${slower}, pace out of order ${pace.length}, worst`, pace.slice(0, 5).map(([b, i]) => `${b.toFixed(2)}% (${i})`).join(' '));
+const T = (s) => (s < 60 ? s.toFixed(1) : `${Math.floor(s / 60)}:${(s % 60).toFixed(0).padStart(2, '0')}`), show = (l, rs, g) => { const f = fitRaces(w, rs, g); console.log(l.padEnd(26), [100, 400, 1609.344, 5000, 10000, 42195].map((m) => { const p = f.predict(m, 'track'); return `${T(p.fit)}/${T(p.sec)}`; }).join('  ')); };
+for (const g of [0, 1]) for (const s of [840, 1200, 1500, 1800, 2400, 3000, 3600]) show(`${g ? 'man' : 'woman'}, 5K in ${T(s)}`, [{ m: 5000, sec: s, surf: 'road', days: 10 }], g);
+show('man, 100 in 11.0', [{ m: 100, sec: 11, days: 10 }], 1); show('man, 100 11.0 200 22.4', [{ m: 100, sec: 11, days: 10 }, { m: 200, sec: 22.4, days: 10 }], 1); show('woman, 100 in 15', [{ m: 100, sec: 15, days: 10 }], 0); show('man, 100 in 18', [{ m: 100, sec: 18, days: 10 }], 1); show('world class man', [{ m: 100, sec: 9.8, days: 10 }, { m: 200, sec: 19.6, days: 10 }], 1);

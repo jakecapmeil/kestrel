@@ -6,6 +6,7 @@ import file from '../models/kestrel-one.json' with { type: 'json' };
 import hoverFile from '../models/curve-hover.json' with { type: 'json' };
 import { fitOne } from '../src/one.js';
 import { hover } from '../src/hover.js';
+import { fitRaces } from '../src/racefit.js';
 import curveFile from '../models/kestrel-curve.json' with { type: 'json' };
 import cases from './hover-cases.json' with { type: 'json' };
 import { BUILTIN, adultRunner, modelSet } from '../src/models.js';
@@ -56,7 +57,7 @@ assert.deepEqual(hoverWeights, hoverFile.weights);
 validateModel(downloaded);
 for (const breakModel of [
   (w) => w.heads.pop(), (w) => w.heads[0][0].w[0].pop(), (w) => { w.heads[1][1].b[0] = Infinity; },
-  (w) => w.race.mu[0].pop(), (w) => w.load.cov.pop(),
+  (w) => w.races.att.blocks[0].qkv.w[3].pop(), (w) => { w.races.cov[0][0] = -1; }, (w) => w.race.mu[0].pop(), (w) => w.load.cov.pop(),
 ]) {
   const copy = structuredClone(downloaded);
   breakModel(copy.weights);
@@ -78,12 +79,14 @@ for (const event of ['road5k','half','marathon']) {
   const out = await ask({ prs, event });
   assert.deepEqual(out.curve, example.curve);
   const { m } = cfg.oneEvents.find((e) => e.key === event);
-  const { sec, lo, hi } = out.prediction;
-  assert.deepEqual(out.curve.line.find(([d]) => m === d), [m,sec,lo,hi]);
+  const { sec, lo, hi, fit } = out.prediction;
+  assert.deepEqual(out.curve.line.find(([d]) => m === d), [m,sec,lo,hi,fit]);
+  assert.ok(fit < sec, 'a good day is faster than a typical race');
 }
 assert.ok((await ask({ prs, event: '1000', sex: 'f' })).curve.cs > 0);
 assert.equal(predictEvent(file, [{ key: '800', m: 800, sec: 139 }], { key: '800', m: 800, surf: 'track' }), null);
-for (const event of ['400','S2000','none']) await ask({ prs, event }, 400);
+for (const event of ['none','S5000']) await ask({ prs, event }, 400);
+for (const event of ['100','400','600','S2000']) assert.ok((await ask({ prs, event })).prediction.fit > 0);
 for (const date of [today, '2026-12-02', '2023-01-02', 'bogus']) {
   assert.equal((await ask({ prs: [{ ...prs[0], date }] })).prediction, null);
 }
@@ -126,8 +129,8 @@ for (const c of cases) {
   const raced = c.races.filter((r) => r.m >= 400 && (r.days ?? 365) <= 730);
   if (raced.length && one.used.hover) {
     const curveOnly = fitOne({ ...full.weights, hover: hoverFile.weights }, { races: c.races, runs: c.runs, male }).predict(1609.344, 'track');
-    const bare = modelSet({ race: BUILTIN.find((m) => m.id === 'kestrel/kestrel-curve') }, c.sex).raceAny(c.races.filter((r) => r.days !== null), { m: 1609.344, surf: 'track' });
-    if (bare && raced.every((r) => r.days != null)) assert.ok(Math.abs(curveOnly.sec / bare.sec - 1) < 0.01, `mile left the Curve: ${curveOnly.sec} ${bare.sec}`);
+    const bare = fitRaces(full.weights.races, c.races.filter((r) => r.days == null || r.days >= 1 && r.days <= 730), male).predict(1609.344, 'track');
+    assert.ok(Math.abs(curveOnly.sec / bare.sec - 1) < 0.01, `mile left the race curve: ${curveOnly.sec} ${bare.sec}`);
   }
 }
 assert.ok(ordered > 300, `only ${ordered} points checked`);
@@ -135,11 +138,10 @@ assert.ok(ordered > 300, `only ${ordered} points checked`);
 const app = modelSet({}, 'm');
 const results = [{ m: 5000, sec: 1150, surf: 'track', days: 40 }, { m: 1600, sec: 320, surf: 'track', days: 20 }];
 const before = app.raceAny(results, { m: 10000, surf: 'track' }, '10K');
-// Without training (school age, unknown age), the app's results are all track, so One answers within 0.5% of the Curve.
-const curveApp = modelSet({ race: BUILTIN.find((m) => m.id === 'kestrel/kestrel-curve') }, 'm');
+// Without training (school age, unknown age), the app's results are all track, so One is the race curve.
 for (const m of [800, 1609.344, 5000, 10000]) {
-  const a = app.raceAny(results, { m, surf: 'track' }).sec, b = curveApp.raceAny(results, { m, surf: 'track' }).sec;
-  assert.ok(Math.abs(a / b - 1) < 0.005, `school-age estimate left the Curve at ${m}: ${a} ${b}`);
+  const a = app.raceAny(results, { m, surf: 'track' }).sec, b = fitRaces(full.weights.races, results, 1).predict(m, 'track').sec;
+  assert.ok(Math.abs(a / b - 1) < 0.005, `school-age estimate left the race curve at ${m}: ${a} ${b}`);
 }
 assert.ok(!adultRunner({ class_year: 'Junior', settings: '{"profile":{"birth_year":1980}}' }) && !adultRunner({}) && adultRunner({ class_year: 'Adult' }) && adultRunner({ settings: '{"profile":{"birth_year":1990}}' }), 'who counts as an adult');
 app.useLog(Array.from({ length: 40 }, (_, i) => ({ m: 8000, sec: 2400, days: 2 * i + 1 })));

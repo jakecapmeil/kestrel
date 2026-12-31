@@ -35,7 +35,7 @@ Unless stated otherwise, errors below are mean absolute percentage errors in rac
 
 ## Kestrel Curve v1 (`kestrel-curve.json`)
 
-- **Task:** race time for 800 m and up, from any earlier results. Default race model in the Lab.
+- **Task:** race time for 800 m and up, from any earlier results. 
 - **How:** one speed-duration curve per runner with four numbers (critical speed, top speed, D′ and an endurance fade), each with an error, fitted to all their results at once. A small set encoder adjusts how much each result counts and goes quiet for runners far from the average. 7,094 weights. A longer race never comes out at a faster pace. The method is in [research/evidence-adds.md](../research/evidence-adds.md).
 - **Trained on:** NRCD v2.0.0 collegiate results (Zenodo record 20578527, CC BY 4.0). None of the runners used for testing that we could match is in it.
 - **How good:** 4.11% on the frozen NRCD test set (KestrelPredict-Lite on the same races: 4.39%, Riegel 5.76%). Boosted trees that also see how old each result is reach 4.06%, a tie. On 2,796 races of recreational runners, a group nothing was fitted on, 5.79%, against 6.35% for Riegel, 6.51% for those trees and 6.99% for Lite. That survey has no dates, and against trees fitted without them the lead is about half a point (0.47 on its open half). The 80% range held 78.5% and 81.2%. Neither test was untouched: earlier weights, which had learned from the wrong sex for 45% of the rows, had been scored on the first twice and on the second three times.
@@ -51,11 +51,17 @@ Unless stated otherwise, errors below are mean absolute percentage errors in rac
 - **Limits:** adults who ran a World Marathon Major and posted their training.
 - **Weights licence:** CC BY 4.0. Credit the BMClab dataset (Figshare 16620238).
 
-## Kestrel One v2 (`kestrel-one.json`)
+## Kestrel One v3 (`kestrel-one.json`)
 
-The default for race times and the marathon. [How it chooses, and the held-out comparison](../research/one/V2.md). The notes below about training data and limits still apply to its head; watch logs are read with Curve Hover.
+The default for every distance, from the sprints to the marathon. [What changed, how it was tested, and what did not help](../research/one/v3/README.md) · [how it chooses between races and training](../research/one/V2.md)
 
-[Try in Lab](https://kestrel.jakecapmeil.workers.dev/lab/#/m/kestrel%2Fkestrel-one/try) · [Architecture, API and local use](../research/one/USAGE.md)
+- **Two answers.** `fit` is what the runner could run today with nothing going wrong, and the app leads with it. `sec` is the middle of the races they would actually run, and `lo` to `hi` holds 80% of those. About one race in four or five beats `fit`.
+- **Reading results.** One curve per runner from 55 m to the marathon. Results that are old together are treated as wrong together, a start cost separates the sprints, and a runner can be better at one distance or on one surface than the curve allows. A small attention network (69,391 weights) decides how much each result counts. The calculation is in [src/racefit.js](../src/racefit.js).
+- **How good, results only.** On 11,331 races by 1,865 college club runners it never saw: 3.73% error, 80% range held 82.1%. On the 10,827 both could answer, 3.77% against 3.81% for v2 (gain 0.04 points, 95% interval 0.01 to 0.07). Nearly all of the gain is in the sprints: 60-200 m 2.83% against 3.26%, 300-600 m 3.41% against 3.79%. From 800 m up it is a tie, and at 5K it is 0.05 points worse. On 2,796 results of recreational runners, 5.61% against 5.79% for the Kestrel Curve.
+- **Limits.** College club runners are most of the evidence. High-school runners are untested, except for one. It has never seen a slow runner's sprint, so those rows are guesses and marked low confidence. Every setting was chosen on other runners, but the college test set was scored three times while the model was being finished.
+- **Licence note.** NRCD v2.0.0 was marked CC BY 4.0 on Zenodo and in its own datasheet when it was downloaded on 29 December 2026. Later that day the Zenodo page was changed to CC BY-NC 4.0; the datasheet inside still says CC BY 4.0. Its test runners come from v2.1.0, which is used for scoring only.
+
+The notes below are about the other parts, which are unchanged from v2.
 
 - **Status** — Default. It picks or blends the Kestrel Curve, Curve Hover, its own head and a training-load model by distance and evidence; the ranges are provisional.
 - **Inputs** — Prior results, dated runs or both. The head is two frozen encoders and three small adjustment networks (22,852 numeric entries in the file); Curve Hover's weights are added at load time.

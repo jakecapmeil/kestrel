@@ -109,7 +109,8 @@ function builtinReadme(m) {
   if (m.kind === 'unified-curve') return [
     m.description,
     '**How it works**',
-    'It answers with whatever tested best on what you have. Races only: the Kestrel Curve, moved slightly for road results. Races and runs: the Curve up to the mile; from 5K, mostly Curve Hover with a small part of One\'s own head. Training alone: Curve Hover to the half marathon and the training-load model at the marathon. In your account, watch runs change race estimates only for adults.',
+    'It answers with whatever tested best on what you have. Races only: one curve from 55 m to the marathon, fitted to all of your results. Results that are old together are treated as wrong together, and an attention network decides how much each one counts. Races and runs: that curve up to the mile; from 5K, mostly Curve Hover. Training alone: Curve Hover to the half marathon and the training-load model at the marathon. In your account, watch runs change race estimates only for adults.',
+    'Each answer has two times. The first is what you could run with nothing going wrong. The second is a typical race, which is slower because races go wrong more often than they go surprisingly right.',
     '**What we tested**',
     'On 881 races from 279 adult runners that none of its parts were trained on, its error matched Curve Hover (4.51%, over the 568 targets with an earlier race) against 5.87% for the Kestrel Curve. On 2,796 recreational race results without watch logs it was 5.31% against 5.79%.',
     '**Limits**',
@@ -178,7 +179,7 @@ async function viewLab() {
       <h2>Model kinds</h2>
       <dl class="lab-kv">
         <dt>Speed-curve</dt><dd>One curve of speed against time for each runner, fitted to all their results. A longer race never comes out at a faster pace.</dd>
-        <dt>Unified-curve</dt><dd><a href="#/m/kestrel%2Fkestrel-one/try">Kestrel One</a>, the default for race times and the marathon. It reads races, training or both and answers every distance from 800 m up.</dd>
+        <dt>Unified-curve</dt><dd><a href="#/m/kestrel%2Fkestrel-one/try">Kestrel One</a>, the default for race times and the marathon. It reads races, training or both and answers every distance from the sprints to the marathon, with what you could run on a good day and what a typical race would be.</dd>
         <dt>Curve-hover</dt><dd>One front door for whatever you have. Races only: the Kestrel Curve. Runs too: one curve fitted to both, which says how much each was trusted.</dd>
         <dt>Load-curve</dt><dd>The same kind of curve for the marathon, from training days and 26 weeks of load.</dd>
         <dt>Router</dt><dd>Sorts chat questions: a card with your numbers, or the coach. One part picks the card, the other can only rule cards out.</dd>
@@ -336,7 +337,7 @@ async function viewModel(id, tab = 'card') {
     : m.task === 'marathon'
     ? `curl -X POST ${location.origin}/api/v1/predict \\\n  -H "Authorization: Bearer kst_YOUR_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","training":[{"date":"2026-10-01","miles":8,"minutes":64}]}'`
     : `curl -X POST ${location.origin}/api/v1/predict \\\n  -H "Authorization: Bearer kst_YOUR_KEY" -H "Content-Type: application/json" \\\n  -d '{"model":"${m.id}","event":"5000","prs":[{"event":"1600","time":"5:05.3"}]}'`;
-  const events = (historyEvents || []).filter((e) => isOne ? e.m >= 800 : e.task === m.task);
+  const events = (historyEvents || []).filter((e) => isOne || e.task === m.task);
   const chips = html`${m.task ? html`<span class="lab-chip">${TASK_LABEL[m.task] || m.task}</span>` : ''}${m.kind ? html`<span class="lab-chip">${KIND_LABEL[m.kind] || m.kind}</span>` : ''}${m.license ? html`<span class="lab-chip">${m.license}</span>` : ''}${m.builtin ? html`<span class="lab-chip builtin">Kestrel</span>` : ''}${m.visibility === 'private' ? html`<span class="lab-chip private">Private</span>` : ''}${m.base_model ? html`<span class="lab-chip red">fine-tuned from ${m.base_model}</span>` : ''}`;
   let body = html``;
   if (tab === 'card') {
@@ -548,17 +549,18 @@ function hoverView(o) {
 }
 
 function oneView({ prediction, curve, used, note }, event) {
-  const names = { 800: '800 m', 1000: '1,000 m', 1500: '1,500 m', 1609.344: 'Mile', 3000: '3,000 m', 5000: '5K', 10000: '10K', 21097.5: 'Half marathon', 42195: 'Marathon' };
+  const names = { 100: '100 m', 200: '200 m', 400: '400 m', 800: '800 m', 1000: '1,000 m', 1500: '1,500 m', 1609.344: 'Mile', 3000: '3,000 m', 5000: '5K', 10000: '10K', 21097.5: 'Half marathon', 42195: 'Marathon' };
+  const good = curve.line.some((r) => r[4]);
   const surfaces = { road: 'Road', track: 'Track', indoor: 'Indoor track', xc: 'Cross-country' };
   const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  return html`<div class="lab-result">${fmtTime(prediction.sec)}</div>
-    <p>${event.label} · Provisional 80% range ${fmtTime(prediction.lo)} to ${fmtTime(prediction.hi)}</p>
+  return html`<div class="lab-result">${fmtTime(prediction.fit || prediction.sec)}</div>
+    <p>${event.label}${prediction.fit ? html` on a good day · A typical race would be ${fmtTime(prediction.sec)}` : ''} · 80% of races from ${fmtTime(prediction.lo)} to ${fmtTime(prediction.hi)}</p>
     <p class="k-small">Based on ${count(used.races, 'race')} and ${count(used.runs, 'run')}. ${note}</p>
     ${curveView(curve)}
-    <p class="k-small">${surfaces[curve.surface]} equivalents. Faster pace is at the top. Shading shows the provisional range.</p>
-    <table class="lab-table lab-one"><thead><tr><th>Distance</th><th>Time</th><th>Pace/mi</th></tr></thead>
-      <tbody>${curve.line.map(([m, sec]) => html`<tr ${m === event.m ? raw('aria-current="true"') : ''}>
-        <td>${names[m] || event.label}</td><td>${fmtTime(sec)}</td><td>${fmtTime(sec * 1609.344 / m)}</td>
+    <p class="k-small">${surfaces[curve.surface]} equivalents. The line is a typical race, faster at the top, and the shading holds 80% of races.</p>
+    <table class="lab-table lab-one"><thead><tr><th>Distance</th>${good ? raw('<th>Good day</th><th>Typical</th>') : raw('<th>Time</th>')}<th>Pace/mi</th></tr></thead>
+      <tbody>${curve.line.map(([m, sec, , , fit]) => html`<tr ${m === event.m ? raw('aria-current="true"') : ''}>
+        <td>${names[m] || event.label}</td>${good ? html`<td>${fmtTime(fit || sec)}</td>` : ''}<td>${fmtTime(sec)}</td><td>${fmtTime((fit || sec) * 1609.344 / m)}</td>
       </tr>`)}</tbody>
     </table>
     ${Number.isFinite(curve.cs) ? html`<details><summary>How the curve fits</summary>
@@ -735,7 +737,7 @@ A model is one JSON file:
 - \`lite-trees\`: gradient-boosted trees over KestrelPredict-Lite's 21 features (race). Use this to fine-tune Lite.
 - \`short-pairs\`: one log-log line per event pair (short).
 - \`marathon-trees\`: trees over 15 training features (marathon).
-- \`unified-curve\` (race and marathon): Kestrel One, the default. Call it with earlier PRs, dated runs or both. Use \`marathon\` as the event for a marathon. The response includes all distances.
+- \`unified-curve\` (race, short and marathon): Kestrel One, the default for every race. Call it with earlier PRs, dated runs or both. Use \`marathon\` as the event for a marathon. \`sec\` is a typical race, \`fit\` is what the runner could run on a good day, \`lo\` and \`hi\` hold 80% of races. The response includes all distances.
 - \`speed-curve\` (race) and \`load-curve\` (marathon): one speed-duration curve per runner. Add \`"date"\` to each PR and it knows how old they are; with a \`"sex"\`, the answer includes the curve.
 - \`router\` (task \`route\`): sorts chat questions. Send \`"text"\` instead of PRs.
 - \`llm\` (task \`coach\`): a card for an open-weight language model. It points at weights on Hugging Face or Ollama and holds the tier (lite, standard, pro), parameters, memory needed, licence and eval scores. It is never used for a prediction.

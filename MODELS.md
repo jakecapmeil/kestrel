@@ -116,14 +116,17 @@ The same kind of curve from training alone. The best runs of the last 26 weeks a
 
 Limits: as above, with `b` up to 1, `t` up to 50 and `age` up to 3.
 
-### `unified-curve` (task `race`, experimental)
+### `unified-curve` (tasks `race`, `short` and `marathon`)
 
-[Kestrel One](research/one/USAGE.md) is the default for race times and the marathon, and also reads Curve Hover ([how v2 chooses](research/one/V2.md)). An earlier performance at the requested distance is usable evidence in a forecast. The Workbench hides the target PR during evaluation.
+[Kestrel One](research/one/USAGE.md) is the default for sprints, race times and the marathon ([how v3 works](research/one/v3/README.md), [how it weighs races against training](research/one/V2.md)). An earlier performance at the requested distance is usable evidence in a forecast. The Workbench hides the target PR during evaluation.
+
+A prediction can carry two times: `sec`, the middle of what race day tends to bring, and `fit`, what the runner can do when nothing goes wrong. `lo` and `hi` are an 80% range around `sec`.
 
 - `weights.race` holds four-coordinate `speed-curve` weights. `weights.load` holds four-coordinate `load-curve` weights.
-- `weights.heads` contains three networks, each an array of two layers with a row-major `w` matrix and a `b` vector. Shapes are 24 × 26 and 2 × 24. Both layers use tanh. Every weight and bias must be finite with magnitude at most 100.
-- The networks read ten race features and sixteen training features, independent of the query event. Their mean output adjusts log critical speed and the fade coordinate. The same fitted curve gives all times on a surface.
-- `curve.line` contains rows of metres, seconds, lower seconds and upper seconds. The range is provisional. With training alone the marathon is the only tested distance.
+- `weights.heads` contains three networks, each an array of two layers with a row-major `w` matrix and a `b` vector. Shapes are 24 × 26 and 2 × 24. Both layers use tanh. Every weight and bias must be finite with magnitude at most 100. They read ten race features and sixteen training features, and adjust log critical speed and the fade coordinate of the load curve.
+- `weights.hover` (optional) holds `curve-hover` weights, used from 5K up when there are training runs.
+- `weights.races` (optional) is the race curve from 55 m to the marathon (`src/racefit.js`). `mu`, `cov`: the average runner and the spread between runners. `off`, `ground`: how road, cross-country, indoor and steeple differ from the track. `t0`: time lost at the start. `drift`, `rate`, `trend`: how fitness moves between races. `s`, `tau`, `ss`: the size and shape of a bad day. `att`: the attention network that decides how much each result counts, stored as whole numbers times `u`. `best`, `trust`, `grace`: a PR is taken as an already good day, and the curve is never slower than a race from the last `trust` days by more than `grace`. Without `races` the model falls back to `weights.race` and does not answer below 400 m.
+- `curve.line` contains rows of metres, `sec`, `lo`, `hi` and, when there are races, `fit`. With training alone the marathon is the only tested distance.
 
 ### `curve-hover` (task `race`)
 

@@ -63,7 +63,7 @@ for (const [file, bad] of [[race, [{ mu: [] }, { cov: [[1]] }, { enc: {} }, { s:
     event_models: { 'race:5K': 'kestrel/vdot' } };
   const prior = modelSet(await pickedModels(null, 'runner', JSON.stringify(pick)), 'm');
   ok(empty.ids.race === 'kestrel/kestrel-one' && empty.ids.marathon === 'kestrel/kestrel-one', 'wrong default models');
-  ok(empty.ids.short === 'kestrel/kestrelpredict-short' && !empty.ids.course, 'unrelated defaults changed');
+  ok(empty.ids.short === 'kestrel/kestrel-one' && !empty.ids.course, 'wrong short default');
   ok(prior.ids.race === pick.models.race && prior.ids.marathon === pick.models.marathon && prior.ids['race:5K'] === 'kestrel/vdot', 'lost saved choices');
   const person = { sex: 'm', prs: JSON.stringify({ '1600': { time: '5:10', date: '2026-09-01' } }) };
   const workouts = Array.from({ length: 25 }, (_, i) => ({ date: new Date(Date.UTC(2026, 11, 28 - i * 3)).toISOString().slice(0, 10),

@@ -1,8 +1,8 @@
-# Kestrel One research-1
+# Using Kestrel One
 
 [Try Kestrel One in Lab](https://kestrel.jakecapmeil.workers.dev/lab/#/m/kestrel%2Fkestrel-one/try) or [download the weights](../../models/kestrel-one.json). Start with a prior race, or choose your own Kestrel log after signing in. The selected event sets the surface and highlights one estimate. Every row uses the same fit on that surface.
 
-The model is experimental. The [model card](../../models/README.md) reports the comparisons and dataset credits. A training-only forecast has been evaluated only at the marathon. All intervals are provisional.
+The [model card](../../models/README.md) reports the comparisons and dataset credits. A training-only forecast has been evaluated only at the marathon. All intervals are provisional.
 
 ## Make a forecast
 
@@ -18,11 +18,13 @@ Use the Lab trial without a key or send a POST to `/api/v1/predict` with your Ke
 }
 ```
 
-Use event keys from `oneEvents` in `/api/config`. Events under 800 m can be prior results only. Steeplechase is excluded. Up to 30 results and 500 runs are read. Dated performances must precede the forecast date. Results expire after 730 days and undated results count as one year old. Runs on recorded race days are excluded. For a signed-in runner, `"my_log": true` replaces supplied history with their own log as of today.
+Use event keys from `oneEvents` in `/api/config`. Every event from 55 m to the marathon can be a prior result or the target, steeplechases included. Sprints and steeplechases need at least one prior race. Up to 30 results and 500 runs are read. Dated performances must precede the forecast date. Results expire after 730 days and undated results count as one year old. Runs on recorded race days are excluded. For a signed-in runner, `"my_log": true` replaces supplied history with their own log as of today.
 
-`prediction` gives seconds and an interval for the selected event. Each `curve.line` row gives metres, predicted seconds and the two interval endpoints in seconds. If sex is unspecified, the model fits both priors, reports the geometric mean time and takes the outer interval endpoints. This case has no single set of fitted coordinates to display.
+`prediction` gives `sec` (a typical race), `lo` and `hi` (an 80% range) and, when there are races, `fit` (a race where nothing goes wrong). Each `curve.line` row gives metres and then the same numbers in that order. If sex is unspecified, the model fits both priors, reports the geometric mean time and takes the outer interval endpoints. This case has no single set of fitted coordinates to display.
 
 ## How the fit works
+
+With races, [the v3 race curve](v3/README.md) answers at every distance, blended with training as [V2.md](V2.md) describes. The steps below are the load curve and its adjustment, which carry forecasts from training and the longer road races.
 
 1. [Kestrel Curve](../../src/curve.js) fits dated results with a set encoder and a prior over four coordinates. The coordinates describe critical speed, speed reserve, distance reserve and endurance fade.
 2. Curve Marathon combines daily runs, up to three strong efforts per distance band and a 32-unit GRU over 26 weeks. It needs 15 days of at least 1 km in the past 112 days and a usable effort in the 3–45 km bands. With no prior race, this fit supplies all four coordinates and preserves the production marathon time.

@@ -8,7 +8,7 @@
 //   speed-curve     race      Kestrel Curve format: one speed-duration curve per runner (src/curve.js), fitted to all their results.
 //   curve-hover     race      Curve Hover format (src/hover.js): the Kestrel Curve when there are only races, one fit of races and runs when there is a log.
 //   load-curve      marathon  the same kind of curve from training days plus 26 weeks of load.
-//   unified-curve   race      Kestrel One, an experimental Lab fit from races and/or runs through marathon distance.
+//   unified-curve   race      Kestrel One (src/one.js): races, runs or both, for every distance from the sprints to the marathon.
 //   router          route     Windhover format (src/train/windhover.js): which questions a card can answer.
 //   riegel          race | short   t2 = t1 * (d2/d1)^exponent from the nearest PR, with a log-SD for the range.
 //
@@ -29,7 +29,7 @@ import HOVER from '../models/curve-hover.json' with { type: 'json' };
 import WINDHOVER from '../models/windhover.json' with { type: 'json' };
 import { fitCurve, loadCurve, describe, speedScore, curveProblem } from './curve.js';
 import { hover, hoverProblem } from './hover.js';
-import { fitOne, oneProblem } from './one.js';
+import { bothWays, fitOne, oneProblem } from './one.js';
 import { routerProblem } from './train/windhover.js';
 
 // The platform's name, in one place. Server text uses it directly; /api/config hands it to the browser.
@@ -45,8 +45,8 @@ export const BUILTIN = [CURVE, CURVE_MARATHON, ONE_FULL, HOVER, LITE, SHORT, MAR
 // and an athlete picks one model per purpose. `model: false` purposes are not weight files: coaching is powered by
 // a provider (free Gemini, your own key, or a local model) chosen in Providers, never stored with a model.
 export const PURPOSES = {
-  race: { group: 'Predict', label: 'Race times, 800 m and up (track, cross country, road)', model: true },
-  short: { group: 'Predict', label: 'Sprints, 400-1000 m and steeplechase', model: true },
+  race: { group: 'Predict', label: 'Race times, 400 m and up (track, cross country, road)', model: true },
+  short: { group: 'Predict', label: 'Sprints, 600 m, 1000 m and steeplechase', model: true },
   marathon: { group: 'Predict', label: 'Marathon from your training log', model: true },
   // Any course in the catalogue (src/train/courses.js, built in or added by people) can have its own model, per course or per distance.
   course: { group: 'Course', label: 'What a flat-course time is worth on a course (Van Cortlandt, Franklin Park, ...)', model: true },
@@ -58,7 +58,7 @@ export const PURPOSES = {
 export const TASKS = Object.fromEntries(Object.entries(PURPOSES).filter(([, p]) => p.model).map(([k, p]) => [k, p.label]));
 // No default for `course`: a course with no model keeps its catalogue factor (Van Cortlandt 1.055, other cross-country 1.025).
 export const DEFAULTS = {
-  race: 'kestrel/kestrel-one', short: 'kestrel/kestrelpredict-short', marathon: 'kestrel/kestrel-one',
+  race: 'kestrel/kestrel-one', short: 'kestrel/kestrel-one', marathon: 'kestrel/kestrel-one',
 };
 // Curve Hover, and so Kestrel One's reading of watch logs, was tested on adults only. A school-age runner's easy days read as lost
 // fitness, so their training does not move race estimates, and an unknown age counts as school age.
@@ -68,8 +68,8 @@ export function adultRunner(person) {
   if (person?.class_year === 'Adult' || person?.class_year === 'College') return true;
   return !person?.class_year && born != null && new Date().getFullYear() - born >= 19;
 }
-// The purposes a model can be picked for: its own, and the marathon too for Kestrel One, which covers every distance.
-export const tasksOf = (m) => (m.kind === 'unified-curve' ? ['race', 'marathon'] : [m.task]);
+// The purposes a model can be picked for: its own, and every prediction for Kestrel One, which covers every distance.
+export const tasksOf = (m) => (m.kind === 'unified-curve' ? ['race', 'short', 'marathon'] : [m.task]);
 export const fits = (m, task) => tasksOf(m).includes(task);
 // Slots: a purpose can also be overridden per event, so an athlete can run the 5K on one model and the 1600 on
 // another. A slot is `purpose:event` (`race:5K`, `short:600`); the event keys are Fitness States' own. A slot with
@@ -351,7 +351,7 @@ const bothSexes = (one, sex) => {
   if (sex) return one(sex === 'm' ? 1 : 0);
   const a = one(0);
   const b = one(1);
-  return a && b ? { ...b, sec: Math.sqrt(a.sec * b.sec), lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi) } : null;
+  return a && b ? { ...b, ...bothWays(a, b) } : null;
 };
 const sound = (r) => (r && [r.sec, r.lo, r.hi].every((x) => Number.isFinite(x) && x > 0) ? r : null);
 
@@ -494,8 +494,7 @@ export function predictEvent(model, prs, ev, sex) {
   if (model.kind === 'vdot') return vdotPredict(w, others.filter((p) => !p.steeple), ev);
   if (model.kind === 'speed-curve') return curvePredict(w, others.filter((p) => !p.steeple), ev, sex);
   if (model.kind === 'unified-curve') {
-    if (ev.steeple || ev.m < 400) return null;
-    return bothSexes((male) => fitOne(w, { races: others, male })?.predict(ev.m, ev.surf), sex);
+    return bothSexes((male) => fitOne(w, { races: others, male })?.predict(ev.m, ev.surf, !!ev.steeple), sex);
   }
   if (model.kind === 'curve-hover') return hoverPredict(model, { races: others.filter((p) => !p.steeple) }, ev, sex); // results alone: the Kestrel Curve's own answer
   if (model.kind === 'lite-trees') {
@@ -702,7 +701,7 @@ export function modelSet(picked = {}, sex = '') {
   // One fit per model and set of results. A run that is also one of the results counts once, as the result.
   const logFit = (model, results) => {
     if (fittedLog?.results === results && fittedLog.model === model) return fittedLog.by;
-    const races = onceEach(results).filter((r) => !r.steeple).map((r) => (r.days == null ? r : { ...r, days: Math.max(1, Math.round(r.days)) }));
+    const races = onceEach(results).filter((r) => !r.steeple || model.kind === 'unified-curve').map((r) => (r.days == null ? r : { ...r, days: Math.max(1, Math.round(r.days)) }));
     const runs = training.filter((w) => !races.some((r) => r.days === w.days && Math.abs(r.m / w.m - 1) < 0.05));
     const male = sex === 'm' ? 1 : sex === 'f' ? 0 : undefined;
     const by = model.kind === 'unified-curve' ? [fitOne(model.weights, { races, runs, male })]
@@ -711,15 +710,21 @@ export function modelSet(picked = {}, sex = '') {
     return by;
   };
   const fromLog = (model, results, target) => {
-    const all = logFit(model, results).map((f) => sound(f?.predict(target.m, target.surf)));
+    const all = logFit(model, results).map((f) => sound(f?.predict(target.m, target.surf, !!target.steeple)));
     if (all.length === 1) return all[0];
     const [a, b] = all;
-    return a && b ? { sec: Math.sqrt(a.sec * b.sec), lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi) } : null;
+    return a && b ? bothWays(a, b) : null;
   };
 
-  // results: [{ m, sec, surf, days? }]  target: { m, surf }  event: Fitness event key -> { sec, lo, hi, buckets } | null
+  // Only Kestrel One reads sprints and steeplechases as evidence for other distances. The rest get the results from 400 m up.
+  const long = new WeakMap();
+  const longOnly = (results) => { if (!long.has(results)) long.set(results, results.some((r) => r.steeple || r.m < 400) ? results.filter((r) => !r.steeple && r.m >= 400) : results); return long.get(results); };
+
+  // results: [{ m, sec, surf, days?, steeple? }]  target: { m, surf }  event: Fitness event key -> { sec, lo, hi, buckets, fit? } | null
+  // sec is the middle of the races the runner would run. fit, from models that tell the two apart, is what they could run if nothing goes wrong.
   function raceAny(results, target, event) {
     const model = forSlot('race', event, race);
+    if (model.kind !== 'unified-curve') results = longOnly(results || []);
     const clean = (results || []).filter((r) => r && r.m > 0 && r.sec > 0);
     if (!clean.length) return null;
     if (model.kind === 'riegel') { const r = riegelPredict(model.weights, clean, target); return r && { ...r, buckets: 1 }; }
@@ -741,9 +746,15 @@ export function modelSet(picked = {}, sex = '') {
     return { sec: Math.sqrt(a.sec * b.sec), lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi), buckets };
   }
 
+  // The short events straight from the results, for a model that reads them. null: ask shortAny.
+  function shortFrom(results, target, event) {
+    const model = forSlot('short', event, short);
+    return model.kind === 'unified-curve' && results.length ? fromLog(model, results, target) : null;
+  }
+
   // sources: [{ ev, sec, extra }]  target: short event key  event: Fitness event key -> { sec, lo, hi, sd, n } | null
   function shortAny(sources, target, event) {
-    const model = forSlot('short', event, short);
+    const chosen = forSlot('short', event, short), model = chosen.kind === 'unified-curve' ? SHORT : chosen;
     if (model.kind === 'riegel') {
       const tm = SHORT_METERS[target];
       if (!tm) return null;
@@ -770,7 +781,7 @@ export function modelSet(picked = {}, sex = '') {
     const curveModel = race.kind === 'speed-curve' ? race : race.kind === 'unified-curve' ? { weights: race.weights.race } : race.kind === 'curve-hover' ? CURVE : null;
     if (!curveModel || !sex || !results?.length) return null;
     const male = sex === 'm' ? 1 : 0;
-    const shape = curveOf(curveModel, results, male);
+    const shape = (race.kind === 'unified-curve' && logFit(race, results)[0]?.shape) || curveOf(curveModel, longOnly(results), male);
     const f = readsRuns(race) ? { predict: (d) => fromLog(race, results, { m: d, surf: 'track' }) } : shape;
     const five = shape && sound(f.predict(5000));
     return five ? { ...describe(shape.z, shape.P), score: speedScore(five.sec, male), score_range: [speedScore(five.hi, male), speedScore(five.lo, male)],
@@ -794,7 +805,7 @@ export function modelSet(picked = {}, sex = '') {
   const toFlatSec = (course, courseSec, m, factor = 1) => { const mod = courseModel(course, m); return mod ? toFlat(mod.weights, courseSec, sex) : courseSec / factor; };
 
   return {
-    useLog, raceAny, shortAny, marathon: marathonFrom, curveNumbers,
+    useLog, raceAny, shortAny, shortFrom, marathon: marathonFrom, curveNumbers,
     shortSource: (m, sec) => shortSourceIn(shortEvents, m, sec),
     toCourse: toCourseSec, toFlat: toFlatSec,
     // The time ratio course/flat for a run of this many seconds (conditionsOf multiplies by it).

@@ -240,7 +240,7 @@ div.kv-runh{cursor:default;}
 .kv-frow.course{color:var(--text-2);}
 .kv-fgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px;}
 .kv-fgrid .kv-frow{grid-template-columns:1.3fr 1fr .9fr;}
-.kv-fgrid .kv-frow .tm small,.kv-fgrid .kv-frow .pc b{display:none;}
+.kv-fgrid .kv-frow .pc b{display:none;}
 @media (max-width:700px){ .kv-fgrid{grid-template-columns:minmax(0,1fr);} .kv-frow{grid-template-columns:1.2fr 1fr 1fr;gap:6px;} .kv-frow .tm{font-size:var(--fs-md);} .kv-frow .pc{font-size:var(--fs-xs);} }
 .kv-conf{width:8px;height:8px;border-radius:var(--r-xs);display:inline-block;flex:none;background:var(--positive);}
 .kv-conf.medium{background:#c98a0a;} .kv-conf.low{background:var(--ink-300, #b9b6ae);} .kv-conf.course{background:none;border:1.5px dashed var(--text-2);width:7px;height:7px;}
