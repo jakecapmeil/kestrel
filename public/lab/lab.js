@@ -369,7 +369,7 @@ async function viewModel(id, tab = 'card') {
           </form><div id="tryOut"></div></section>`
       : m.task === 'marathon'
       ? html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">${m.kind === 'load-curve' ? 'This model reads up to 26 weeks of training and needs 15 running days in the last 16 weeks.' : 'This model reads your recent training.'} Use this model in your account to see it on your own log, or call it through the API with your training days.</p></section>`
-      : html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">${isOne ? 'Enter earlier results or use your own log. Every estimate comes from one curve. Dates help the model weigh recent races. Leave out today’s results.' : isHover ? 'Give it what you have. With results only it is the Kestrel Curve. With your Kestrel log it reads your runs too, and says how much each kind of clue counted.' : 'Enter one or more results; the model predicts the event you pick, with its 80% range.'}</p>
+      : html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">${isOne ? 'Enter earlier results or use your own log. Dates help the model weigh recent races. Leave out today’s results.' : isHover ? 'Give it what you have. With results only it is the Kestrel Curve. With your Kestrel log it reads your runs too, and says how much each kind of clue counted.' : 'Enter one or more results; the model predicts the event you pick, with its 80% range.'}</p>
           <form id="tryForm">
             ${isHover || isOne ? html`<label class="k-check"><input type="checkbox" id="tryLog"> Use my Kestrel log ${isOne ? '(dated results and training runs)' : '(races, runs and heart rate)'} instead of the results below</label>` : ''}
             <div id="tryHistory">
@@ -735,7 +735,7 @@ A model is one JSON file:
 - \`lite-trees\`: gradient-boosted trees over KestrelPredict-Lite's 21 features (race). Use this to fine-tune Lite.
 - \`short-pairs\`: one log-log line per event pair (short).
 - \`marathon-trees\`: trees over 15 training features (marathon).
-- \`unified-curve\` (race and marathon): Kestrel One, the default. Call it with earlier PRs, dated runs or both. Use \`marathon\` as the event for a marathon. The response includes all distances on one curve.
+- \`unified-curve\` (race and marathon): Kestrel One, the default. Call it with earlier PRs, dated runs or both. Use \`marathon\` as the event for a marathon. The response includes all distances.
 - \`speed-curve\` (race) and \`load-curve\` (marathon): one speed-duration curve per runner. Add \`"date"\` to each PR and it knows how old they are; with a \`"sex"\`, the answer includes the curve.
 - \`router\` (task \`route\`): sorts chat questions. Send \`"text"\` instead of PRs.
 - \`llm\` (task \`coach\`): a card for an open-weight language model. It points at weights on Hugging Face or Ollama and holds the tier (lite, standard, pro), parameters, memory needed, licence and eval scores. It is never used for a prediction.
@@ -997,7 +997,7 @@ async function viewPurposes() {
     return true;
   }, btn);
   $lab.querySelectorAll('[data-pick]').forEach((sel) => { sel.onchange = async () => { if (await save({ models: { [sel.dataset.pick]: sel.value } }, sel)) viewPurposes(); }; });
-  $lab.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = async () => { if (await save({ models: { [b.dataset.reset]: L.cfg.defaults[b.dataset.reset] } }, b)) viewPurposes(); }; });
+  $lab.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = async () => { if (await save({ models: { [b.dataset.reset]: '' } }, b)) viewPurposes(); }; });
   $lab.querySelectorAll('[data-slot]').forEach((sel) => { sel.onchange = async () => { if (await save({ event_models: { [sel.dataset.slot]: sel.value } }, sel)) viewPurposes(); }; });
   if ($('setupApply')) {
     $('setupApply').onclick = async (e) => {

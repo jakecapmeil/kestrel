@@ -2515,9 +2515,22 @@ window.kestrelRenderSettings = async () => {
     const labels = { race: 'Race times (800 m and up)', short: 'Sprints and steeple', marathon: 'Marathon' };
     const lists = await attempt(() => Promise.all(Object.keys(labels).map((t) => api(`/api/models?task=${t}`))));
     if (lists) {
-      const nameOf = (t, i) => { const m = lists[i].models.find((x) => x.id === K.me.models[t]); return m ? `${m.name} ${m.version}${m.builtin ? '' : ` · by ${m.owner}`}` : 'Kestrel default'; };
-      mb.innerHTML = html`${Object.keys(labels).map((t, i) => html`<div class="k-row spread"><div><div class="k-small u-m0">${labels[t]}</div><b>${nameOf(t, i)}</b></div><a class="k-btn small" href="/lab#/m/${encodeURIComponent(K.me.models[t])}">Open in Lab</a></div>`)}
-        <div class="k-row"><a class="k-btn small primary" href="/lab#/workbench">Test models on my PRs</a><a class="k-btn small" href="/lab#/models">Browse models</a></div>`.s;
+      const best = K.cfg.defaults || {};
+      const perEvent = Object.keys(K.me.event_models || {}).length;
+      const row = (t, i) => {
+        const cur = K.me.models[t], options = lists[i].models;
+        return html`<div class="k-row spread"><label class="k-small" for="kModel-${t}">${labels[t]}</label>
+          <select class="k-input" id="kModel-${t}" data-model="${t}">${options.some((m) => m.id === cur) ? '' : raw('<option value="" selected>Recommended (your pick is gone)</option>')}${options.map((m) => html`<option value="${m.id}" ${m.id === cur ? raw('selected') : ''}>${m.name} ${m.version}${m.builtin ? '' : ` · by ${m.owner}`}${m.id === best[t] ? ' (recommended)' : ''}</option>`)}</select></div>`;
+      };
+      mb.innerHTML = html`${Object.keys(labels).map(row)}
+        ${perEvent ? html`<p class="k-small">${perEvent} event${perEvent === 1 ? ' has its' : 's have their'} own model.</p>` : ''}
+        <div class="k-row"><a class="k-btn small" href="/lab#/purposes">Per event and courses</a><a class="k-btn small" href="/lab#/workbench">Test models on my PRs</a><a class="k-btn small" href="/lab#/models">Browse models</a></div>`.s;
+      mb.querySelectorAll('[data-model]').forEach((sel) => { sel.onchange = () => attempt(async () => {
+        K.me = await api('/api/me', { method: 'PUT', body: JSON.stringify({ models: { [sel.dataset.model]: sel.value } }) });
+        syncAi();
+        toast('Saved. Fitness recalculates with it.');
+        window.kestrelReload?.({ keepScreen: true });
+      }, sel); });
     }
   }
   const priv = $('kPrivacyBody');

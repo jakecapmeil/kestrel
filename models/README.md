@@ -57,8 +57,8 @@ The default for race times and the marathon. [How it chooses, and the held-out c
 
 [Try in Lab](https://kestrel.jakecapmeil.workers.dev/lab/#/m/kestrel%2Fkestrel-one/try) · [Architecture, API and local use](../research/one/USAGE.md)
 
-- **Status** — Default. One fit per runner answers every distance; the ranges are provisional.
-- **Inputs** — Prior results, dated runs or both. Two frozen encoders and three small adjustment networks share a single speed curve. The file contains 22,852 numeric entries.
+- **Status** — Default. It picks or blends the Kestrel Curve, Curve Hover, its own head and a training-load model by distance and evidence; the ranges are provisional.
+- **Inputs** — Prior results, dated runs or both. The head is two frozen encoders and three small adjustment networks (22,852 numeric entries in the file); Curve Hover's weights are added at load time.
 - **Evaluation** — On 2,796 recreational survey results from 1,150 runners, One scored 5.31% and Curve 5.79%. These results are undated. Each target was hidden, other races were assigned an age of 90 days, and a separate group from the same survey was used for training. Across 2,594 collegiate races from 674 runners, the errors were 4.12% and 4.11% respectively. With training alone both One and Curve Marathon scored 5.89% on 2,127 marathons.
 - **Limits** — These are retrospective comparisons. They include reused benchmarks and do not establish future performance. The training-only path extrapolates outside the marathon. Mixed histories have limited coverage of teenagers, women and track events. The intervals need separate calibration.
 - **Attribution** — CC BY 4.0. The frozen encoders use [NRCD v2.0.0](https://doi.org/10.5281/zenodo.20578527) and [BMClab](https://doi.org/10.6084/m9.figshare.16620238). The adjustments use the design split of the Vickers and Vertosick (2016) recreational running survey and development runners from [GoldenCheetah OpenData](https://osf.io/6hfpz/) (CC0).

@@ -7,7 +7,8 @@
 import { fitCurve, loadCurve, logTime, curveProblem, describe } from './curve.js';
 import { hover, hoverProblem } from './hover.js';
 
-// Fixed on development runners (research/one/blend.py) before the held-out runners were scored.
+// Fixed on development runners (research/one/blend.py) before the held-out runners were scored. On the development runners the
+// head never saw, its gain over Curve Hover alone is not distinguishable from zero (research/one/V2.md).
 const HEAD = 0.15, MILE = 1609.344, HALF = 21097.5;
 
 const clip = (x, lo = -3, hi = 3) => Math.max(lo, Math.min(x, hi));

@@ -224,8 +224,9 @@ async function updateMe(db, me, b) {
     const models = { ...(settings.models || {}) };
     for (const [task, id] of Object.entries(b.models || {})) {
       if (!TASKS[task]) throw new BadRequest(`Unknown task ${task}.`);
-      // `course` has no default model: an empty pick puts every course back on its catalogue factor.
-      if (task === 'course' && !id) { delete models.course; continue; }
+      // An empty pick, or the default itself, is not stored: the athlete follows the default when it changes.
+      // (`course` has none, so empty puts every course back on its catalogue factor.)
+      if (!id || id === DEFAULTS[task]) { delete models[task]; continue; }
       const m = await findModel(db, me.id, String(id));
       if (!m) throw new BadRequest('That model does not exist or is private.');
       if (!fits(m, task)) throw new BadRequest(`${m.name} is a ${m.task} model, not ${task}.`);

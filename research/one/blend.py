@@ -1,10 +1,18 @@
-import json, os, numpy as np
+import json, os, pickle, numpy as np
 D = os.path.expanduser('~/kestrel-lab-data/think27/one/h2h')
 oof = json.load(open(f'{D}/dev.hover-oof.json')); preds = json.load(open(f'{D}/dev.pred.json'))
 key = lambda s, m: (round(float(np.log(s)), 4), round(float(np.log(m)), 4))
 P = {key(r['sec'], r['m']): r for r in preds}
 rows = [(o, P.get((round(o['y'], 4), round(o['td'], 4)))) for o in oof]
 rows = [(o, p) for o, p in rows if p and p.get('one') and p.get('curve')]
+# One's shipped head was trained on the pilot's runners, who come from dev. They cannot judge the blend.
+people = pickle.load(open(os.path.expanduser('~/kestrel-lab-data/gc/dev.pkl'), 'rb'))
+pilot = {c['id'] for c in pickle.load(open(os.path.expanduser('~/kestrel-lab-data/think27/engine/run_cases.pkl'), 'rb'))}
+# o['who'] and p['id'] number runners differently; p['id'] indexes dev.pkl.
+assert len({(o['who'], p['id']) for o, p in rows}) == len({o['who'] for o, _ in rows})
+all_n = len(rows)
+rows = [(o, p) for o, p in rows if people[p['id']]['id'] not in pilot]
+print('dropped pilot-runner targets', all_n - len(rows), 'of', all_n, 'pilot runners', len(pilot))
 y = np.array([o['y'] for o, _ in rows]); h = np.array([o['p'] for o, _ in rows])
 one = np.log([p['one'] for _, p in rows]); c = np.log([p['curve'] for _, p in rows]); who = np.array([o['who'] for o, _ in rows]); m = np.exp([o['td'] for o, _ in rows])
 E = lambda q: 100 * np.abs(np.expm1(q - y))

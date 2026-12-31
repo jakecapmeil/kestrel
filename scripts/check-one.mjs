@@ -135,6 +135,12 @@ assert.ok(ordered > 300, `only ${ordered} points checked`);
 const app = modelSet({}, 'm');
 const results = [{ m: 5000, sec: 1150, surf: 'track', days: 40 }, { m: 1600, sec: 320, surf: 'track', days: 20 }];
 const before = app.raceAny(results, { m: 10000, surf: 'track' }, '10K');
+// Without training (school age, unknown age), the app's results are all track, so One answers within 0.5% of the Curve.
+const curveApp = modelSet({ race: BUILTIN.find((m) => m.id === 'kestrel/kestrel-curve') }, 'm');
+for (const m of [800, 1609.344, 5000, 10000]) {
+  const a = app.raceAny(results, { m, surf: 'track' }).sec, b = curveApp.raceAny(results, { m, surf: 'track' }).sec;
+  assert.ok(Math.abs(a / b - 1) < 0.005, `school-age estimate left the Curve at ${m}: ${a} ${b}`);
+}
 assert.ok(!adultRunner({ class_year: 'Junior', settings: '{"profile":{"birth_year":1980}}' }) && !adultRunner({}) && adultRunner({ class_year: 'Adult' }) && adultRunner({ settings: '{"profile":{"birth_year":1990}}' }), 'who counts as an adult');
 app.useLog(Array.from({ length: 40 }, (_, i) => ({ m: 8000, sec: 2400, days: 2 * i + 1 })));
 const after = app.raceAny(results, { m: 10000, surf: 'track' }, '10K');
