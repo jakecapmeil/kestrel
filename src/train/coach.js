@@ -580,7 +580,10 @@ export async function deleteHandRun(db, personId, id) {
   if (!isHandRun(id)) throw new CoachError('Only runs added by hand can be deleted. Delete a watch run on the watch.');
   const row = await db.prepare('SELECT date FROM workouts WHERE person_id = ? AND strava_id = ?').bind(personId, id).first();
   if (!row) throw new CoachError('That run is already gone.');
-  await db.prepare('DELETE FROM workouts WHERE person_id = ? AND strava_id = ?').bind(personId, id).run();
+  await db.batch([
+    db.prepare('DELETE FROM workouts WHERE person_id = ? AND strava_id = ?').bind(personId, id),
+    db.prepare('DELETE FROM run_tracks WHERE person_id = ? AND strava_id = ?').bind(personId, id),
+  ]);
   return { date: row.date };
 }
 

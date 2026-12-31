@@ -38,7 +38,7 @@ import { aiEnabled, askCoach, coachChat, askPlan, planChat, parseProfileText, as
 import { accountAi, setChoice, setChatModel, saveProvider, removeProvider, removeAll as removeAiAccount, keyFor as aiKeyFor, AiConfigError } from './train/aiconfig.js';
 import { modelList } from './train/aimodels.js';
 import { COURSE_DISTANCES, CourseError, listCourses, getCourse, coursesById, createCourse, setTracked, trackedOf, courseStats, parseCourseKey } from './train/courses.js';
-import { getTrack } from './train/tracks.js';
+import { getTrack, saveRecordedTrack } from './train/tracks.js';
 import { moduleMeta } from './train/modules.js';
 import { authorizeUrl as stravaAuthorizeUrl, handleCallback as stravaCallback, view as stravaView, saveSettings as stravaSave, disconnect as stravaDisconnect, pushRecent as stravaPush, setShoeResolver, StravaError } from './strava.js';
 import { feedActivities, setActivityPrivacy, friendsView, requestFriend, respondFriend, removeFriend, boardView, addBoardLink, deleteBoardLink, addStandard, deleteStandard, SocialError } from './social.js';
@@ -2884,6 +2884,8 @@ async function route(request, env, url) {
   // Add a run by hand, on any day up to today: one with no watch, or one the watch missed beside its other runs.
   if (path === '/api/log/run') {
     const run = await addHandRun(db, await loadPerson(db, me.id), b, today);
+    // The run is saved by now: a route that fails to store must not read as a failed save (a retry would add it twice).
+    if (b.track) await saveRecordedTrack(db, me.id, run.id, b.track).catch((err) => console.error('recorded track', err?.message || err));
     await refreshDayLine(db, me.id, run.date);
     const fitness = await recomputeFitness(db, me.id, today).catch(() => null);
     return json({ ok: true, ...run, new_prs: fitness?.new_prs || [] });

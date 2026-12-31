@@ -444,14 +444,21 @@
   // ---------------------------------------------------------------- getting it out
   const native = ()=> !!window.Capacitor?.isNativePlatform?.();
   const canShare = ()=>{ try{ return !!navigator.canShare?.({ files:[new File([''], 'a.jpg', { type:'image/jpeg' })] }); }catch(e){ return false; } };
-  // The phone apps' web view ignores downloads; there the share sheet's own Save Image does it.
-  const cantExport = ()=> native() && !canShare();
+  // The phone apps' web view ignores downloads; there the share sheet's own Save Image does it. Android's can't share
+  // files either, so it goes through the app's own share sheet (app builds from after December 24, 2026).
+  const sheet = ()=>{ const C = window.Capacitor; return native() && C.isPluginAvailable?.('Share') && C.isPluginAvailable('Filesystem') ? C.Plugins : null; };
+  const cantExport = ()=> native() && !canShare() && !sheet();
+  async function shareNative(file){
+    const data = await new Promise((ok, no)=>{ const r = new FileReader(); r.onload = ()=> ok(String(r.result).split(',')[1]); r.onerror = ()=> no(new Error('That didn’t work. Try again.')); r.readAsDataURL(file); });
+    const { uri } = await sheet().Filesystem.writeFile({ path:file.name, data, directory:'CACHE' });
+    try{ await sheet().Share.share({ files:[uri] }); }catch(e){ if(!/cancel/i.test(e?.message || '')) throw e; }
+  }
   async function out(how){
     const me = S;
     try{
       const file = S.file || await render();
       if(S !== me) return;
-      if(how === 'share'){ await navigator.share({ files:[file] }); return say(''); }
+      if(how === 'share'){ if(canShare()) await navigator.share({ files:[file] }); else await shareNative(file); if(S === me) say(''); return; }
       const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=> URL.revokeObjectURL(a.href), 4000);
       say('Saved.');
