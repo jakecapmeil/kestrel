@@ -4,7 +4,7 @@
 // the race (pr_checks), so the model's misses can be measured per event and per athlete, and retrained from the
 // inputs that were true at the time. The race itself is an input to every later estimate, so the match is always the
 // last snapshot strictly before the race date.
-import { parseTime, PR_FOR_ESTIMATE } from './fitness.js';
+import { parseTime, PR_FOR_ESTIMATE, EXTRA_EVENTS } from './fitness.js';
 
 const DAY = 86400000;
 // A snapshot older than this before the race is too stale to score the race against.
@@ -17,6 +17,15 @@ const addDays = (date, n) => new Date(Date.parse(date + 'T12:00:00Z') + n * DAY)
 const round1 = (n) => Math.round(n * 10) / 10;
 // The estimate row a PR key is scored against ('2000 SC' -> '2000SC'). Read at call time: fitness.js and this file import each other.
 const estimateFor = (prKey) => Object.keys(PR_FOR_ESTIMATE).find((est) => PR_FOR_ESTIMATE[est] === prKey);
+
+// Snapshot labels are strings for purposes and { name, version } for individual event picks.
+export function snapshotModel(models, event) {
+  const extra = EXTRA_EVENTS.find((e) => e.key === event);
+  const task = extra?.short ? 'short' : event === 'marathon' ? 'marathon' : 'race';
+  const key = event?.startsWith('course:') ? '5K' : event;
+  const override = models?.overrides?.[`${task}:${key}`];
+  return override ? [override.name, override.version].filter(Boolean).join(' ') : models?.[task] || null;
+}
 
 // The Fitness State as stored with each day: only what is needed to score it and retrain from it.
 export function snapshotOf(data) {
@@ -57,7 +66,7 @@ export async function recordPrChecks(db, personId, prs, today) {
     if (snap) {
       try {
         const s = JSON.parse(snap.estimates);
-        model = s.models?.race || null;
+        model = snapshotModel(s.models, estimateFor(event) || event);
         const row = s.est?.[estimateFor(event)];
         if (row) pred = { sec: row[0], lo: row[1], hi: row[2] };
         else if (typeof s.courses?.[event] === 'number') pred = { sec: s.courses[event], lo: null, hi: null };

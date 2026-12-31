@@ -35,7 +35,7 @@ All errors below are mean absolute error in percent of race time, on data the mo
 
 ## Kestrel Curve v1 (`kestrel-curve.json`)
 
-- **Task:** race time for 800 m and up, from any earlier results. Not the default: pick it in the Lab.
+- **Task:** race time for 800 m and up, from any earlier results. Default race model in the Lab.
 - **How:** one speed-duration curve per runner with four numbers (critical speed, top speed, D′ and an endurance fade), each with an error, fitted to all their results at once. A small set encoder adjusts how much each result counts and goes quiet for runners far from the average. 7,094 weights. A longer race never comes out at a faster pace. The method is in [research/evidence-adds.md](../research/evidence-adds.md).
 - **Trained on:** NRCD v2.0.0 collegiate results (Zenodo record 20578527, CC BY 4.0). None of the runners used for testing that we could match is in it.
 - **How good:** 4.11% on the frozen NRCD test set (KestrelPredict-Lite on the same races: 4.39%, Riegel 5.76%). Boosted trees that also see how old each result is reach 4.06%, a tie. On 2,796 races of recreational runners, a group nothing was fitted on, 5.79%, against 6.35% for Riegel, 6.51% for those trees and 6.99% for Lite. That survey has no dates, and against trees fitted without them the lead is about half a point (0.47 on its open half). The 80% range held 78.5% and 81.2%. Neither test was untouched: earlier weights, which had learned from the wrong sex for 45% of the rows, had been scored on the first twice and on the second three times.
@@ -44,7 +44,7 @@ All errors below are mean absolute error in percent of race time, on data the mo
 
 ## Kestrel Curve Marathon v1 (`kestrel-curve-marathon.json`)
 
-- **Task:** marathon time from the last 26 weeks of logged running (needs 15 running days in the last 16 weeks).
+- **Task:** default marathon prediction from up to 26 weeks of logged running (needs 15 running days in the last 16 weeks).
 - **How:** the same kind of curve in a separate model, with the best training runs as one-sided clues and a small recurrent network over weekly load that adds one more term. With no log that term is zero. 13,659 weights.
 - **Trained on:** BMClab long-distance running dataset, 2019 marathons with each runner's training logs (Figshare 16620238, CC BY 4.0). The logs were collected from a public social network by the dataset's authors.
 - **How good:** 5.83% on 2,127 held-out races (5.85% over three seeds), against 6.30% for KestrelPredict-Marathon's trees. Trees given the same inputs reach 5.94%, a tie, so the gain comes from the inputs and not the shape. What the curve adds is an error on each number. It shares nothing with the race curve, and the two can disagree about a runner. 80% range coverage 80.6%, but only 76% when it was trained on races up to September and tested on October and November ones.

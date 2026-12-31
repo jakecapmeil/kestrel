@@ -41,7 +41,7 @@ export const BUILTIN = [LITE, SHORT, MARATHON, CURVE, HOVER, CURVE_MARATHON, RIE
 export const PURPOSES = {
   race: { group: 'Predict', label: 'Race times, 800 m and up (track, cross country, road)', model: true },
   short: { group: 'Predict', label: 'Sprints, 400-1000 m and steeplechase', model: true },
-  marathon: { group: 'Predict', label: 'Marathon from your last 16 weeks of training', model: true },
+  marathon: { group: 'Predict', label: 'Marathon from your training log', model: true },
   // Any course in the catalogue (src/train/courses.js, built in or added by people) can have its own model, per course or per distance.
   course: { group: 'Course', label: 'What a flat-course time is worth on a course (Van Cortlandt, Franklin Park, ...)', model: true },
   coach: { group: 'Coach', label: 'Coaching chat and run reports', model: false },
@@ -52,7 +52,7 @@ export const PURPOSES = {
 export const TASKS = Object.fromEntries(Object.entries(PURPOSES).filter(([, p]) => p.model).map(([k, p]) => [k, p.label]));
 // No default for `course`: a course with no model keeps its catalogue factor (Van Cortlandt 1.055, other cross-country 1.025).
 export const DEFAULTS = {
-  race: 'kestrel/kestrelpredict-lite', short: 'kestrel/kestrelpredict-short', marathon: 'kestrel/kestrelpredict-marathon',
+  race: 'kestrel/kestrel-curve', short: 'kestrel/kestrelpredict-short', marathon: 'kestrel/kestrel-curve-marathon',
 };
 // Slots: a purpose can also be overridden per event, so an athlete can run the 5K on one model and the 1600 on
 // another. A slot is `purpose:event` (`race:5K`, `short:600`); the event keys are Fitness States' own. A slot with

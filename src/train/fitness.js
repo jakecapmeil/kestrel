@@ -5,8 +5,8 @@
 // How it's worked out:
 //   1. Race-quality efforts: race results from the watch, PRs (with their
 //      dates) and a self-entered "current 5K" (only when nothing newer
-//      exists), from the last two years. KestrelPredict-Lite (pacemodel.js, a
-//      small tree model trained on collegiate results) turns them into a time
+//      exists), from the last two years. The selected race model
+//      (Kestrel Curve by default) turns them into a time
 //      and an 80% range for every event from 400 m to the half marathon. It
 //      knows each runner's own speed/endurance shape from their results.
 //   2. Race fitness (race VO2max) is read off that model's 1600, 3200 and 5K times;
@@ -25,9 +25,9 @@
 import { parseReps, snap100 } from './workouts.js';
 import { conditionsOf, courseIdOf, heatCost, hillCost, VC_FACTOR, XC_FACTOR, VC_RE } from './conditions.js';
 import { normalizePrs, parseCourseKey, courseKey, courseLabel, trackedOf, coursesById } from './courses.js';
-// Race models come from Kestrel Lab: whichever the athlete picked for each task (KestrelPredict by default).
+// Race models come from Kestrel Lab: whichever the athlete picked for each task.
 import { modelSet, pickedModels, SHORT_METERS, liteFeatures } from '../models.js';
-import { snapshotOf, recordPrChecks, dropPrCheck } from './calibration.js';
+import { snapshotOf, snapshotModel, recordPrChecks, dropPrCheck } from './calibration.js';
 const Z80 = 1.2816;
 
 const DAY = 86400000;
@@ -45,7 +45,7 @@ export const EVENTS = [
   { key: 'half', label: 'Half marathon', m: 21097.5 },
 ];
 
-// Events KestrelPredict-Lite was not trained on. KestrelPredict-Short estimates them from the Lite
+// Additional events. KestrelPredict-Short estimates them from the primary race
 // estimates and any PRs the runner has at these distances; they are offered in the table's edit mode.
 export const EXTRA_EVENTS = [
   { key: '100', label: '100m', m: 100, group: 'sprint', short: '100' },
@@ -54,7 +54,7 @@ export const EXTRA_EVENTS = [
   { key: '1000', label: '1000m', m: 1000, group: 'middle', short: '1000' },
   { key: '2000SC', label: '2000m steeple', m: 2000, group: 'steeple', short: 'S2000' },
   { key: '3000SC', label: '3000m steeple', m: 3000, group: 'steeple', short: 'S3000' },
-  // The marathon is KestrelPredict-Marathon's: from the last 16 weeks of training, not from PRs.
+  // The marathon has its own training-log slot.
   { key: 'marathon', label: 'Marathon', m: 42195, group: 'long' },
 ];
 // PR events that only KestrelPredict-Short reads (a 100 or a steeple time says nothing about the 1600-to-5K model).
@@ -605,7 +605,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
   for (const x of [...maxSrc, ...subSrc]) x.used = true;
   for (const x of sources) if (x.kind === 'pr' && !x.eff) x.used = true; // 400/800 PRs shape the short estimates
 
-  // KestrelPredict-Lite: race-quality efforts (races, PRs, and a self-entered 5K
+  // Race model inputs: race-quality efforts (races, PRs, and a self-entered 5K
   // only when nothing newer exists) from the last two years, every one already
   // credited back to a flat, cool course. Splits from runs, rep sets, heart
   // rate and Garmin are not race evidence and stay out. Needs at least one.
@@ -804,7 +804,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     }
   }
 
-  // KestrelPredict-Marathon: from the 16 weeks of running before today (needs 15 running days). Independent of the PR-based models.
+  // The default reads 26 weeks and needs 15 running days in the last 16.
   let mar = null;
   try { mar = RM.marathon(workouts, today); } catch (e) { /* never let the marathon row break the rest of Fitness States */ }
   if (mar) {
@@ -859,6 +859,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     garmin_ratio: garminRatio ? Math.round(garminRatio * 100) / 100 : null,
     fitness_score: fitnessScore(workouts, wellness, today),
     pr_candidates: prCandidates,
+    race_model: lite ? RM.info.race : null,
     model: lite ? `${RM.info.race.name} ${RM.info.race.version}` : null,
     curve: lite?.curve || null,
     lite_inputs: lite ? liteIn.map((s) => ({ kind: s.kind, m: s.m, sec: Math.round(s.s * 10) / 10, date: s.date })) : [],
@@ -1012,10 +1013,14 @@ export async function recomputeFitness(db, personId, today) {
   const fiveK = data.estimates.find((e) => e.event === '5K');
   // Trend: the 5K estimate four weeks ago, from history.
   const old = await db.prepare(
-    'SELECT date, five_k_sec, vdot AS vo2r FROM fitness_history WHERE person_id = ? AND date <= ? ORDER BY date DESC LIMIT 1'
+    'SELECT date, five_k_sec, vdot AS vo2r, estimates FROM fitness_history WHERE person_id = ? AND date <= ? ORDER BY date DESC LIMIT 1'
   ).bind(personId, addDays(today, -28)).first();
-  // History before the switch to KestrelPredict-Lite came from the old method: no trend across the cutover.
-  if (old && fiveK && old.date >= LITE_SINCE) {
+  // A different predictor can move the estimate overnight, with no change in fitness.
+  let prior;
+  try { prior = JSON.parse(old?.estimates)?.models; } catch { /* no comparable snapshot */ }
+  const current = { race: data.model, overrides: data.model_overrides };
+  const sameModel = prior && ['1600', '3200', '5K'].every((event) => snapshotModel(prior, event) === snapshotModel(current, event));
+  if (old && fiveK && sameModel && old.date >= LITE_SINCE) {
     data.trend = { five_k_sec_change: Math.round(fiveK.sec - old.five_k_sec), vo2r_change: round1(data.vo2r - old.vo2r), since: addDays(today, -28) };
   }
   await db.batch([
@@ -1040,7 +1045,7 @@ export async function getFitness(db, personId, today, { fresh = false } = {}) {
     if (row && Date.now() - row.computed_at < 6 * 3600 * 1000) {
       try {
         const data = JSON.parse(row.data);
-        if (data.as_of === today && 'vo2r' in data) return data;
+        if (data.as_of === today && 'vo2r' in data && ((!data.model && !data.model_marathon) || 'race_model' in data)) return data;
       } catch { /* recompute */ }
     }
   }

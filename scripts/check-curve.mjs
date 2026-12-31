@@ -2,7 +2,9 @@
 // runners), every curve behaves like a runner, and a damaged model file is refused.   node scripts/check-curve.mjs
 import { readFileSync } from 'node:fs';
 import { fitCurve, loadCurve, speedScore, curveProblem } from '../src/curve.js';
-import { validateModel, marathonAny, ModelError } from '../src/models.js';
+import { computeFitness } from '../src/train/fitness.js';
+import { snapshotModel, snapshotOf } from '../src/train/calibration.js';
+import { modelSet, pickedModels, validateModel, marathonAny, ModelError } from '../src/models.js';
 
 let failed = 0, n = 0;
 const ok = (cond, msg) => { n++; if (!cond) { failed++; if (failed < 15) console.error('FAIL', msg); } };
@@ -52,6 +54,43 @@ for (const [file, bad] of [[race, [{ mu: [] }, { cov: [[1]] }, { enc: {} }, { s:
 {
   const log = Array.from({ length: 80 }, (_, i) => ({ date: new Date(Date.UTC(2026, 11, 28 - i)).toISOString().slice(0, 10), miles: i % 7 ? 5 : 12, minutes: (i % 7 ? 5 : 12) * 8.5 }));
   const a = marathonAny(mara, log, '2026-12-29', 'm').sec; for (const date of ['', undefined, 'soon']) ok(marathonAny(mara, [...log, { date, miles: 5, minutes: 40 }], '2026-12-29', 'm').sec === a, `a row dated ${date} changed the marathon`);
+  ok(marathonAny(mara, [...log].reverse(), '2026-12-29', 'm').sec === a, 'reordering tied runs changed the marathon');
+}
+// Defaults flow through API and Fitness States. A saved old choice must still take precedence.
+{
+  const empty = modelSet({}, 'm');
+  const pick = { models: { race: 'kestrel/kestrelpredict-lite', marathon: 'kestrel/kestrelpredict-marathon' },
+    event_models: { 'race:5K': 'kestrel/vdot' } };
+  const prior = modelSet(await pickedModels(null, 'runner', JSON.stringify(pick)), 'm');
+  ok(empty.ids.race === 'kestrel/kestrel-curve' && empty.ids.marathon === 'kestrel/kestrel-curve-marathon', 'wrong default curves');
+  ok(empty.ids.short === 'kestrel/kestrelpredict-short' && !empty.ids.course, 'unrelated defaults changed');
+  ok(prior.ids.race === pick.models.race && prior.ids.marathon === pick.models.marathon && prior.ids['race:5K'] === 'kestrel/vdot', 'lost saved choices');
+  const person = { sex: 'm', prs: JSON.stringify({ '1600': { time: '5:10', date: '2026-09-01' } }) };
+  const workouts = Array.from({ length: 25 }, (_, i) => ({ date: new Date(Date.UTC(2026, 11, 28 - i * 3)).toISOString().slice(0, 10),
+    category: 'easy', distance_mi: 5, moving_sec: 2700 }));
+  const run = (models) => computeFitness({ person, workouts, days: [], models }, '2026-12-29');
+  const a = run(empty), b = run(prior);
+  ok(a.curve && a.race_model.name === race.name && a.model_marathon.startsWith(mara.name), 'fitness did not use curves');
+  ok(!b.curve && b.model === 'KestrelPredict-Lite v1.1' && b.model_marathon.startsWith('KestrelPredict-Marathon'), 'lost old models');
+  const snap = JSON.parse(snapshotOf(b)).models;
+  ok(snapshotModel(snap, '5K') === 'Daniels VDOT 1979' && snapshotModel(snap, 'marathon') === b.model_marathon &&
+    snapshotModel(snap, '600') === b.model_short && snapshotModel(snap, '800') === b.model, 'snapshot lost model identity');
+  const { default: worker } = await import('../src/index.js');
+  const env = { DB: { prepare: () => ({ bind: () => ({ first: async () => ({ calls: 1 }) }) }) } };
+  const ask = async (body) => {
+    const res = await worker.fetch(new Request('https://example.org/api/lab/try', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }), env);
+    const data = await res.json();
+    ok(res.ok && data.prediction?.sec > 0, 'no Lab prediction for ' + (body.event || 'training'));
+    return data.model;
+  };
+  const five = { event: '5000', prs: [{ event: '1600', time: '5:05' }], sex: 'f' };
+  const training = workouts.map((r) => ({ date: r.date, miles: r.distance_mi, minutes: r.moving_sec / 60 }));
+  ok(await ask(five) === empty.ids.race, 'Lab race default');
+  ok(await ask({ ...five, event: '600' }) === empty.ids.short, 'Lab short default');
+  ok(await ask({ training, today: '2026-12-29' }) === empty.ids.marathon, 'Lab marathon default');
+  ok(await ask({ ...five, model: pick.models.race }) === pick.models.race, 'Lab ignored the requested model');
 }
 console.log(failed ? `${failed} of ${n} FAILED` : `ok: ${n} curve checks hold`);
 process.exit(failed ? 1 : 0);

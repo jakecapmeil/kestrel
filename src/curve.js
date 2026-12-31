@@ -163,6 +163,9 @@ const BANDS = [[3, 6], [6, 9], [9, 12], [12, 16], [16, 20.5], [20.5, 23], [23, 3
  */
 export function loadCurve(w, days, male, age = 3, span = 7 * NW) {
   const ok = days.map((d) => ({ ...d, v: d.km / d.min * 1000 / 60 })).filter((d) => d.ago >= 1 && d.ago <= 7 * NW && d.km >= 1 && d.min > 0 && d.v > 1.4 && d.v < 6.6);
+  // The top three efforts in a band can tie on rounded watch data. Prefer the
+  // most recent day consistently, independent of the order of the import.
+  ok.sort((a, b) => a.ago - b.ago);
   if (days.filter((d) => d.ago >= 1 && d.ago <= 112 && d.km >= 1).length < 15) return null;
   const W = Array.from({ length: NW }, () => [0, 0, 0, 0, 0, 0, 0, 0]);
   for (const d of ok) { const r = W[Math.floor((d.ago - 1) / 7)]; r[0] += d.km; r[1] += 1; r[2] += d.min; r[3] = Math.max(r[3], d.km); r[4] = Math.max(r[4], d.v); r[5] += d.km * d.v; if (d.km >= 16) r[6] += 1; }

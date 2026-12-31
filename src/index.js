@@ -1400,7 +1400,9 @@ async function apiKeyUser(db, request) {
 // { model, event, prs: [{ event, time }], sex } or { model, training: [{ date, miles, minutes }], today }
 // Curve Hover also takes runs: [{ date, miles, minutes, elapsed_min?, hr?, max_hr? }], or my_log: true for the signed-in athlete's own log.
 async function apiPredict(db, viewerId, b) {
-  const model = await findModel(db, viewerId, str(b.model, 80) || DEFAULTS.race);
+  const task = Array.isArray(b.training) && (!b.event || b.event === 'marathon')
+    ? 'marathon' : EVENT.get(str(b.event, 20))?.task || 'race';
+  const model = await findModel(db, viewerId, str(b.model, 80) || DEFAULTS[task]);
   if (!model) throw new NotFound('Model not found.');
   // The chat router: which card answers this message, or why it goes to the coach. The text is not kept.
   if (model.task === 'route') {

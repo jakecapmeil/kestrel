@@ -1,4 +1,4 @@
-// Race predictor card: the same KestrelPredict-Lite numbers Fitness States use,
+// Race predictor card: the same race estimates Fitness States use,
 // with their 80% ranges, plus an experimental heart-rate adjustment, and the
 // next meet's predictions logged so real results can score them.
 // Behind env.KESTREL_PREDICT === '1'.
@@ -18,7 +18,6 @@ const ROWS = [
 // The heart-rate layer is exploratory: a quarter of the fitness change, never more than 3%.
 const HR_SHRINK = 0.25;
 const HR_CAP = 0.03;
-const MODEL_TAG = 'KestrelPredict-Lite v1.1 fitness-states';
 
 const addDays = (date, n) => new Date(Date.parse(date + 'T12:00:00Z') + n * DAY).toISOString().slice(0, 10);
 const vo2At = (v) => -4.6 + 0.182258 * v + 0.000104 * v * v;
@@ -53,8 +52,8 @@ function hrFitness(workouts, hrMax, asOf) {
 export async function racePredictions(env, personId, today) {
   const db = env.DB;
   const fitness = await getFitness(db, personId, today);
-  const model = { name: 'KestrelPredict-Lite', version: 'v1.1' };
-  if (!fitness?.model) return { enabled: true, model, predictions: [], reason: 'Add a race or PR (or two) and KestrelPredict can predict your other events.' };
+  const model = fitness?.race_model || { name: fitness?.model || 'Race predictor', version: '' };
+  if (!fitness?.model) return { enabled: true, model, predictions: [], reason: 'Add a race or PR (or two) and Kestrel can predict your other events.' };
 
   // Exploratory heart-rate layer: fitness now vs. fitness when the newest result was set.
   let hr = null;
@@ -92,8 +91,9 @@ export async function racePredictions(env, personId, today) {
   const predictions = rows.map((p) => {
     const f = (x) => fmtTime(x);
     const adj = hr ? { sec: p.sec * hr.factor, lo: p.lo * hr.factor, hi: p.hi * hr.factor } : null;
+    const source = fitness.model_overrides?.[`race:${p.key.startsWith('course:') ? '5K' : p.key}`] || model;
     return {
-      event: p.key, label: p.label, pr: p.pr,
+      model: source, event: p.key, label: p.label, pr: p.pr,
       raw: { sec: p.sec, lo: p.lo, hi: p.hi, time: f(p.sec), lo_time: f(p.lo), hi_time: f(p.hi) },
       adjusted: adj && { ...adj, time: f(adj.sec), lo_time: f(adj.lo), hi_time: f(adj.hi) },
     };
@@ -109,7 +109,7 @@ export async function racePredictions(env, personId, today) {
     await db.batch(predictions.map((p) => db.prepare(
       `INSERT OR IGNORE INTO prediction_log (person_id, event, race_date, model, inputs_hash, raw_sec, raw_lo, raw_hi, adj_sec, adj_lo, adj_hi, hr_delta, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(personId, p.event, meet.date, MODEL_TAG, hash, p.raw.sec, p.raw.lo, p.raw.hi, p.adjusted?.sec ?? null, p.adjusted?.lo ?? null, p.adjusted?.hi ?? null, hr?.delta_pct ?? null, Date.now())));
+    ).bind(personId, p.event, meet.date, [p.model.name, p.model.version, 'fitness-states'].filter(Boolean).join(' '), hash, p.raw.sec, p.raw.lo, p.raw.hi, p.adjusted?.sec ?? null, p.adjusted?.lo ?? null, p.adjusted?.hi ?? null, hr?.delta_pct ?? null, Date.now())));
   }
   return { enabled: true, model, predictions, hr: hr && { ...hr, factor: undefined }, next_meet: meet ? { date: meet.date, title: meet.title } : null };
 }

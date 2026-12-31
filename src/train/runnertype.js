@@ -1,7 +1,7 @@
 // What kind of runner the PRs say you are: which PRs are your strongest and where your range sits (sprinter, middle
 // distance, distance, long distance), from your own records.
 //
-// How it's worked out: each PR is hidden in turn and the race model (KestrelPredict-Lite, or -Short for sprints, the 600,
+// How it's worked out: each PR is hidden in turn and the race model (Kestrel Curve, or KestrelPredict-Short for sprints, the 600,
 // 1000 and steeple) predicts it from the others. A PR faster than your other PRs predict is a strength: the model was
 // trained on what a typical runner with those other marks runs, so beating it means that distance suits you better than
 // most. Course PRs count at their flat-course worth. Ultra and marathon leanings can't come from track PRs, so they are

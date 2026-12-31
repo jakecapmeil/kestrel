@@ -35,7 +35,7 @@ Every purpose can also be overridden per event with a **slot**, `purpose:event`:
 
 - `race`: 800 m and up on track, cross country and road (XC 5K, 3200 m, half marathon, ...).
 - `short`: 100-1000 m and the steeplechases.
-- `marathon`: marathon time from the last 16 weeks of training.
+- `marathon`: marathon time from the training log. The default uses up to 26 weeks and requires 15 running days in the last 16.
 - `course`: what a flat-course time is worth on a cross-country course (Van Cortlandt, Franklin Park, any course in the catalogue). Used to credit a race on the course back to flat and to predict the athlete's times there. A course with no model keeps its catalogue factor, so nothing changes until one is picked. A course model never changes track predictions.
 
 ## Kinds

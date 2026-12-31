@@ -346,7 +346,7 @@ async function viewModel(id, tab = 'card') {
             <div class="k-row"><button class="k-btn primary">Convert</button></div>
           </form><div id="tryOut"></div></section>`
       : m.task === 'marathon'
-      ? html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">Marathon models read 16 weeks of training. Use this model in your account to see it on your own log, or call it through the API with your training days.</p></section>`
+      ? html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">${m.kind === 'load-curve' ? 'This model reads up to 26 weeks of training and needs 15 running days in the last 16 weeks.' : 'This model reads your recent training.'} Use this model in your account to see it on your own log, or call it through the API with your training days.</p></section>`
       : html`<section class="lab-panel"><h2>Try it</h2><p class="k-small">${isHover ? 'Give it what you have. With results only it is the Kestrel Curve. With your Kestrel log it reads your runs too, and says how much each kind of clue counted.' : 'Enter one or more results; the model predicts the event you pick, with its 80% range.'}</p>
           <form id="tryForm">
             ${isHover ? html`<label class="k-check"><input type="checkbox" id="tryLog"> Use my Kestrel log (races, runs and heart rate) instead of the results below</label>` : ''}
@@ -642,7 +642,7 @@ A model is one JSON file:
   "weights": { "exponent": 1.08, "sd": 0.05 } }
 \`\`\`
 
-**Tasks** are the slots a model fills: \`race\` (800 m and up, track, cross country and road), \`short\` (100-1000 m and steeplechase), \`marathon\` (from 16 weeks of training).
+**Tasks** are the slots a model fills: \`race\` (800 m and up, track, cross country and road), \`short\` (100-1000 m and steeplechase), \`marathon\` (from up to 26 weeks of training).
 
 **Kinds**, each with its own evaluator in Kestrel:
 - \`riegel\`: an exponent and a log-SD (race or short).
@@ -664,11 +664,13 @@ The full rules (feature lists, tree layout, interval keys) are in [MODELS.md](${
 \`POST /api/v1/predict\` with \`Authorization: Bearer kst_...\`:
 
 \`\`\`
-{ "model": "kestrel/kestrelpredict-lite", "event": "5000",
+{ "model": "kestrel/kestrel-curve", "event": "5000",
   "prs": [{ "event": "1600", "time": "5:05.3" }], "sex": "f" }
 \`\`\`
 
 returns \`{ "prediction": { "sec", "lo", "hi", "range": "80%" } }\`. Marathon models take \`"training": [{ "date", "miles", "minutes" }]\` instead of PRs. Event keys: ${(L.cfg.labEvents || []).map((e) => e.key).join(', ')}.
+
+Omit the model to use the event’s default. Send training without an event for the default marathon forecast.
 
 Each key gets 1,000 calls a day. Browsers can call the API directly (CORS is open).`))}</section>
     </div>
