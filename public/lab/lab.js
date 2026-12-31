@@ -10,6 +10,8 @@ const $ = (id) => document.getElementById(id);
 const $lab = $('lab');
 const L = { cfg: null, sb: null, token: null, me: null, task: '', q: '' };
 // Purposes (the jobs a model can have in the app) come from /api/config; these are the short names.
+// The jobs a model can be picked for.
+const tasksOf = (m) => m.tasks || [m.task];
 const TASK_LABEL = { race: 'Race times', short: 'Sprints & steeple', marathon: 'Marathon', course: 'Courses', coach: 'Language models', route: 'Chat router' };
 const KIND_LABEL = {
   'lite-trees': 'Boosted trees (KestrelPredict-Lite format)',
@@ -18,7 +20,7 @@ const KIND_LABEL = {
   'speed-curve': 'Speed curve (one curve per runner)',
   'curve-hover': 'Speed curve from races, runs and heart rate',
   'load-curve': 'Speed curve from training load',
-  'unified-curve': 'Experimental · One curve from races and training',
+  'unified-curve': 'One front door: races, training or both',
   router: 'Picker and veto network (Windhover format)',
   riegel: 'Riegel formula',
   vdot: 'Daniels VDOT (oxygen-cost curves)',
@@ -107,11 +109,11 @@ function builtinReadme(m) {
   if (m.kind === 'unified-curve') return [
     m.description,
     '**How it works**',
-    'Past results set the starting curve. Recent training can adjust two things, sustained speed and how quickly pace fades in longer races. Every forecast uses the same fit. If you have only training, the model starts from Curve Marathon.',
+    'It answers with whatever tested best on what you have. Races only: the Kestrel Curve, moved slightly for road results. Races and runs: the Curve up to the mile; from 5K, mostly Curve Hover with a small part of One\'s own head. Training alone: Curve Hover to the half marathon and the training-load model at the marathon. In your account, watch runs change race estimates only for adults.',
     '**What we tested**',
-    'On 2,796 recreational race results the average error was 5.31%, compared with 5.79% for Kestrel Curve. These survey results have no dates. On 2,594 collegiate races, the models were about even at 4.12% and 4.11%.',
+    'On 881 races from 279 adult runners that none of its parts were trained on, its error matched Curve Hover (4.51%, over the 568 targets with an earlier race) against 5.87% for the Kestrel Curve. On 2,796 recreational race results without watch logs it was 5.31% against 5.79%.',
     '**Limits**',
-    'These tests have been used before. Mixed race and training data are especially limited for track events, teenagers and women. Trying the model here leaves your account predictions unchanged.',
+    'These test sets have been looked at before. Watch logs are untested on teenagers, women are a small part of the data, and nothing shorter than 5K has been tested with a log.',
     m.trained_on,
     `[Download and usage guide](${SOURCE}/research/one/USAGE.md) · [Model card](${SOURCE}/models/README.md) · ${m.license}`,
   ].join('\n\n');
@@ -166,7 +168,7 @@ async function viewLab() {
         ${feat('Test before you switch', 'The Workbench hides each of your PRs in turn, asks the model for it, and shows how far off it was. Plan first, then Act.', '#/workbench')}
         ${feat('Fork and fine-tune', 'Fork any model, retrain it on your data and add a new version. Lineage shows what came from what.', '#/models')}
         ${feat('GitHub and Hugging Face', 'Import a kestrel.json from either site, update from source later, or push your model back out with a model card.', '#/import')}
-        ${feat('Wire models to jobs', 'Every model declares one purpose: race times, sprints, the marathon, a single course like Van Cortlandt, or coaching. Pick one per job.', '#/purposes')}
+        ${feat('Wire models to jobs', 'Choose what does each job: race times, sprints, the marathon, a single course like Van Cortlandt, or coaching. Pick one per job.', '#/purposes')}
         ${feat('Open-weight coaching models', 'Lite, Standard and Pro language models fine-tuned to coach, from a phone-sized model to a power desktop. Each card says what it needs, how it scored on the Kestrel coach eval, and how to run it.', '#/models?task=coach')}
         ${feat('Call it from your code', 'Every model has a REST endpoint. Make an API key and predict from your own app or dashboard.', '#/docs')}
         ${feat('Publish your own', 'Upload a validated JSON file, add a model card and a data licence, and share it with every Kestrel athlete.', '#/new')}
@@ -176,7 +178,7 @@ async function viewLab() {
       <h2>Model kinds</h2>
       <dl class="lab-kv">
         <dt>Speed-curve</dt><dd>One curve of speed against time for each runner, fitted to all their results. A longer race never comes out at a faster pace.</dd>
-        <dt>Unified-curve</dt><dd><a href="#/m/kestrel%2Fkestrel-one/try">Try Kestrel One</a>, an experimental model that fits one curve from your results and training, from 800 m through the marathon.</dd>
+        <dt>Unified-curve</dt><dd><a href="#/m/kestrel%2Fkestrel-one/try">Kestrel One</a>, the default for race times and the marathon. It reads races, training or both and answers every distance from 800 m up.</dd>
         <dt>Curve-hover</dt><dd>One front door for whatever you have. Races only: the Kestrel Curve. Runs too: one curve fitted to both, which says how much each was trusted.</dd>
         <dt>Load-curve</dt><dd>The same kind of curve for the marathon, from training days and 26 weeks of load.</dd>
         <dt>Router</dt><dd>Sorts chat questions: a card with your numbers, or the coach. One part picks the card, the other can only rule cards out.</dd>
@@ -217,6 +219,9 @@ function card(m) {
 }
 
 // ---------- one model
+
+// The chat router is built in; there is nothing to pick.
+const isRouteTask = (m) => m.task === 'route';
 
 const MODEL_TABS = [['card', 'Model card'], ['files', 'Files & versions'], ['try', 'Try it'], ['api', 'API'], ['lineage', 'Lineage']];
 const shortDate = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '');
@@ -317,6 +322,8 @@ async function viewModel(id, tab = 'card') {
   const m = r.model;
   if (m.task === 'coach') return viewLlm(m);
   const me = await signedIn();
+  const jobs = isRouteTask(m) ? [] : tasksOf(m);
+  const current = me ? { ...(L.cfg.defaults || {}), ...(me.models || {}) } : {};
   const isCourse = m.task === 'course';
   const isRoute = m.task === 'route';
   const isHover = m.kind === 'curve-hover';
@@ -389,9 +396,12 @@ async function viewModel(id, tab = 'card') {
     <h1>${m.name} <span class="k-small">${m.version}</span></h1>
     <div class="lab-model-meta">${chips}</div>
     <div class="lab-model-actions">
-      ${isOne && tab !== 'try' ? html`<a class="k-btn primary" href="#/m/${encodeURIComponent(m.id)}/try">Try the model</a>` : isOne || isRoute || isHover ? '' : html`<button class="k-btn primary" type="button" id="useModelBtn">Use in my account</button>`}
+      ${jobs.map((t) => (current[t] === m.id
+        ? html`<span class="lab-chip published">Your default: ${TASK_LABEL[t].toLowerCase()}</span>`
+        : html`<button class="k-btn primary" type="button" data-default="${t}">${jobs.length > 1 ? `Make default: ${TASK_LABEL[t].toLowerCase()}` : 'Make my default'}</button>`))}
+      ${isOne && tab !== 'try' ? html`<a class="k-btn" href="#/m/${encodeURIComponent(m.id)}/try">Try the model</a>` : ''}
       <button class="k-btn" type="button" id="forkBtn">Fork</button>
-      <button class="k-btn" type="button" id="pushBtn">Push to GitHub / Hugging Face</button>
+      <button class="k-btn" type="button" id="pushBtn">${m.hf_problem ? 'Push to GitHub' : 'Push to GitHub / Hugging Face'}</button>
       <a class="k-btn ghost" href="/api/lab/models/${encodeURIComponent(m.id)}?download=1">Download</a>
     </div>
   </div>
@@ -416,11 +426,10 @@ async function viewModel(id, tab = 'card') {
   </div>`);
   $lab.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { location.hash = `#/m/${encodeURIComponent(id)}/${b.dataset.tab}`; }; });
   const needSignIn = async () => { if (await signedIn()) return true; toast('Sign in to Kestrel first.', true); setTimeout(() => { location.href = '/'; }, 900); return false; };
-  if ($('useModelBtn')) $('useModelBtn').onclick = (e) => attempt(async () => {
+  $lab.querySelectorAll('[data-default]').forEach((btn) => { btn.onclick = () => attempt(async () => {
     if (!(await needSignIn())) return;
-    await api('/api/me', { method: 'PUT', body: JSON.stringify({ models: { [m.task]: m.id } }) });
-    toast(`${m.name} now makes your ${TASK_LABEL[m.task].toLowerCase()} in Kestrel.`);
-  }, e.currentTarget);
+    if (await makeDefault(btn.dataset.default, m)) viewModel(id, tab);
+  }, btn); });
   $('forkBtn').onclick = (e) => attempt(async () => {
     if (!(await needSignIn())) return;
     const out = await api('/api/lab/fork', { method: 'POST', body: JSON.stringify({ id: m.id }) });
@@ -592,6 +601,15 @@ function curveView(c) {
     </dl><p class="k-small">These numbers describe the curve that fits the results. They are not a lab test.</p>`;
 }
 
+// Sets a model for a job. Events that have their own model keep it, so say how many do.
+async function makeDefault(task, m) {
+  const out = await api('/api/me', { method: 'PUT', body: JSON.stringify({ models: { [task]: m.id } }) });
+  L.me = null;
+  const own = Object.keys(out?.event_models || {}).filter((k) => k.startsWith(`${task}:`) && out.event_models[k] !== m.id).length;
+  toast(`${m.name} is now your default for ${TASK_LABEL[task].toLowerCase()}.${own ? ` ${own} event${own === 1 ? ' still has its' : 's still have their'} own model (see Purposes).` : ''}`);
+  return true;
+}
+
 // Push a model to GitHub or Hugging Face. The token is sent once, used for these calls and forgotten.
 function pushDialog(m) {
   const d = dlg();
@@ -599,7 +617,8 @@ function pushDialog(m) {
   const draw = () => {
     d.innerHTML = html`<h2>Push ${m.name}</h2>
       <p class="k-small">Writes two files, <code>kestrel.json</code> and <code>README.md</code>, so anyone can import the model back with the same repository name.</p>
-      <div class="lab-seg" role="group" aria-label="Where to">${[['github', 'GitHub'], ['huggingface', 'Hugging Face']].map(([k, v]) => html`<button type="button" data-t="${k}" class="${k === target ? 'on' : ''}">${v}</button>`)}</div>
+      <div class="lab-seg" role="group" aria-label="Where to">${[['github', 'GitHub'], ...(m.hf_problem ? [] : [['huggingface', 'Hugging Face']])].map(([k, v]) => html`<button type="button" data-t="${k}" class="${k === target ? 'on' : ''}">${v}</button>`)}</div>
+      ${m.hf_problem ? html`<p class="k-small">Hugging Face is off for this model. ${m.hf_problem}</p>` : ''}
       <form id="pushForm">
         <label class="k-label" for="pushRepo">Repository</label><input class="k-input" id="pushRepo" placeholder="${target === 'github' ? 'you/kestrel-models' : 'you/my-kestrel-model'}" required>
         <p class="k-small">${target === 'github' ? 'Add @branch to push to a branch, or :folder to put the files in a folder: you/repo@main:models.' : 'Created if it does not exist, as a private repository when this model is private.'}</p>
@@ -716,7 +735,7 @@ A model is one JSON file:
 - \`lite-trees\`: gradient-boosted trees over KestrelPredict-Lite's 21 features (race). Use this to fine-tune Lite.
 - \`short-pairs\`: one log-log line per event pair (short).
 - \`marathon-trees\`: trees over 15 training features (marathon).
-- \`unified-curve\` (race) is experimental. Call it with earlier PRs, dated runs or both. Use \`marathon\` as the event for a marathon. The response includes all distances on one curve with provisional ranges.
+- \`unified-curve\` (race and marathon): Kestrel One, the default. Call it with earlier PRs, dated runs or both. Use \`marathon\` as the event for a marathon. The response includes all distances on one curve.
 - \`speed-curve\` (race) and \`load-curve\` (marathon): one speed-duration curve per runner. Add \`"date"\` to each PR and it knows how old they are; with a \`"sex"\`, the answer includes the curve.
 - \`router\` (task \`route\`): sorts chat questions. Send \`"text"\` instead of PRs.
 - \`llm\` (task \`coach\`): a card for an open-weight language model. It points at weights on Hugging Face or Ollama and holds the tier (lite, standard, pro), parameters, memory needed, licence and eval scores. It is never used for a prediction.
@@ -879,12 +898,12 @@ async function viewWorkbench() {
     <div>
       <section class="lab-panel"><h2>Plan</h2>
         <p class="k-small">Each model predicts every PR you have from your <i>other</i> PRs, then Kestrel compares that with what you really ran. Nothing is saved or changed.</p>
-        <div class="lab-pick">${models.map((m) => html`<label class="k-check"><input type="checkbox" value="${m.id}" ${picked.has(m.id) ? raw('checked') : ''}> <span><b>${m.name}</b> <span class="k-small">${m.version} · ${TASK_LABEL[m.task]} · ${m.owner}${m.kind === 'unified-curve' ? ' · Experimental' : ''}</span></span></label>`)}</div>
+        <div class="lab-pick">${models.map((m) => html`<label class="k-check"><input type="checkbox" value="${m.id}" ${picked.has(m.id) ? raw('checked') : ''}> <span><b>${m.name}</b> <span class="k-small">${m.version} · ${TASK_LABEL[m.task]} · ${m.owner}</span></span></label>`)}</div>
         <div class="k-row"><button class="k-btn primary" type="button" id="wbRun">Run on my PRs</button></div></section>
       <div id="wbOut"></div>
     </div>
     <aside><section class="lab-panel"><h2>Act</h2>
-      <p class="k-small">For eligible models, press <b>Use this model</b> under its results. That sets it as your default for that task in Kestrel. You can switch back any time.</p>
+      <p class="k-small">Press <b>Make my default</b> under its results. That sets it as your default for that task in Kestrel. You can switch back any time.</p>
       <p class="k-small">You need at least two PRs per task. Add them in Kestrel under You.</p></section></aside>
   </div>`);
   $('wbRun').onclick = (e) => attempt(async () => {
@@ -895,7 +914,7 @@ async function viewWorkbench() {
     $('wbOut').innerHTML = out.results.map((r) => html`<section class="lab-panel"><h2>${r.name} <span class="k-small">${r.version}</span></h2>
       ${r.rows.length ? html`<div class="lab-stats"><div><b>${(r.mae * 100).toFixed(1)}%</b><span>average error</span></div><div><b>${Math.round(r.coverage * 100)}%</b><span>inside the 80% range</span></div><div><b>${r.rows.length}</b><span>results tested</span></div></div>
         <table class="lab-table"><thead><tr><th>Event</th><th>You ran</th><th>Model said</th><th>Off by</th></tr></thead><tbody>${r.rows.map((x) => html`<tr><td>${x.label}</td><td>${fmtTime(x.actual)}</td><td>${fmtTime(x.predicted)} <span class="k-small">(${fmtTime(x.lo)}–${fmtTime(x.hi)})</span></td><td>${pct(x.err)}</td></tr>`)}</tbody></table>
-        ${r.kind === 'unified-curve' ? html`<p class="k-small">Experimental. This check uses other PRs only. Your account settings stay the same.</p>` : html`<div class="k-row"><button class="k-btn small" type="button" data-use="${r.id}" data-task="${r.task}">Use this model</button></div>`}`
+        ${r.kind === 'unified-curve' ? html`<p class="k-small">This check reads your other PRs only, not your training.</p>` : ''}<div class="k-row"><button class="k-btn small" type="button" data-use="${r.id}" data-task="${r.task}">Make my default</button></div>`
       : html`<p class="k-small">${r.note}</p>`}</section>`.s).join('');
     $lab.querySelectorAll('[data-use]').forEach((b) => { b.onclick = () => attempt(async () => { await api('/api/me', { method: 'PUT', body: JSON.stringify({ models: { [b.dataset.task]: b.dataset.use } }) }); toast('Set as your model in Kestrel.'); }, b); });
   }, e.currentTarget);
@@ -919,7 +938,8 @@ async function viewPurposes() {
   const groups = {};
   for (const [key, p] of Object.entries(purposes)) (groups[p.group] ||= []).push([key, p]);
   const byId = Object.fromEntries(list.models.map((m) => [m.id, m]));
-  const opt = (m, sel) => html`<option value="${m.id}" ${m.id === sel ? raw('selected') : ''}>${m.name} ${m.version}</option>`;
+  const best = new Set(Object.values(L.cfg.defaults || {}));
+  const opt = (m, sel) => html`<option value="${m.id}" ${m.id === sel ? raw('selected') : ''}>${m.name} ${m.version}${best.has(m.id) ? ' (recommended)' : ''}</option>`;
   // Courses: the ones this athlete follows (plus any with a pick already), each with a model for the course and one per distance.
   const courseSection = (p) => {
     const options = list.models.filter((m) => m.task === 'course');
@@ -946,14 +966,14 @@ async function viewPurposes() {
     if (p.model === false) {
       return html`<div class="lab-purpose"><div><h3>${p.label}</h3><p class="k-small">Powered by a provider, not a weights file: the free Kestrel model, your own key (OpenAI, Anthropic, Gemini, OpenRouter, Groq) or a model on your own computer. The plan rules and safety checks are the same whatever you choose.</p></div><a class="k-btn small" href="/?ai=add">Choose a model</a></div>`;
     }
-    const options = list.models.filter((m) => m.task === key && !['curve-hover', 'unified-curve'].includes(m.kind));
+    const options = list.models.filter((m) => tasksOf(m).includes(key));
     const cur = byId[picks[key]];
     const evs = (L.cfg.slotEvents || {})[key] || [];
     const nOver = evs.filter(([e]) => eventPicks[`${key}:${e}`]).length;
     return html`<div class="lab-purpose"><div><h3>${p.label}</h3>
       <p class="k-small">${cur ? html`Now: <a href="#/m/${encodeURIComponent(cur.id)}"><b>${cur.name}</b> ${cur.version}</a>${picks[key] === L.cfg.defaults[key] ? ' (default)' : ''}` : 'Using the default.'} ${options.length} model${options.length === 1 ? '' : 's'} can do this.</p></div>
       <div class="k-row">${me
-        ? html`<select class="k-input" data-pick="${key}" aria-label="Model for ${p.label}">${options.map((m) => opt(m, picks[key]))}</select>`
+        ? html`<select class="k-input" data-pick="${key}" aria-label="Model for ${p.label}">${options.map((m) => opt(m, picks[key]))}</select>${picks[key] !== L.cfg.defaults[key] ? html`<button type="button" class="k-btn small" data-reset="${key}">Use recommended</button>` : ''}`
         : html`<span class="k-small">Sign in to Kestrel to choose.</span>`}
         <a class="k-btn small" href="#/models?task=${key}">Browse</a></div>
       ${me && evs.length ? html`<details class="lab-slots"${nOver ? raw(' open') : ''}><summary>Per-event models${nOver ? html` <span class="lab-chip">${nOver} overridden</span>` : ''}</summary>
@@ -964,7 +984,7 @@ async function viewPurposes() {
   render(html`
   <div class="k-kicker">Purposes</div>
   ${title('Which model does which job')}
-  <p class="k-lede">${L.cfg.platform} models each declare one purpose, because Kestrel only has so many places a model can plug in. Pick one model for each, then override any single event: the 5K on one model, the 1600 on another, Van Cortlandt's 2.5 mi on a model fitted just for it. A course purpose swaps in a model for that one course, so a Van Cortlandt model never changes your track predictions.</p>
+  <p class="k-lede">${L.cfg.platform} starts you on the strongest model for each job. Pick a different one for any of them, then override any single event: the 5K on one model, the 1600 on another, Van Cortlandt's 2.5 mi on a model fitted just for it. A course purpose swaps in a model for that one course, so a Van Cortlandt model never changes your track predictions.</p>
   <div class="lab-page">${Object.entries(groups).map(([g, rows]) => html`<section class="lab-panel"><h2>${g}</h2>${rows.map(row)}</section>`)}
   ${me ? html`<section class="lab-panel"><h2>Your setup as a file</h2>
     <p class="k-small">Everything above as JSON. Copy it to keep or share a setup, or paste one and apply it. Slots are <code>purpose:event</code>; an empty value follows the purpose.</p>
@@ -976,7 +996,8 @@ async function viewPurposes() {
     toast('Saved. Fitness recalculates with it.');
     return true;
   }, btn);
-  $lab.querySelectorAll('[data-pick]').forEach((sel) => { sel.onchange = () => save({ models: { [sel.dataset.pick]: sel.value } }, sel); });
+  $lab.querySelectorAll('[data-pick]').forEach((sel) => { sel.onchange = async () => { if (await save({ models: { [sel.dataset.pick]: sel.value } }, sel)) viewPurposes(); }; });
+  $lab.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = async () => { if (await save({ models: { [b.dataset.reset]: L.cfg.defaults[b.dataset.reset] } }, b)) viewPurposes(); }; });
   $lab.querySelectorAll('[data-slot]').forEach((sel) => { sel.onchange = async () => { if (await save({ event_models: { [sel.dataset.slot]: sel.value } }, sel)) viewPurposes(); }; });
   if ($('setupApply')) {
     $('setupApply').onclick = async (e) => {

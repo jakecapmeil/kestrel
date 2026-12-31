@@ -51,11 +51,13 @@ Unless stated otherwise, errors below are mean absolute percentage errors in rac
 - **Limits:** adults who ran a World Marathon Major and posted their training.
 - **Weights licence:** CC BY 4.0. Credit the BMClab dataset (Figshare 16620238).
 
-## Kestrel One research-1 (`kestrel-one.json`)
+## Kestrel One v2 (`kestrel-one.json`)
+
+The default for race times and the marathon. [How it chooses, and the held-out comparison](../research/one/V2.md). The notes below about training data and limits still apply to its head; watch logs are read with Curve Hover.
 
 [Try in Lab](https://kestrel.jakecapmeil.workers.dev/lab/#/m/kestrel%2Fkestrel-one/try) · [Architecture, API and local use](../research/one/USAGE.md)
 
-- **Status** — Experimental. A single fit estimates events from 800 m through the marathon. Trying it leaves account settings and training zones unchanged.
+- **Status** — Default. One fit per runner answers every distance; the ranges are provisional.
 - **Inputs** — Prior results, dated runs or both. Two frozen encoders and three small adjustment networks share a single speed curve. The file contains 22,852 numeric entries.
 - **Evaluation** — On 2,796 recreational survey results from 1,150 runners, One scored 5.31% and Curve 5.79%. These results are undated. Each target was hidden, other races were assigned an age of 90 days, and a separate group from the same survey was used for training. Across 2,594 collegiate races from 674 runners, the errors were 4.12% and 4.11% respectively. With training alone both One and Curve Marathon scored 5.89% on 2,127 marathons.
 - **Limits** — These are retrospective comparisons. They include reused benchmarks and do not establish future performance. The training-only path extrapolates outside the marathon. Mixed histories have limited coverage of teenagers, women and track events. The intervals need separate calibration.
@@ -63,7 +65,7 @@ Unless stated otherwise, errors below are mean absolute percentage errors in rac
 
 ## Curve Hover v1 (`curve-hover.json`)
 
-- **Task:** race time from whatever a runner has: one race, a few runs, or a watch log with heart rate. Try it in the Lab. It is not a default, and as an account's race model it gives the Kestrel Curve's numbers.
+- **Task:** race time from whatever a runner has: one race, a few runs, or a watch log with heart rate. Try it in the Lab. It can be picked as an account's race model (watch runs are read for adults only), and Kestrel One uses it.
 - **How:** races only go to the Kestrel Curve, unchanged. With runs the answer is half way between one curve fitted to every race and run together and one of four sets of boosted trees, chosen by whether there is a race and whether there is heart rate. With a race and one or two runs it moves from the first to the second in steps, so one jog cannot make the estimate jump. It says how hard each source pulled on the answer.
 - **Trained on:** GoldenCheetah OpenData (OSF 6hfpz, CC0), 1,452 race-like runs from 435 runners, with the curve's shape taken from the Kestrel Curve (NRCD v2.0.0, CC BY 4.0). No Kestrel athlete's data was used.
 - **How good:** on 881 race-like runs of 279 unseen runners, scored once: 6.28% from past races, 4.53% with the whole log added, 4.92% from the log alone, 8.28% from one run with heart rate. A router with a separate model for each set of inputs does about as well (4.74%, 5.07% and 8.02% on the last three). Part of the gain from the log comes from how the test races were picked: on 1,205 runs picked without looking at the runs before them it is 7.02% to 6.31%, 0.7 points and not 1.75. Heart rate helps with one to three runs and no race, and adds about nothing after that.

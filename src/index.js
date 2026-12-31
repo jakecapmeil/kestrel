@@ -10,7 +10,7 @@
 import { authUser, AuthError } from './auth.js';
 import { OPENAI_MCP, OPENAI_SCOPE, openaiOAuth, openaiConsent, openaiChallenge, openaiPerson, openaiConnections, disconnectOpenai, expireOpenai, readBoundedBody } from './openai-connector.js';
 import { EVENT, EVENTS, parseTime } from './events.js';
-import { BUILTIN, DEFAULTS, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, courseSlot, PLATFORM_NAME, predictEvent, hoverPredict, marathonAny, modelSet, toCourse, validateModel, ModelError, MAX_MODEL_BYTES } from './models.js';
+import { BUILTIN, DEFAULTS, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, courseSlot, PLATFORM_NAME, predictEvent, hoverPredict, marathonAny, modelSet, fits, tasksOf, adultRunner, toCourse, validateModel, ModelError, MAX_MODEL_BYTES } from './models.js';
 import { PLANS, plansOf, rankOf, milesOfRank, rankForMiles, libraryRank, validateTeamPlans, expandPlanSpec, PlanFormatError, levelByMiles, scaleLevel, setPlanCell, addLevel, removeLevel } from './train/plans.js';
 import { getLog, sessionsOf, setRunTag, addCustomTag, removeCustomTag, saveDay, setDayTrack, libraryMeta, setFiveK, fiveKFor, setPrs, getPrs, LogError } from './train/log.js';
 import { WORKOUTS, WORKOUT_GROUPS, workoutGroup, workoutTargets, personalWorkout } from './train/workouts.js';
@@ -45,6 +45,7 @@ import { feedActivities, setActivityPrivacy, friendsView, requestFriend, respond
 import { quickRoute, quickCards } from './train/quick.js';
 import { loadRouter, route as sortMessage } from './train/windhover.js';
 import { hoverLog } from './train/hoverlog.js';
+import { huggingfaceProblem } from './publish.js';
 import { oneForecast } from './one.js';
 import { TrackError, prefsOf, cleanPrefs, trackMeta, xtrainView, saveXtrain, deleteXtrain, foodView, saveFood, deleteFood, recentFoods, goalsView, saveGoal, deleteGoal, goalFromProfile, setGoals, deleteGoalForCoach } from './train/tracking.js';
 import { shareOf, cleanShare, ShareError, exportDataset } from './train/dataset.js';
@@ -227,8 +228,7 @@ async function updateMe(db, me, b) {
       if (task === 'course' && !id) { delete models.course; continue; }
       const m = await findModel(db, me.id, String(id));
       if (!m) throw new BadRequest('That model does not exist or is private.');
-      if (m.task !== task) throw new BadRequest(`${m.name} is a ${m.task} model, not ${task}.`);
-      if (m.kind === 'unified-curve') throw new BadRequest('This experimental model is available for testing in Kestrel Lab only.');
+      if (!fits(m, task)) throw new BadRequest(`${m.name} is a ${m.task} model, not ${task}.`);
       models[task] = m.id;
     }
     // Per-event picks, keyed `purpose:event` (see SLOT_EVENTS). An empty id clears the slot so it follows its purpose again.
@@ -240,8 +240,7 @@ async function updateMe(db, me, b) {
       if (purpose === 'course' && !(await getCourse(db, courseSlot(slot).id))) throw new BadRequest(`No course called ${courseSlot(slot).id}.`);
       const m = await findModel(db, me.id, String(id));
       if (!m) throw new BadRequest('That model does not exist or is private.');
-      if (m.task !== purpose) throw new BadRequest(`${m.name} is a ${m.task} model, not ${purpose}.`);
-      if (m.kind === 'unified-curve') throw new BadRequest('This experimental model is available for testing in Kestrel Lab only.');
+      if (!fits(m, purpose)) throw new BadRequest(`${m.name} is a ${m.task} model, not ${purpose}.`);
       eventModels[slot] = m.id;
     }
     settings = { ...settings, models, event_models: eventModels };
@@ -1253,6 +1252,7 @@ async function planView(db, me, level) {
 // ------------------------------------------------------------------ Kestrel Lab
 
 const pub = (m) => ({
+  tasks: tasksOf(m),
   id: m.id, slug: m.slug || m.id, name: m.name, version: m.version || '', kind: m.kind, task: m.task, course: m.course || '', license: m.license || '',
   description: m.description || '', trained_on: m.trained_on || '', base_model: m.base_model || '', builtin: !!m.builtin,
   owner: m.owner || 'Kestrel', owner_id: m.builtin ? null : m.owner_id, visibility: m.visibility || 'public',
@@ -1284,17 +1284,25 @@ async function listModels(db, viewerId, { task = '', q = '' } = {}) {
   const where = ["(m.visibility = 'public' OR m.owner_id = ?)"];
   const vals = [viewerId || ''];
   // Language-model cards (task `coach`) stay out of the predictor directory unless asked for.
-  if (PURPOSES[task]) { where.push('m.task = ?'); vals.push(task); } else where.push("m.task != 'coach'");
+  if (task === 'marathon') where.push("(m.task = 'marathon' OR m.kind = 'unified-curve')");
+  else if (PURPOSES[task]) { where.push('m.task = ?'); vals.push(task); } else where.push("m.task != 'coach'");
   if (q) { where.push('(m.name LIKE ? OR m.description LIKE ?)'); vals.push(`%${q}%`, `%${q}%`); }
   const { results } = await db.prepare(
     `SELECT m.id, m.slug, m.name, m.version, m.kind, m.task, m.license, m.description, m.base_model, m.visibility, m.size, m.downloads, m.owner_id, m.created_at, m.source_url, p.name AS owner
      FROM models m JOIN people p ON p.id = m.owner_id WHERE ${where.join(' AND ')} ORDER BY m.downloads DESC, m.created_at DESC LIMIT 200`
   ).bind(...vals).all();
   const ql = q.toLowerCase();
-  const built = task === 'coach' ? [] : BUILTIN.filter((m) => (!PURPOSES[task] || m.task === task) && (!ql || `${m.name} ${m.description}`.toLowerCase().includes(ql)));
+  const built = task === 'coach' ? [] : BUILTIN.filter((m) => (!PURPOSES[task] || fits(m, task)) && (!ql || `${m.name} ${m.description}`.toLowerCase().includes(ql)));
   const out = [...built.map(pub), ...results.map((r) => ({ ...pub(r), mine: r.owner_id === viewerId }))];
   for (const m of out) m.used_by = await usedBy(db, m.id, m.task);
   return out;
+}
+
+// huggingfaceProblem, with the weights of everyone else's models of the same kind published before this one.
+async function hfProblem(db, personId, m) {
+  if (m.builtin || m.owner_id !== personId) return huggingfaceProblem(m, personId);
+  const { results } = await db.prepare('SELECT body FROM models WHERE owner_id != ? AND kind = ? AND created_at <= ?').bind(personId, m.kind, m.created_at).all();
+  return huggingfaceProblem(m, personId, results.map((r) => JSON.parse(r.body).weights));
 }
 
 async function uploadModel(db, me, request) {
@@ -1417,7 +1425,8 @@ async function apiPredict(db, viewerId, b) {
     return { model: model.id, decision: sortMessage(loadRouter(model), text) };
   }
   if (model.task === 'coach') throw new BadRequest('That is a language model, not a predictor. Run it with Ollama or LM Studio and choose it as your coach in the Lab under Providers.');
-  if (model.task === 'marathon') {
+  // Kestrel One asked only for the marathon from a training log answers like any marathon model.
+  if (model.task === 'marathon' || (model.kind === 'unified-curve' && task === 'marathon' && !b.model && !b.my_log && !b.runs && !(b.prs || []).length)) {
     const days = (Array.isArray(b.training) ? b.training : []).slice(0, 400).map((d) => ({ date: str(d?.date, 10), miles: Number(d?.miles) || 0, minutes: Number(d?.minutes) || 0 }));
     const today = isDate(b.today) ? b.today : todayInTz();
     const r = marathonAny(model, days, today, ['f', 'm'].includes(b.sex) ? b.sex : '');
@@ -1458,10 +1467,12 @@ async function apiPredict(db, viewerId, b) {
 async function logPrediction(db, viewerId, model, ev, prs, b, today) {
   const unified = model.kind === 'unified-curve';
   let sex = ['f', 'm'].includes(b.sex) ? b.sex : '', age = Number(b.age) >= 10 && Number(b.age) <= 95 ? Number(b.age) : null, log;
+  let adult = age === null || age >= 18; // a caller who sends runs without an age gets them read
   if (b.my_log === true) {
     if (!viewerId) throw new AuthError('Sign in to use your own log.');
-    const me = await db.prepare('SELECT sex FROM people WHERE id = ?').bind(viewerId).first(), mine = await getPrs(db, viewerId);
+    const me = await db.prepare('SELECT sex, class_year, settings FROM people WHERE id = ?').bind(viewerId).first(), mine = await getPrs(db, viewerId);
     sex = me?.sex || sex;
+    adult = adultRunner(me);
     const keys = unified ? { ...PR_TO_EVENT, '10K': 'road10k', half: 'half', marathon: 'marathon' } : PR_TO_EVENT;
     const dated = Object.entries(keys).map(([k, key]) => {
       const e = unified ? oneEvent(key) : EVENT.get(key), days = ageOf(mine[k]?.date, today), sec = parseTime(mine[k]?.time);
@@ -1480,12 +1491,12 @@ async function logPrediction(db, viewerId, model, ev, prs, b, today) {
   if (unified) {
     // A watch workout on a race day must not count the same performance again as training.
     const raceDays = new Set(log.races.map((r) => r.days));
-    log.runs = log.runs.filter((r) => !raceDays.has(r.days));
+    log.runs = adult || !log.races.length ? log.runs.filter((r) => !raceDays.has(r.days)) : [];
     const r = oneForecast(model.weights, log, ev, sex);
-    const result = { model: model.id, event: ev.key, experimental: true };
+    const result = { model: model.id, event: ev.key };
     if (!r) return { ...result, prediction: null, note: 'Enter a prior result from the last two years or supply a log with at least 15 running days in the last 16 weeks and a usable run of 3 km or more.' };
     return { ...result, ...r, prediction: { ...r.prediction, range: '80%' },
-      note: r.used.races ? 'Experimental estimates. The ranges are provisional.' : 'With training alone, only the marathon has been tested. Other distances are extrapolations. All ranges are provisional.' };
+      note: r.used.races ? (r.used.hover ? 'Read from your races and your runs.' : 'Read from your races.') : r.used.hover && ev.m < 42000 ? 'Read from your runs. With no race, distances other than the marathon rest on less testing.' : 'With training alone, only the marathon has been tested. Other distances are extrapolations.' };
   }
   const r = hoverPredict(model, { ...log, age }, ev, sex);
   return { model: model.id, event: ev.key, prediction: r && { sec: r.sec, lo: r.lo, hi: r.hi, range: '80%' }, ...(r ? { path: r.path, used: r.used, trusted: r.trusted } : {}), note: r ? undefined : 'There is no race or run here to go on.' };
@@ -2341,7 +2352,7 @@ async function route(request, env, url) {
       const file = { kestrel: 1, name: m.name, version: m.version, kind: m.kind, task: m.task, license: m.license, description: m.description, trained_on: m.trained_on, weights: m.weights };
       return new Response(JSON.stringify(file), { headers: { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="${`${m.name}-${m.version || 'model'}`.replace(/[^\w.-]+/g, '_')}.json"` } });
     }
-    return json({ model: { ...pub(m), readme: m.readme || '', mine: !!viewer && m.owner_id === viewer.id, used_by: await usedBy(db, m.id, m.task), weights_summary: weightsSummary(m) } });
+    return json({ model: { ...pub(m), readme: m.readme || '', mine: !!viewer && m.owner_id === viewer.id, hf_problem: await hfProblem(db, viewer?.id, m), used_by: await usedBy(db, m.id, m.task), weights_summary: weightsSummary(m) } });
   }
 
   // ---- everything below needs a signed-in, onboarded person
@@ -2536,6 +2547,10 @@ async function route(request, env, url) {
     if (!SOURCES.includes(b.target)) throw new BadRequest('target must be github or huggingface.');
     const m = await findModel(db, me.id, str(b.id, 80));
     if (!m) throw new NotFound('Model not found.');
+    if (b.target === 'huggingface') {
+      const problem = await hfProblem(db, me.id, m);
+      if (problem) throw new Forbidden(problem);
+    }
     await syncBudget(db, me);
     const args = { repo: str(b.repo, 300), token: str(b.token, 300), model: m, readme: m.readme || (m.builtin ? `${m.description}\n\nTrained on: ${m.trained_on || ''}` : ''), message: str(b.message, 200), visibility: m.visibility, origin: new URL(request.url).origin };
     const out = b.target === 'github' ? await exportToGithub(args) : await exportToHuggingface(args);
@@ -3072,7 +3087,7 @@ function weightsSummary(m) {
   if (m.kind === 'speed-curve') return { 'curve numbers': w.mu[0].length, 'encoder size': w.enc?.tok?.[1]?.b.length || 0 };
   if (m.kind === 'curve-hover') return { 'curve numbers': w.fit.mu[0].length, trees: Object.values(w.trees).reduce((a, t) => a + t.trees.length, 0), 'weeks of log': 40 };
   if (m.kind === 'load-curve') return { 'curve numbers': w.mu[0].length, 'weeks of load': 26, 'recurrent size': w.inp.b.length };
-  if (m.kind === 'unified-curve') return { status: 'Experimental', 'curve numbers': 4, 'weeks of load': 26, 'adjustment networks': w.heads.length };
+  if (m.kind === 'unified-curve') return { 'curve numbers': 4, 'weeks of load': 26, 'adjustment networks': w.heads.length };
   if (m.kind === 'router') return { 'phrase length': '1 to 4 words', cards: w.cards.length, answers: w.answers.length, threshold: Math.round(w.threshold * 1000) / 1000 };
   if (m.kind === 'riegel') return { exponent: w.exponent, sd: w.sd };
   // A language-model card is small and already validated, so the page gets all of it.

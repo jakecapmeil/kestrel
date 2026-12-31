@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import worker from '../src/index.js';
 import { DEFAULTS, pickedModels, predictEvent, validateModel } from '../src/models.js';
 import file from '../models/kestrel-one.json' with { type: 'json' };
+import hoverFile from '../models/curve-hover.json' with { type: 'json' };
+import { fitOne } from '../src/one.js';
+import { hover } from '../src/hover.js';
+import curveFile from '../models/kestrel-curve.json' with { type: 'json' };
+import cases from './hover-cases.json' with { type: 'json' };
+import { BUILTIN, adultRunner, modelSet } from '../src/models.js';
 
 const id = 'kestrel/kestrel-one';
 const reads = [];
@@ -35,7 +41,8 @@ async function request(path, body, status = 200, headers = {}) {
 }
 const cfg = await request('config');
 assert.deepEqual(cfg.defaults, DEFAULTS);
-assert.ok(!Object.values(cfg.defaults).includes(id));
+assert.equal(cfg.defaults.race, id);
+assert.equal(cfg.defaults.marathon, id);
 assert.ok(cfg.oneEvents.find((e) => e.key === 'marathon' && e.m === 42195));
 assert.ok(!cfg.labEvents.find((e) => e.key === 'marathon'));
 const list = await request('lab/models?q=Kestrel%20One');
@@ -43,7 +50,9 @@ assert.ok(list.models.some((m) => m.id === id && m.kind === 'unified-curve'));
 const path = 'lab/models/' + encodeURIComponent(id);
 assert.equal((await request(path)).model.version, file.version);
 const downloaded = await request(path + '?download=1');
-assert.deepEqual(downloaded.weights, file.weights);
+const { hover: hoverWeights, ...own } = downloaded.weights;
+assert.deepEqual(own, file.weights);
+assert.deepEqual(hoverWeights, hoverFile.weights);
 validateModel(downloaded);
 for (const breakModel of [
   (w) => w.heads.pop(), (w) => w.heads[0][0].w[0].pop(), (w) => { w.heads[1][1].b[0] = Infinity; },
@@ -53,12 +62,17 @@ for (const breakModel of [
   breakModel(copy.weights);
   assert.throws(() => validateModel(copy), /heads|race|load/);
 }
-assert.deepEqual(await pickedModels(DB, 'viewer', JSON.stringify({ models: { race: id }, event_models: { 'race:5K': id } })), {});
+// A saved pick of One is honoured for both of its purposes and for an event; other models keep their one purpose.
+const lite = 'kestrel/kestrelpredict-lite';
+const chosen = await pickedModels(DB, 'viewer', JSON.stringify({ models: { race: lite }, event_models: { 'race:5K': id } }));
+assert.equal(chosen.race.id, lite);
+assert.equal(chosen.$slots['race:5K'].id, id);
+assert.deepEqual(await pickedModels(DB, 'viewer', JSON.stringify({ models: { marathon: lite } })), {});
 const today = '2026-12-01';
 const ask = (params, status) => request('lab/try', { model: id, today, event: 'road10k', ...params }, status);
 const prs = [{ event: 'road5k', time: '20:00', date: '2026-11-30' }];
 const example = await ask({ prs });
-assert.ok(example.experimental && example.curve.provisional && example.curve.cs === undefined);
+assert.ok(example.curve.provisional && example.curve.cs === undefined);
 assert.equal(example.curve.line.length, 9);
 for (const event of ['road5k','half','marathon']) {
   const out = await ask({ prs, event });
@@ -77,14 +91,15 @@ const runs = Array.from({ length: 40 }, (_, i) => ({
   date: new Date(Date.parse(today) - (i + 1) * 864e5).toISOString().slice(0,10), miles: 5, minutes: 40,
 }));
 const mixed = await ask({ prs, runs: [...runs, { ...runs[0], date: today }], sex: 'm' });
-assert.deepEqual(mixed.used, { races: 1, runs: 39, load: true });
+assert.deepEqual(mixed.used, { races: 1, runs: 39, load: true, hover: true });
 assert.equal(mixed.curve.surface, 'road');
-assert.equal((await ask({ runs: runs.slice(0,14) })).prediction, null);
+assert.ok((await ask({ runs: runs.slice(0,14) })).prediction.sec > 0); // a few runs are enough up to the half
+assert.equal((await ask({ runs: runs.slice(0,14), event: 'marathon' })).prediction, null);
 const baseline = await request('lab/try', { today, training: runs, sex: 'f' });
 const load = await ask({ event: 'marathon', training: runs, sex: 'f' });
 assert.equal(baseline.model, DEFAULTS.marathon);
 assert.ok(Math.abs(load.prediction.sec - baseline.prediction.sec) < 1e-6);
-assert.match(load.note, /extrapolations/);
+assert.match(load.note, /training alone/);
 assert.deepEqual(load, await ask({ event: 'marathon', runs, sex: 'f' }));
 await ask({ my_log: true, person_id: 'other' }, 401);
 assert.deepEqual(reads, []);
@@ -92,4 +107,37 @@ const mine = await request('v1/predict', { model: id, my_log: true, person_id: '
   { Authorization: 'Bearer kst_' + 'a'.repeat(32) });
 assert.deepEqual(mine.used, { races: 1, runs: 0, load: false });
 assert.deepEqual(reads, ['viewer', 'viewer', 'viewer']);
+// One with Curve Hover inside: a longer race is never faster, ranges stay ordered, and the Curve answers up to the mile.
+const full = BUILTIN.find((m) => m.id === id);
+const distances = [400, 800, 1500, 1609.344, 2000, 3000, 4000, 5000, 8000, 10000, 15000, 21097.5, 30000, 42195];
+let ordered = 0;
+for (const c of cases) {
+  const male = c.sex === 'm' ? 1 : 0;
+  const one = fitOne(full.weights, { ...c, male });
+  if (!one) continue;
+  let time = 0, speed = Infinity;
+  for (const m of distances) {
+    const r = one.predict(m, 'road');
+    if (!r) continue;
+    assert.ok(r.lo <= r.sec && r.sec <= r.hi, `range at ${m}`);
+    assert.ok(r.sec > time && m / r.sec <= speed * 1.002, `order at ${m}: ${time} then ${r.sec} ${one.used.hover}`);
+    time = r.sec; speed = m / r.sec; ordered++;
+  }
+  const raced = c.races.filter((r) => r.m >= 400 && (r.days ?? 365) <= 730);
+  if (raced.length && one.used.hover) {
+    const curveOnly = fitOne({ ...full.weights, hover: hoverFile.weights }, { races: c.races, runs: c.runs, male }).predict(1609.344, 'track');
+    const bare = modelSet({ race: BUILTIN.find((m) => m.id === 'kestrel/kestrel-curve') }, c.sex).raceAny(c.races.filter((r) => r.days !== null), { m: 1609.344, surf: 'track' });
+    if (bare && raced.every((r) => r.days != null)) assert.ok(Math.abs(curveOnly.sec / bare.sec - 1) < 0.01, `mile left the Curve: ${curveOnly.sec} ${bare.sec}`);
+  }
+}
+assert.ok(ordered > 300, `only ${ordered} points checked`);
+// The app's own path: results plus training runs.
+const app = modelSet({}, 'm');
+const results = [{ m: 5000, sec: 1150, surf: 'track', days: 40 }, { m: 1600, sec: 320, surf: 'track', days: 20 }];
+const before = app.raceAny(results, { m: 10000, surf: 'track' }, '10K');
+assert.ok(!adultRunner({ class_year: 'Junior', settings: '{"profile":{"birth_year":1980}}' }) && !adultRunner({}) && adultRunner({ class_year: 'Adult' }) && adultRunner({ settings: '{"profile":{"birth_year":1990}}' }), 'who counts as an adult');
+app.useLog(Array.from({ length: 40 }, (_, i) => ({ m: 8000, sec: 2400, days: 2 * i + 1 })));
+const after = app.raceAny(results, { m: 10000, surf: 'track' }, '10K');
+assert.ok(before.sec > 0 && after.sec > 0 && before.sec !== after.sec, 'training did not reach the app estimate');
+assert.ok(app.curveNumbers(results, true).line.length > 8, 'no curve numbers on the default');
 console.log('ok: Kestrel One catalog, downloads, validation, forecasts, defaults and log ownership');

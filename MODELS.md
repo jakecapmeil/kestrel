@@ -118,7 +118,7 @@ Limits: as above, with `b` up to 1, `t` up to 50 and `age` up to 3.
 
 ### `unified-curve` (task `race`, experimental)
 
-[Kestrel One](research/one/USAGE.md) is available in Lab and through the prediction API. It cannot be selected as an account or event default. An earlier performance at the requested distance is usable evidence in a forecast. The Workbench hides the target PR during evaluation.
+[Kestrel One](research/one/USAGE.md) is the default for race times and the marathon, and also reads Curve Hover ([how v2 chooses](research/one/V2.md)). An earlier performance at the requested distance is usable evidence in a forecast. The Workbench hides the target PR during evaluation.
 
 - `weights.race` holds four-coordinate `speed-curve` weights. `weights.load` holds four-coordinate `load-curve` weights.
 - `weights.heads` contains three networks, each an array of two layers with a row-major `w` matrix and a `b` vector. Shapes are 24 × 26 and 2 × 24. Both layers use tanh. Every weight and bias must be finite with magnitude at most 100.
@@ -189,3 +189,7 @@ A card for an open-weight **language model** that can power the coach. It is not
 4. Click **Use this model**. Your race times now come from your model, and the chip under each time says which model made it.
 
 Check your numbers before uploading: `npm run check` shows how the built-in files are tested.
+
+## Publishing to Hugging Face
+
+The Lab pushes a model to Hugging Face only when it is the publisher's own work (`src/publish.js`): never a built-in Kestrel model, never a fork or re-upload that still carries Kestrel's weights or an encoder from them, and never someone else's weights. GitHub export is not restricted.

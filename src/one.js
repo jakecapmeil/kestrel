@@ -1,7 +1,14 @@
-// Kestrel One. The encoder never receives a query distance, finish time or target event.
-// Two frozen encoders supply evidence. One bounded update changes the runner's level
-// and endurance, and the same state answers every distance on a given surface.
+// Kestrel One: one front door for every distance from 800 m to the marathon. It answers with whatever tests best on the evidence it has.
+//   races only         the Kestrel Curve moved by a small head (road results, or a log with no usable runs)
+//   runs, no races     Curve Hover up to the half, the training-load curve at the marathon, a ramp between
+//   races and runs     the Kestrel Curve up to the mile (nothing has tested training data there); from 5K, HEAD parts the head's curve and
+//                      the rest Curve Hover; a ramp between
+// The head's encoders never receive a query distance, finish time or target event.
 import { fitCurve, loadCurve, logTime, curveProblem, describe } from './curve.js';
+import { hover, hoverProblem } from './hover.js';
+
+// Fixed on development runners (research/one/blend.py) before the held-out runners were scored.
+const HEAD = 0.15, MILE = 1609.344, HALF = 21097.5;
 
 const clip = (x, lo = -3, hi = 3) => Math.max(lo, Math.min(x, hi));
 const mean = (x) => x.reduce((a, b) => a + b, 0) / x.length;
@@ -116,6 +123,53 @@ export function fitOne(w, log = {}) {
       return x && y ? { sec: Math.sqrt(x.sec * y.sec), lo: Math.min(x.lo, y.lo), hi: Math.max(x.hi, y.hi) } : null;
     } };
   }
+  const head = fitHead(w, log);
+  return w.hover ? mixHover(w, log, head) : head;
+}
+
+// a and b in log time, u of the way to b; either may be missing
+const between = (a, b, u) => {
+  if (!a || u >= 1) return b || a;
+  if (!b || u <= 0) return a;
+  const f = (k) => Math.exp((1 - u) * Math.log(a[k]) + u * Math.log(b[k]));
+  return { sec: f('sec'), lo: f('lo'), hi: f('hi') };
+};
+const ramp = (m, from, to) => Math.max(0, Math.min(1, Math.log(m / from) / Math.log(to / from)));
+// Mixing two curves can leave a longer race at a faster pace. These distances are where that is checked.
+const KNOTS = Array.from({ length: 41 }, (_, i) => 400 * (42195 / 400) ** (i / 40));
+const inRange = (m, surf) => Number.isFinite(m) && m >= 400 && m <= 45000 && ['road','track','indoor','xc'].includes(surf);
+
+function mixHover(w, log, head) {
+  const races = (log.races || []).filter((r) => usable(r) && !r.steeple && (r.days == null || r.days >= 1 && r.days <= 730));
+  const runs = (log.runs || []).filter((r) => r && r.type !== 'cross-train' && r.m > 0 && r.sec > 0 && r.days >= 1);
+  const h = runs.length ? hover(w.hover, w.race, { races, runs, male: log.male, age: log.age ?? null }) : null;
+  if (!h || !h.used.runs) return head;
+  const alone = races.length ? fitCurve(w.race, races, log.male) : null;
+  const mixed = (m, surf) => {
+    const x = h.predict(m, surf), o = head?.predict(m, surf);
+    // Past the half with no race, only the training-load curve has tested well: without it there is no answer.
+    if (!alone && !o && m > HALF) return null;
+    const r = alone ? between(alone.predict(m, surf), between(x, o, HEAD), ramp(m, MILE, 5000)) : between(x, o, o ? ramp(m, HALF, 42195) : 0);
+    return r && r.lo > 0 && r.lo <= r.sec && r.sec <= r.hi && r.sec <= 86400 ? r : null;
+  };
+  const known = new Map(); // surface -> the mixed answers at KNOTS
+  const predict = (m, surf = 'road') => {
+    if (!inRange(m, surf)) return null;
+    const r = mixed(m, surf);
+    if (!r) return null;
+    if (!known.has(surf)) known.set(surf, KNOTS.map((k) => mixed(k, surf)));
+    const out = { ...r };
+    KNOTS.forEach((k, i) => {
+      const q = known.get(surf)[i];
+      if (k < m && q) for (const key of ['sec','lo','hi']) out[key] = Math.max(out[key], q[key] * m / k);
+    });
+    return out;
+  };
+  return { used: { races: races.length, runs: h.used.runs, load: !!head?.used.load, hover: true }, predict };
+}
+
+// The head and its two frozen encoders, without Curve Hover.
+export function fitHead(w, log) {
   const input = encodeOne(w, log);
   if (!input) return null;
   const z = oneState(input, w.heads), { base, used } = input;
@@ -163,6 +217,10 @@ export function oneProblem(w) {
   }
   const vector = (a, n) => Array.isArray(a) && a.length === n && a.every((v) => Number.isFinite(v) && Math.abs(v) <= 100);
   const layer = (l, n, m) => vector(l?.b, m) && Array.isArray(l.w) && l.w.length === m && l.w.every((r) => vector(r, n));
+  if (w.hover !== undefined) {
+    const problem = hoverProblem(w.hover);
+    if (problem) return `hover: ${problem}`;
+  }
   if (!Array.isArray(w.heads) || w.heads.length !== 3 || !w.heads.every((h) =>
     Array.isArray(h) && h.length === 2 && layer(h[0], 26, 24) && layer(h[1], 24, 2))) {
     return 'weights.heads needs three 26 → 24 → 2 networks with finite weights and biases from −100 to 100';

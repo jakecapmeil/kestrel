@@ -62,7 +62,7 @@ for (const [file, bad] of [[race, [{ mu: [] }, { cov: [[1]] }, { enc: {} }, { s:
   const pick = { models: { race: 'kestrel/kestrelpredict-lite', marathon: 'kestrel/kestrelpredict-marathon' },
     event_models: { 'race:5K': 'kestrel/vdot' } };
   const prior = modelSet(await pickedModels(null, 'runner', JSON.stringify(pick)), 'm');
-  ok(empty.ids.race === 'kestrel/kestrel-curve' && empty.ids.marathon === 'kestrel/kestrel-curve-marathon', 'wrong default curves');
+  ok(empty.ids.race === 'kestrel/kestrel-one' && empty.ids.marathon === 'kestrel/kestrel-one', 'wrong default models');
   ok(empty.ids.short === 'kestrel/kestrelpredict-short' && !empty.ids.course, 'unrelated defaults changed');
   ok(prior.ids.race === pick.models.race && prior.ids.marathon === pick.models.marathon && prior.ids['race:5K'] === 'kestrel/vdot', 'lost saved choices');
   const person = { sex: 'm', prs: JSON.stringify({ '1600': { time: '5:10', date: '2026-09-01' } }) };
@@ -70,7 +70,7 @@ for (const [file, bad] of [[race, [{ mu: [] }, { cov: [[1]] }, { enc: {} }, { s:
     category: 'easy', distance_mi: 5, moving_sec: 2700 }));
   const run = (models) => computeFitness({ person, workouts, days: [], models }, '2026-12-29');
   const a = run(empty), b = run(prior);
-  ok(a.curve && a.race_model.name === race.name && a.model_marathon.startsWith(mara.name), 'fitness did not use curves');
+  ok(a.curve && a.race_model.name === 'Kestrel One' && a.model_marathon.startsWith('Kestrel One'), 'fitness did not use curves');
   ok(!b.curve && b.model === 'KestrelPredict-Lite v1.1' && b.model_marathon.startsWith('KestrelPredict-Marathon'), 'lost old models');
   const snap = JSON.parse(snapshotOf(b)).models;
   ok(snapshotModel(snap, '5K') === 'Daniels VDOT 1979' && snapshotModel(snap, 'marathon') === b.model_marathon &&

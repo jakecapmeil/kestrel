@@ -26,7 +26,8 @@ import { parseReps, snap100 } from './workouts.js';
 import { conditionsOf, courseIdOf, heatCost, hillCost, VC_FACTOR, XC_FACTOR, VC_RE } from './conditions.js';
 import { normalizePrs, parseCourseKey, courseKey, courseLabel, trackedOf, coursesById } from './courses.js';
 // Race models come from Kestrel Lab: whichever the athlete picked for each task.
-import { modelSet, pickedModels, SHORT_METERS, liteFeatures } from '../models.js';
+import { hoverLog } from './hoverlog.js';
+import { adultRunner, modelSet, pickedModels, SHORT_METERS, liteFeatures } from '../models.js';
 import { snapshotOf, snapshotModel, recordPrChecks, dropPrCheck } from './calibration.js';
 const Z80 = 1.2816;
 
@@ -165,7 +166,7 @@ async function loadInputs(db, personId, today) {
   // The PR search reads three years of runs; the estimate only the last one.
   const prSince = addDays(today, -PR_SEARCH_DAYS);
   const [person, workouts, days, maxRow, events, efforts, well, model, goalRows] = await Promise.all([
-    db.prepare('SELECT id, prs, five_k_time, five_k_set_at, sex, settings FROM people WHERE id = ?').bind(personId).first(),
+    db.prepare('SELECT id, prs, five_k_time, five_k_set_at, sex, class_year, settings FROM people WHERE id = ?').bind(personId).first(),
     db.prepare(
       `SELECT strava_id, date, name, category, distance_mi, raw_distance_mi, moving_sec, elapsed_sec, avg_hr, max_hr, elev_gain_ft, laps, surface, course, course_id, gps_vc, gps_course, load, temp_f, dew_point_f, effort, hr_effort
        FROM workouts WHERE person_id = ? AND date >= ? ORDER BY date`
@@ -296,6 +297,7 @@ function nearestPr(m, list, loose) {
 
 export function computeFitness({ person, models = modelSet(), workouts, prWorkouts = null, days, maxHr, meets = new Set(), events = [], efforts = [], wellness = [], paceModel = null, courses = new Map(), goals = [] }, today) {
   const RM = models;
+  RM.useLog(adultRunner(person) ? hoverLog(workouts, [], today).runs : []);
   const sources = [];
   const prs = normalizePrs(parsePrs(person?.prs));
   const tracked = trackedOf(parseSettings(person?.settings), prs);

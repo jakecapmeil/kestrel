@@ -35,7 +35,10 @@ import { routerProblem } from './train/windhover.js';
 // The platform's name, in one place. Server text uses it directly; /api/config hands it to the browser.
 export const PLATFORM_NAME = 'Kestrel Lab';
 
-export const BUILTIN = [CURVE, CURVE_MARATHON, ONE, HOVER, LITE, SHORT, MARATHON, RIEGEL, VDOT, TANDA, VC_FLAT, WINDHOVER].map((m) => ({ ...m, id: `kestrel/${m.slug}`, builtin: true }));
+// Kestrel One carries Curve Hover's weights inside it, so a download of One is complete on its own.
+const ONE_FULL = { ...ONE, weights: { ...ONE.weights, hover: HOVER.weights } };
+
+export const BUILTIN = [CURVE, CURVE_MARATHON, ONE_FULL, HOVER, LITE, SHORT, MARATHON, RIEGEL, VDOT, TANDA, VC_FLAT, WINDHOVER].map((m) => ({ ...m, id: `kestrel/${m.slug}`, builtin: true }));
 
 
 // PURPOSES are the places in the app where a model does a job. A published model declares exactly one (its `task`),
@@ -55,8 +58,19 @@ export const PURPOSES = {
 export const TASKS = Object.fromEntries(Object.entries(PURPOSES).filter(([, p]) => p.model).map(([k, p]) => [k, p.label]));
 // No default for `course`: a course with no model keeps its catalogue factor (Van Cortlandt 1.055, other cross-country 1.025).
 export const DEFAULTS = {
-  race: 'kestrel/kestrel-curve', short: 'kestrel/kestrelpredict-short', marathon: 'kestrel/kestrel-curve-marathon',
+  race: 'kestrel/kestrel-one', short: 'kestrel/kestrelpredict-short', marathon: 'kestrel/kestrel-one',
 };
+// Curve Hover, and so Kestrel One's reading of watch logs, was tested on adults only. A school-age runner's easy days read as lost
+// fitness, so their training does not move race estimates, and an unknown age counts as school age.
+export function adultRunner(person) {
+  let born = null;
+  try { born = JSON.parse(person?.settings || '{}').profile?.birth_year || null; } catch { /* unknown */ }
+  if (person?.class_year === 'Adult' || person?.class_year === 'College') return true;
+  return !person?.class_year && born != null && new Date().getFullYear() - born >= 19;
+}
+// The purposes a model can be picked for: its own, and the marathon too for Kestrel One, which covers every distance.
+export const tasksOf = (m) => (m.kind === 'unified-curve' ? ['race', 'marathon'] : [m.task]);
+export const fits = (m, task) => tasksOf(m).includes(task);
 // Slots: a purpose can also be overridden per event, so an athlete can run the 5K on one model and the 1600 on
 // another. A slot is `purpose:event` (`race:5K`, `short:600`); the event keys are Fitness States' own. A slot with
 // no pick follows its purpose. Courses are slots too, keyed the way course PRs are: `course:<id>` for a whole course
@@ -379,6 +393,8 @@ export function loadCurvePredict(w, training, today, sex = '', age = 3) {
 // Every marathon model behind one call.
 export function marathonAny(model, training, today, sex = '') {
   if (model.kind === 'tanda') return tandaPredict(model.weights, training, today);
+  // From a training log alone, Kestrel One's marathon is its load encoder.
+  if (model.kind === 'unified-curve') return loadCurvePredict(model.weights.load, training, today, sex);
   if (model.kind === 'load-curve') return loadCurvePredict(model.weights, training, today, sex);
   return marathonPredict(model.weights, training, today);
 }
@@ -478,7 +494,7 @@ export function predictEvent(model, prs, ev, sex) {
   if (model.kind === 'vdot') return vdotPredict(w, others.filter((p) => !p.steeple), ev);
   if (model.kind === 'speed-curve') return curvePredict(w, others.filter((p) => !p.steeple), ev, sex);
   if (model.kind === 'unified-curve') {
-    if (ev.steeple || ev.m < 800) return null;
+    if (ev.steeple || ev.m < 400) return null;
     return bothSexes((male) => fitOne(w, { races: others, male })?.predict(ev.m, ev.surf), sex);
   }
   if (model.kind === 'curve-hover') return hoverPredict(model, { races: others.filter((p) => !p.steeple) }, ev, sex); // results alone: the Kestrel Curve's own answer
@@ -657,11 +673,11 @@ function shortSourceIn(events, m, sec) {
   return null;
 }
 
-// Fitness only supports production predictors. A stale experimental pick gets the race default.
-const onRaces = (m) => (m?.kind === 'curve-hover' || m?.kind === 'unified-curve' ? BY_ID.get(DEFAULTS.race) : m);
+// Models that also read training runs, not only results.
+const readsRuns = (m) => m.kind === 'unified-curve' || m.kind === 'curve-hover';
 
 export function modelSet(picked = {}, sex = '') {
-  const race = onRaces(picked.race || BY_ID.get(DEFAULTS.race));
+  const race = picked.race || BY_ID.get(DEFAULTS.race);
   const short = picked.short || BY_ID.get(DEFAULTS.short);
   const marathon = picked.marathon || BY_ID.get(DEFAULTS.marathon);
   const slots = picked.$slots || {};
@@ -679,14 +695,40 @@ export function modelSet(picked = {}, sex = '') {
     return (fitted.by[male] ??= fitCurve(model.weights, onceEach(results), male));
   };
 
+  // Training runs before today (train/hoverlog.js), for the models that read them.
+  let training = [];
+  const useLog = (runs) => { training = runs || []; fittedLog = null; };
+  let fittedLog = null;
+  // One fit per model and set of results. A run that is also one of the results counts once, as the result.
+  const logFit = (model, results) => {
+    if (fittedLog?.results === results && fittedLog.model === model) return fittedLog.by;
+    const races = onceEach(results).filter((r) => !r.steeple).map((r) => (r.days == null ? r : { ...r, days: Math.max(1, Math.round(r.days)) }));
+    const runs = training.filter((w) => !races.some((r) => r.days === w.days && Math.abs(r.m / w.m - 1) < 0.05));
+    const male = sex === 'm' ? 1 : sex === 'f' ? 0 : undefined;
+    const by = model.kind === 'unified-curve' ? [fitOne(model.weights, { races, runs, male })]
+      : (male === undefined ? [0, 1] : [male]).map((g) => hover(model.weights, CURVE.weights, { races, runs, male: g }));
+    fittedLog = { results, model, by };
+    return by;
+  };
+  const fromLog = (model, results, target) => {
+    const all = logFit(model, results).map((f) => sound(f?.predict(target.m, target.surf)));
+    if (all.length === 1) return all[0];
+    const [a, b] = all;
+    return a && b ? { sec: Math.sqrt(a.sec * b.sec), lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi) } : null;
+  };
+
   // results: [{ m, sec, surf, days? }]  target: { m, surf }  event: Fitness event key -> { sec, lo, hi, buckets } | null
   function raceAny(results, target, event) {
-    const model = onRaces(forSlot('race', event, race));
+    const model = forSlot('race', event, race);
     const clean = (results || []).filter((r) => r && r.m > 0 && r.sec > 0);
     if (!clean.length) return null;
     if (model.kind === 'riegel') { const r = riegelPredict(model.weights, clean, target); return r && { ...r, buckets: 1 }; }
     if (model.kind === 'vdot') { const r = vdotPredict(model.weights, clean, target); return r && { ...r, buckets: 1 }; }
     const buckets = liteFeatures(clean, target).n_buckets;
+    if (readsRuns(model)) {
+      const r = fromLog(model, results, target);
+      return r && { ...r, buckets, curve: true };
+    }
     if (model.kind === 'speed-curve') {
       const r = bothSexes((male) => sound(curveOf(model, results, male)?.predict(target.m, target.surf)), sex);
       return r && { ...r, buckets, curve: true };
@@ -716,20 +758,22 @@ export function modelSet(picked = {}, sex = '') {
 
   // workouts: [{ date, distance_mi, moving_sec, category }]
   function marathonFrom(workouts, today) {
-    const training = (workouts || []).filter((w) => w.category !== 'crosstrain')
+    const days = (workouts || []).filter((w) => w.category !== 'crosstrain')
       .map((w) => ({ date: w.date, miles: w.distance_mi, minutes: (w.moving_sec || 0) / 60 }));
-    return marathonAny(marathon, training, today, sex);
+    return marathonAny(marathon, days, today, sex);
   }
 
   // The runner's curve in numbers, when the race model is one: top speed, critical speed, D', each with one standard error,
   // and a 0-100 score (the predicted 5K speed as a share of the world record's). Needs the sex the curve is for.
   // With `line`, also the time and 80% range at distances from 400 m to the half marathon, to draw it.
   function curveNumbers(results, line = false) {
-    if (race.kind !== 'speed-curve' || !sex || !results?.length) return null;
+    const curveModel = race.kind === 'speed-curve' ? race : race.kind === 'unified-curve' ? { weights: race.weights.race } : race.kind === 'curve-hover' ? CURVE : null;
+    if (!curveModel || !sex || !results?.length) return null;
     const male = sex === 'm' ? 1 : 0;
-    const f = curveOf(race, results, male);
-    const five = sound(f?.predict(5000));
-    return five ? { ...describe(f.z, f.P), score: speedScore(five.sec, male), score_range: [speedScore(five.hi, male), speedScore(five.lo, male)],
+    const shape = curveOf(curveModel, results, male);
+    const f = readsRuns(race) ? { predict: (d) => fromLog(race, results, { m: d, surf: 'track' }) } : shape;
+    const five = shape && sound(f.predict(5000));
+    return five ? { ...describe(shape.z, shape.P), score: speedScore(five.sec, male), score_range: [speedScore(five.hi, male), speedScore(five.lo, male)],
       ...(line ? { line: [400, 600, 800, 1200, 1609.344, 2400, 3200, 5000, 8000, 10000, 16093.4, 21097.5].map((m) => { const r = f.predict(m); return [m, r.sec, r.lo, r.hi]; }) } : {}) } : null;
   }
 
@@ -750,7 +794,7 @@ export function modelSet(picked = {}, sex = '') {
   const toFlatSec = (course, courseSec, m, factor = 1) => { const mod = courseModel(course, m); return mod ? toFlat(mod.weights, courseSec, sex) : courseSec / factor; };
 
   return {
-    raceAny, shortAny, marathon: marathonFrom, curveNumbers,
+    useLog, raceAny, shortAny, marathon: marathonFrom, curveNumbers,
     shortSource: (m, sec) => shortSourceIn(shortEvents, m, sec),
     toCourse: toCourseSec, toFlat: toFlatSec,
     // The time ratio course/flat for a run of this many seconds (conditionsOf multiplies by it).
@@ -767,10 +811,10 @@ export function modelSet(picked = {}, sex = '') {
 
 // One model by id for a purpose, for this viewer (private models count only for their owner), or null.
 async function resolveModel(db, personId, id, task) {
-  const eligible = (m) => m.task === task && m.kind !== 'unified-curve' ? m : null;
+  const eligible = (m) => (fits(m, task) ? m : null);
   if (BY_ID.has(id)) return eligible(BY_ID.get(id));
   const row = await db.prepare("SELECT body, task FROM models WHERE id = ? AND (visibility = 'public' OR owner_id = ?)").bind(id, personId).first();
-  if (!row || row.task !== task) return null;
+  if (!row) return null;
   try { return eligible({ ...JSON.parse(row.body), id }); } catch { return null; }
 }
 
