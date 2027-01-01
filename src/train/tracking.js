@@ -396,8 +396,12 @@ function estimateFor(fitness, key) {
     const d = Math.abs(Math.log(std.m / ev.m));
     if (!best || d < best.d) best = { d, std, e };
   }
-  return best ? { event: key, sec: Math.round(best.e.sec * Math.pow(ev.m / best.std.m, 1.06)), from: best.std.label } : null;
+  const k = best && Math.pow(ev.m / best.std.m, 1.06);
+  return best ? { event: key, sec: Math.round(best.e.sec * k), ...(best.e.typical_sec ? { typical_sec: Math.round(best.e.typical_sec * k) } : {}), from: best.std.label } : null;
 }
+// Goals save the typical race they started from. Starts saved before estimates led with a good day were typical races too,
+// so turning both into good days with today's ratio keeps the progress bar from moving when only the meaning did.
+const typicalOf = (e) => e?.typical_sec || e?.sec || null;
 const GOAL_KINDS = ['race', 'mileage', 'consistency', 'custom'];
 
 // What typical plans for a marathon or half goal build to. A guide, not a rule: the coach adapts to the runner.
@@ -443,16 +447,18 @@ async function raceProgress(db, personId, g, fitness, today, prs = {}) {
       : 'Add a recent race or PR (You → Records) and Kestrel can estimate where you are now.';
     return out;
   }
-  const start = g.start_value > 0 ? g.start_value : current;
+  const good = current / typicalOf(est);
+  const start = g.start_value > 0 ? g.start_value * good : current;
   out.gap_sec = Math.round(current - g.target);
   out.gap = (out.gap_sec > 0 ? '+' : '−') + fmtTime(Math.abs(out.gap_sec), false);
   out.pct = current <= g.target ? 100 : start > g.target ? clamp(Math.round(((start - current) / (start - g.target)) * 100), 0, 99) : 0;
   out.state = current <= g.target ? 'on_track' : out.gap_sec / g.target < 0.03 ? 'close' : 'building';
   out.start = fmtTime(start, false);
   // Trend: the 5K history scaled to this event by today's ratio, one point a week for 16 weeks.
-  const five = (fitness?.estimates || []).find((e) => e.event === '5K')?.sec;
+  // Typical races throughout: older days saved nothing else.
+  const five = typicalOf((fitness?.estimates || []).find((e) => e.event === '5K'));
   if (five) {
-    const { results } = await db.prepare('SELECT date, five_k_sec FROM fitness_history WHERE person_id = ? AND date >= ? AND five_k_sec > 0 ORDER BY date').bind(personId, addDays(today, -112)).all();
+    const { results } = await db.prepare(`SELECT date, COALESCE(json_extract(estimates, '$.est."5K"[4]'), five_k_sec) AS five_k_sec FROM fitness_history WHERE person_id = ? AND date >= ? AND five_k_sec > 0 ORDER BY date`).bind(personId, addDays(today, -112)).all();
     const byWeek = new Map();
     for (const r of results) byWeek.set(mondayOf(r.date), r.five_k_sec);
     out.trend = [...byWeek.entries()].map(([week, s]) => ({ week, sec: Math.round(s * (current / five)) }));
@@ -474,7 +480,7 @@ export async function goalsView(db, personId, today, fitness) {
     if (g.target_date && isDate(g.target_date)) base.days_left = Math.round((Date.parse(g.target_date) - Date.parse(today)) / DAY);
     if (g.kind === 'race') {
       // A goal set before Kestrel had an estimate starts its progress bar at the first estimate it gets.
-      const est = estimateFor(fitness, g.event)?.sec;
+      const est = typicalOf(estimateFor(fitness, g.event));
       if (!(g.start_value > 0) && est) {
         await db.prepare('UPDATE goals SET start_value = ? WHERE id = ? AND person_id = ?').bind(est, g.id, personId).run();
         g.start_value = est;
@@ -535,7 +541,7 @@ export async function saveGoal(db, personId, b, fitness) {
     if (!old) throw new TrackError('That goal is gone.');
     // A new race target or event restarts the progress bar from today's estimate.
     const restart = kind === 'race' && (old.event !== event || old.kind !== 'race');
-    const start = restart ? estimateFor(fitness, event)?.sec || null : old.start_value;
+    const start = restart ? typicalOf(estimateFor(fitness, event)) : old.start_value;
     await db.prepare('UPDATE goals SET kind = ?, title = ?, event = ?, target = ?, target_date = ?, start_value = ?, progress = ?, priority = ?, why = ?, status = ?, done_at = ? WHERE id = ? AND person_id = ?')
       .bind(kind, title, event, target, date, start, progress, priority, why, status, status === 'done' ? old.done_at || Date.now() : null, old.id, personId).run();
     if (priority) await db.prepare('UPDATE goals SET priority = 0 WHERE person_id = ? AND id != ?').bind(personId, old.id).run();
@@ -544,7 +550,7 @@ export async function saveGoal(db, personId, b, fitness) {
   const { n } = await db.prepare("SELECT COUNT(*) AS n FROM goals WHERE person_id = ? AND status = 'active'").bind(personId).first();
   if (n >= 12) throw new TrackError('You have 12 active goals. Finish or archive one first.');
   const id = newId('g_');
-  const start = kind === 'race' ? estimateFor(fitness, event)?.sec || null : null;
+  const start = kind === 'race' ? typicalOf(estimateFor(fitness, event)) : null;
   await db.prepare('INSERT INTO goals (id, person_id, kind, title, event, target, target_date, start_value, progress, priority, why, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(id, personId, kind, title, event, target, date, start, progress, priority || (n === 0 ? 1 : 0), why, status, Date.now()).run();
   if (priority) await db.prepare('UPDATE goals SET priority = 0 WHERE person_id = ? AND id != ?').bind(personId, id).run();

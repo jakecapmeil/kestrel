@@ -15,6 +15,7 @@ Then, without training, chosen on development runners and the design half of the
 - `reach` 1 and `slower`: runners slower than the training data. Before this a 30:00 5K read as 21:32, and a 40:00 5K as a 9.3 s 100 m.
 - `best` 0.2: a PR with no other races behind it was already a good day. Without this, PR-only histories came out 1% too fast.
 - `trust` 42 days, `grace` 0.5%: the curve never sits slower than a race from the last six weeks.
+- `room` 1.5%: with one PR to go on, the curve is at most 1.5% faster than it, and each further result loosens that. Development runners shown a single PR had been told a time 0.8% too fast; now 0.1%.
 
 ## Results (runners never trained on)
 

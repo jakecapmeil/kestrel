@@ -670,7 +670,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
 
   if (!vo2r) {
     return {
-      as_of: today, basis, vo2r: null, vo2max: latestG ? round1(latestG.vo2max) : null, vo2max_source: latestG ? 'watch' : null,
+      as_of: today, shape: SHAPE, basis, vo2r: null, vo2max: latestG ? round1(latestG.vo2max) : null, vo2max_source: latestG ? 'watch' : null,
       confidence: 'none', mpw, mpw_prev: mpwPrev, fitness_score: fitnessScore(workouts, wellness, today), pr_candidates: prCandidates,
       longest_28d: round1(cur.longest), estimates: [], zones: [], cs: null, speed_index: null,
       sources: [], note: 'Add a PR or connect your watch so Kestrel can estimate your fitness.',
@@ -783,7 +783,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     // A target far from every input is less certain than the model's own range says.
     const spread = lite && !curve && TUNE.rangeSpread ? 1 + TUNE.rangeSpread * Math.min(...liteIn.map((s) => Math.abs(Math.log(e.m / s.m)))) : 1;
     const lo = lite ? (typical ?? t) * (typical ? scale : 1) * Math.pow(lite.by[e.key].lo / lite.by[e.key].sec, spread) : null, hi = lite ? (typical ?? t) * (typical ? scale : 1) * Math.pow(lite.by[e.key].hi / lite.by[e.key].sec, spread) : null;
-    est[e.key] = { ...e, sec: t, raw, lo: typical ? Math.min(lo, t) : lo, hi, ...(typical ? { typical: typical * scale } : {}) };
+    est[e.key] = { ...e, sec: t, raw: typical ?? raw, lo: typical ? Math.min(lo, t) : lo, hi, ...(typical ? { typical: typical * scale } : {}) };
   }
 
   // KestrelPredict-Short: the events Lite was not trained on. Its sources are Lite's own estimates (a little
@@ -839,7 +839,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
 
   // Zones: race paces from the estimates, aerobic zones from race VO2max (Daniels'
   // percentages: easy 62-70%, steady 81%, threshold 88%).
-  // Training zones use fitness, not race-readiness: no mileage penalty.
+  // Training zones use fitness, not race-readiness: no mileage penalty, and the typical race rather than the good day.
   const perMile = (key) => (est[key].raw / est[key].m) * MILE;
   const zones = [
     { key: 'recovery', label: 'Recovery', sec: [paceAtPct(vo2r, 0.62) + 25, paceAtPct(vo2r, 0.57) + 40] },
@@ -877,6 +877,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     fitness_score: fitnessScore(workouts, wellness, today),
     pr_candidates: prCandidates,
     race_model: lite ? RM.info.race : null,
+    shape: SHAPE,
     model: lite ? `${RM.info.race.name} ${RM.info.race.version}` : null,
     curve: lite?.curve || null,
     lite_inputs: lite ? liteIn.map((s) => ({ kind: s.kind, m: s.m, sec: Math.round(s.s * 10) / 10, date: s.date })) : [],
@@ -1057,14 +1058,16 @@ export async function recomputeFitness(db, personId, today) {
   return data;
 }
 
-// Cached read; recomputes when older than six hours or on a new day.
+// Raise this when a saved Fitness State means something new (3: times are a good day, with the typical race beside them).
+const SHAPE = 3;
+// Cached read; recomputes when older than six hours, on a new day, or saved by an older version.
 export async function getFitness(db, personId, today, { fresh = false } = {}) {
   if (!fresh) {
     const row = await db.prepare('SELECT computed_at, data FROM fitness_states WHERE person_id = ?').bind(personId).first();
     if (row && Date.now() - row.computed_at < 6 * 3600 * 1000) {
       try {
         const data = JSON.parse(row.data);
-        if (data.as_of === today && 'vo2r' in data && ((!data.model && !data.model_marathon) || 'race_model' in data)) return data;
+        if (data.as_of === today && data.shape === SHAPE) return data;
       } catch { /* recompute */ }
     }
   }

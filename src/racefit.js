@@ -118,7 +118,7 @@ export function fitRaces(w, results, male) {
   }
   const g = male ? 1 : 0, mid = w.mu[g], t0 = w.t0[g], P0 = inverse4(w.cov), wide = w.cov.map((r, i) => (i ? 6 : 15) * Math.sqrt(r[i])), cov = kernel(w); // no curve is further out than this, so the solver cannot run away
   const off = (f, d) => w.off[f] + (f === 2 ? w.bend * Math.max(0, X4 - d) : 0), noise = (f, d) => { const x = clamp(d - XM, -3.4, 0); return [w.s[f] * Math.exp(w.ss[0] * x), 1 / (w.tau[f] * Math.exp(w.ss[1] * x))]; };
-  let o = rs.map((r) => { const d = Math.log(r.m), f = r.steeple ? 4 : RACE_SURF[r.surf] ?? 1, a = day(r) / 365, [s, lam] = noise(f, d); return { d, f, a, s, lam: r.best ? lam / w.best : lam, y: Math.log(r.sec), bias: off(f, d) + w.trend[g] * a }; });
+  let o = rs.map((r) => { const d = Math.log(r.m), f = r.steeple ? 4 : RACE_SURF[r.surf] ?? 1, a = day(r) / 365, [s, lam] = noise(f, d); return { d, f, a, s, best: !!r.best, lam: r.best ? lam / w.best : lam, y: Math.log(r.sec), bias: off(f, d) + w.trend[g] * a }; });
   const n = o.length; let K = new Float64Array(n * n); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) K[i * n + j] = cov(o[i], o[j]) + (i === j ? 1e-9 : 0);
   // It was trained on college runners. Someone slower than nearly all of them, even in their best result, is compared with runners of their
   // own level instead: the whole curve starts slower, top speed included, where the college pattern would call them sprinters (w.slower: spreads allowed, share of the gap, effect on top speed).
@@ -149,12 +149,15 @@ export function fitRaces(w, results, male) {
   // fading with distance. Touches fewer than one runner in a hundred.
   const proof = o.filter((r) => r.a * 365 <= w.trust).map((r) => ({ d: r.d, up: at(r.d, r.f)[0] - r.y - w.grace })).filter((r) => r.up > 0);
   const up = (d) => Math.max(0, ...proof.map((r) => r.up * Math.exp(-0.5 * ((d - r.d) / 0.5) ** 2)));
+  // And a recent PR is close to the best the runner can do there: the curve is never more than `room` faster than one, unless a race proves it. Every other result loosens this: they say more about the runner than the limit does.
+  const room = w.room ? o.filter((r) => r.best && r.a * 365 <= w.room[1]).map((r) => ({ d: r.d, down: r.y - w.room[0] * n - at(r.d, r.f)[0] + up(r.d) })).filter((r) => r.down > 0) : [];
+  const down = (d) => up(d) > 0 ? 0 : Math.max(0, ...room.map((r) => r.down * Math.exp(-0.5 * ((d - r.d) / w.room[2]) ** 2)));
   const L = m.L, PP = [0, 1, 2, 3].map((i) => [0, 1, 2, 3].map((j) => { let v = 0; for (let k = 0; k <= Math.min(i, j); k++) v += L[i * P + k] * L[j * P + k]; return v; }));
   return {
     z: m.z, P: PP, used: n, // the four numbers and their precision, for describe() in curve.js
     predict(meters, surf = 'track', steeple = false) {
       if (!(meters >= 50 && meters <= 45000)) return null;
-      const d = Math.log(meters), f = steeple ? 4 : RACE_SURF[surf] ?? 1, [l0, s, lam] = at(d, f), l = l0 - up(d), e = (q) => Math.exp(l + emgQuantile(q, s, lam));
+      const d = Math.log(meters), f = steeple ? 4 : RACE_SURF[surf] ?? 1, [l0, s, lam] = at(d, f), l = l0 - up(d) + down(d), e = (q) => Math.exp(l + emgQuantile(q, s, lam));
       return { sec: e(0.5), lo: e(0.1), hi: e(0.9), fit: Math.exp(l) };
     },
   };
@@ -172,6 +175,7 @@ export function racesProblem(w) {
   for (const [k, n, lo, hi] of [['off', NS, -0.5, 0.5], ['s', NS, 1e-4, 0.5], ['tau', NS, 1e-4, 0.5], ['ss', 2, -1, 1], ['trend', 2, -0.5, 0.5], ['drift', 3, 0, 0.5], ['slower', 3, -5, 99], ['ground', NS, 0, 0.5], ['t0', 2, 0, 3]]) if (!vec(w[k], n, lo, hi)) return `${k}: ${n} numbers from ${lo} to ${hi}`;
   if (!vec(w.near, 2, 0, 5) || w.near[0] > 0.5 || w.near[1] < 0.05) return 'near: the size (at most 0.5) and width (at least 0.05) of a strength';
   if (!(fin(w.rate) && w.rate >= 0.1 && w.rate <= 50) || !(fin(w.bend) && Math.abs(w.bend) <= 0.2) || !(fin(w.best) && w.best > 0 && w.best <= 1) || !(fin(w.trust) && w.trust >= 0 && w.trust <= 731) || !(fin(w.grace) && w.grace >= 0 && w.grace <= 0.1) || !(fin(w.reach) && w.reach >= 1 && w.reach <= 10) || !(vec(w.gate, 2, 0, 10) && w.gate[1] > 0)) return 'rate, bend, best, trust, grace, reach or gate is out of range';
+  if (w.room !== undefined && !(vec(w.room, 3, 0, 731) && w.room[0] <= 1 && w.room[2] >= 0.1)) return 'room: how much faster than a lone PR, for how many days, and how far along the curve';
   const t = w.att, h = t?.inp?.b?.length;
   if (!(t && fin(t.u) && t.u > 0 && t.u <= 1 && h > 0 && h <= 128 && Number.isInteger(t.heads) && t.heads > 0 && h % t.heads === 0 && Array.isArray(t.blocks) && t.blocks.length >= 1 && t.blocks.length <= 4)) return 'att: 1 to 4 attention blocks up to 128 wide';
   const norm = (l) => vec(l?.w, h, -1e6, 1e6) && vec(l?.b, h, -1e6, 1e6);

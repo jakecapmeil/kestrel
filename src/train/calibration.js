@@ -27,10 +27,11 @@ export function snapshotModel(models, event) {
   return override ? [override.name, override.version].filter(Boolean).join(' ') : models?.[task] || null;
 }
 
-// The Fitness State as stored with each day: only what is needed to score it and retrain from it.
+// The Fitness State as stored with each day: only what is needed to score it and retrain from it. PRs are scored against the
+// first time, a good day, because that is what a PR is; the fifth, when there is one, is the typical race.
 export function snapshotOf(data) {
   const est = {};
-  for (const e of data.estimates || []) est[e.event] = [e.sec, e.lo ?? null, e.hi ?? null, e.confidence];
+  for (const e of data.estimates || []) est[e.event] = [e.sec, e.lo ?? null, e.hi ?? null, e.confidence, ...(e.typical_sec ? [e.typical_sec] : [])];
   const courses = {};
   for (const c of data.course_estimates || []) courses[c.key] = c.sec;
   return JSON.stringify({

@@ -75,17 +75,18 @@ export async function racePredictions(env, personId, today) {
   }
 
   const prs = await getPrs(db, personId);
+  // The typical race, not the good day: these are scored against whatever the next meet brings.
   const rows = [];
   for (const r of ROWS) {
     const e = fitness.estimates.find((x) => x.event === r.key);
-    if (e?.lo) rows.push({ key: r.key, label: r.label, sec: e.sec, lo: e.lo, hi: e.hi, pr: prs[r.key]?.time || null });
+    if (e?.lo) rows.push({ key: r.key, label: r.label, sec: e.typical_sec || e.sec, lo: e.lo, hi: e.hi, pr: prs[r.key]?.time || null });
   }
   // The courses the runner follows (the 5K at Van Cortlandt, ...): the same fitness times each course's factor.
   const five = fitness.estimates.find((x) => x.event === '5K');
   if (five?.lo) {
     for (const ce of fitness.course_estimates || []) {
       const k = ce.sec / five.sec;
-      rows.push({ key: ce.key, label: ce.label, sec: five.sec * k, lo: five.lo * k, hi: five.hi * k, pr: ce.pr?.time || null });
+      rows.push({ key: ce.key, label: ce.label, sec: (five.typical_sec || five.sec) * k, lo: five.lo * k, hi: five.hi * k, pr: ce.pr?.time || null });
     }
   }
   const predictions = rows.map((p) => {

@@ -10,7 +10,8 @@ import {
   generateWeek, renderSession, cleanSession, sessionMiles, savePlanWeeks, cleanWeek, blockWeeks, clearPlanWeek, planWeeksView,
   setPhase, phasesOf, phaseView, phaseAt, actualReference, PlanRefusal, PlanError, racingDays,
 } from '../src/train/personalplan.js';
-import { setGoals, deleteGoalForCoach, goalsForCoach } from '../src/train/tracking.js';
+import { setGoals, deleteGoalForCoach, goalsForCoach, goalsView, saveGoal } from '../src/train/tracking.js';
+import { getFitness } from '../src/train/fitness.js';
 
 let failed = 0, passed = 0;
 const ok = (cond, msg) => { if (cond) passed++; else { failed++; console.error('FAIL', msg); } };
@@ -349,6 +350,24 @@ const save = (weeks, opts = {}) => savePlanWeeks(db, jake, 'jake', weeks.map((w)
   sql.prepare("UPDATE people SET plan_rank = ? WHERE id = 'mia'").run(rank40);
   sql.prepare("DELETE FROM workouts WHERE strava_id IN ('tp_today', 'tp_before')").run();
   sql.prepare("DELETE FROM level_changes WHERE person_id = 'mia'").run();
+}
+
+// Estimates lead with a good day and keep the typical race beside it. Nothing saved before that may read as improvement.
+{
+  const was = { estimates: [{ event: '5K', sec: 1200 }, { event: '1600', sec: 330 }] }, is = { estimates: [{ event: '5K', sec: 1176, typical_sec: 1200 }, { event: '1600', sec: 323.4, typical_sec: 330 }] };
+  const { id } = await saveGoal(db, 'sam', { kind: 'race', event: '1600', target: '5:00' }, was);
+  const past = (n, estimates) => sql.prepare('INSERT INTO fitness_history (person_id, date, vdot, five_k_sec, mpw, estimates) VALUES (?, ?, 50, ?, 20, ?)').run('sam', addDays(TODAY, -n), estimates.est['5K'][0], JSON.stringify(estimates));
+  past(21, { est: { '5K': [1200, 1150, 1260, 'high'] } });
+  past(7, { est: { '5K': [1176, 1150, 1260, 'high', 1200] } });
+  const g = (await goalsView(db, 'sam', TODAY, is)).goals.find((x) => x.id === id);
+  eq([g.start, g.estimate, g.pct], ['5:23', '5:23', 0], 'the new headline alone is not progress toward a goal');
+  eq(g.trend.map((x) => x.sec), [323, 323], 'nor does the goal trend move');
+  eq((await goalsView(db, 'sam', TODAY, { estimates: [{ event: '5K', sec: 1100, typical_sec: 1122 }, { event: '1600', sec: 308.7, typical_sec: 315 }] })).goals.find((x) => x.id === id).pct, 63, 'a faster typical race is');
+  await getFitness(db, 'sam', TODAY);
+  const saved = () => JSON.parse(q("SELECT data FROM fitness_states WHERE person_id = 'sam'")[0].data);
+  ok(saved().shape > 0, 'a Fitness State says which version saved it');
+  sql.prepare("UPDATE fitness_states SET data = ? WHERE person_id = 'sam'").run(JSON.stringify({ ...saved(), shape: undefined, note: 'old' }));
+  ok((await getFitness(db, 'sam', TODAY)).note !== 'old', 'one saved by an older version is worked out again');
 }
 
 console.log(failed ? `personal plan: ${failed} failed, ${passed} passed` : `personal plan: ${passed} checks passed`);
