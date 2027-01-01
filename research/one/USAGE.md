@@ -24,7 +24,7 @@ Use event keys from `oneEvents` in `/api/config`. Every event from 55 m to the m
 
 ## How the fit works
 
-With races, [the v3 race curve](v3/README.md) answers at every distance, blended with training as [V2.md](V2.md) describes. The steps below are the load curve and its adjustment, which carry forecasts from training and the longer road races.
+With races, [the race curve](races/README.md) answers at every distance, blended with training as [V2.md](V2.md) describes. The steps below are the load curve and its adjustment, which carry forecasts from training and the longer road races.
 
 1. [Kestrel Curve](../../src/curve.js) fits dated results with a set encoder and a prior over four coordinates. The coordinates describe critical speed, speed reserve, distance reserve and endurance fade.
 2. Curve Marathon combines daily runs, up to three strong efforts per distance band and a 32-unit GRU over 26 weeks. It needs 15 days of at least 1 km in the past 112 days and a usable effort in the 3–45 km bands. With no prior race, this fit supplies all four coordinates and preserves the production marathon time.

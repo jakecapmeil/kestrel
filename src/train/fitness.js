@@ -878,14 +878,14 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
     pr_candidates: prCandidates,
     race_model: lite ? RM.info.race : null,
     shape: SHAPE,
-    model: lite ? `${RM.info.race.name} ${RM.info.race.version}` : null,
+    model: lite ? label(RM.info.race) : null,
     curve: lite?.curve || null,
     lite_inputs: lite ? liteIn.map((s) => ({ kind: s.kind, m: s.m, sec: Math.round(s.s * 10) / 10, date: s.date })) : [],
     confidence: overall,
     mpw, mpw_prev: mpwPrev, longest_28d: round1(cur.longest),
-    model_short: lite ? `${RM.info.short.name} ${RM.info.short.version}` : null,
+    model_short: lite ? label(RM.info.short) : null,
     model_overrides: RM.info.overrides,
-    model_marathon: est.marathon ? `${RM.info.marathon.name} ${RM.info.marathon.version}` : null,
+    model_marathon: est.marathon ? label(RM.info.marathon) : null,
     estimates: [...EVENTS, ...EXTRA_EVENTS.filter((e) => est[e.key])].map((e) => {
       const x = est[e.key];
       // How sure the model is, as the half-width of its 80% range (+-3% of the time, say), turned into a word.
@@ -1058,8 +1058,9 @@ export async function recomputeFitness(db, personId, today) {
   return data;
 }
 
-// Raise this when a saved Fitness State means something new (3: times are a good day, with the typical race beside them).
-const SHAPE = 3;
+const label = (m) => [m.name, m.version].filter(Boolean).join(' ');
+// Raise this when a saved Fitness State means something new (since 3, times are a good day with the typical race beside them).
+const SHAPE = 4;
 // Cached read; recomputes when older than six hours, on a new day, or saved by an older version.
 export async function getFitness(db, personId, today, { fresh = false } = {}) {
   if (!fresh) {

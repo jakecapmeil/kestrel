@@ -1,5 +1,5 @@
 // Put three newly trained adjustments into the packaged model. The race curve, the
-// load curve and Hover stay as they are (races: research/one/v3/export.py). No athlete rows.
+// load curve and Hover stay as they are (races: research/one/races/export.py). No athlete rows.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const output = new URL('../../models/kestrel-one.json', import.meta.url);

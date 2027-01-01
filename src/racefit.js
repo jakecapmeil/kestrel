@@ -1,5 +1,5 @@
 // Kestrel One's reading of race results: one curve per runner from 55 m to the marathon, whose level moves through time.
-// Trained in research/one/v3 (model.py is the same calculation in PyTorch; parity.mjs holds the two together). On top of the Kestrel Curve (curve.js):
+// Trained in research/one/races (model.py is the same calculation in PyTorch; parity.mjs holds the two together). On top of the Kestrel Curve (curve.js):
 //   shared drift   results that are old together are wrong together, so last season's races cannot outvote last month's by number alone
 //   a start        ln t = ln(T(d) + t0): getting up to speed costs a fixed time, which is what separates 60 m from 200 m
 //   strengths      a runner can be better at the mile, or lose more on grass, than four numbers allow

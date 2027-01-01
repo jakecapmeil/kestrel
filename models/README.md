@@ -51,9 +51,9 @@ Unless stated otherwise, errors below are mean absolute percentage errors in rac
 - **Limits:** adults who ran a World Marathon Major and posted their training.
 - **Weights licence:** CC BY 4.0. Credit the BMClab dataset (Figshare 16620238).
 
-## Kestrel One v3 (`kestrel-one.json`)
+## Kestrel One (`kestrel-one.json`)
 
-The default for every distance, from the sprints to the marathon. [What changed, how it was tested, and what did not help](../research/one/v3/README.md) · [how it chooses between races and training](../research/one/V2.md)
+The default for every distance, from the sprints to the marathon. [What changed, how it was tested, and what did not help](../research/one/races/README.md) · [how it chooses between races and training](../research/one/V2.md)
 
 - **Two answers.** `fit` is what the runner could run today with nothing going wrong, and the app leads with it. `sec` is the middle of the races they would actually run, and `lo` to `hi` holds 80% of those. About one race in four or five beats `fit`.
 - **Reading results.** One curve per runner from 55 m to the marathon. Results that are old together are treated as wrong together, a start cost separates the sprints, and a runner can be better at one distance or on one surface than the curve allows. A small attention network (69,391 weights) decides how much each result counts. The calculation is in [src/racefit.js](../src/racefit.js).

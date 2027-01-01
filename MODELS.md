@@ -118,7 +118,7 @@ Limits: as above, with `b` up to 1, `t` up to 50 and `age` up to 3.
 
 ### `unified-curve` (tasks `race`, `short` and `marathon`)
 
-[Kestrel One](research/one/USAGE.md) is the default for sprints, race times and the marathon ([how v3 works](research/one/v3/README.md), [how it weighs races against training](research/one/V2.md)). An earlier performance at the requested distance is usable evidence in a forecast. The Workbench hides the target PR during evaluation.
+[Kestrel One](research/one/USAGE.md) is the default for sprints, race times and the marathon ([how it works](research/one/races/README.md), [how it weighs races against training](research/one/V2.md)). An earlier performance at the requested distance is usable evidence in a forecast. The Workbench hides the target PR during evaluation.
 
 A prediction can carry two times: `sec`, the middle of what race day tends to bring, and `fit`, what the runner can do when nothing goes wrong. `lo` and `hi` are an 80% range around `sec`.
 
