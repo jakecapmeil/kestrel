@@ -51,7 +51,9 @@ Unless stated otherwise, errors below are mean absolute percentage errors in rac
 - **Limits:** adults who ran a World Marathon Major and posted their training.
 - **Weights licence:** CC BY 4.0. Credit the BMClab dataset (Figshare 16620238).
 
-## Kestrel One (`kestrel-one.json`)
+## Kestrel Lift-1.0 (`kestrel-lift-1.0.json`)
+
+Called Kestrel One until 1 January 2027. The old id, `kestrel/kestrel-one`, still works.
 
 The default for every distance, from the sprints to the marathon. [What changed, how it was tested, and what did not help](../research/one/races/README.md) · [how it chooses between races and training](../research/one/V2.md)
 
@@ -65,13 +67,24 @@ The notes below are about the other parts, which are unchanged from v2.
 
 - **Status** — Default. It picks or blends the Kestrel Curve, Curve Hover, its own head and a training-load model by distance and evidence; the ranges are provisional.
 - **Inputs** — Prior results, dated runs or both. The head is two frozen encoders and three small adjustment networks (22,852 numeric entries in the file); Curve Hover's weights are added at load time.
-- **Evaluation** — On 2,796 recreational survey results from 1,150 runners, One scored 5.31% and Curve 5.79%. These results are undated. Each target was hidden, other races were assigned an age of 90 days, and a separate group from the same survey was used for training. Across 2,594 collegiate races from 674 runners, the errors were 4.12% and 4.11% respectively. With training alone both One and Curve Marathon scored 5.89% on 2,127 marathons.
+- **Evaluation** — On 2,796 recreational survey results from 1,150 runners, Lift scored 5.31% and Curve 5.79%. These results are undated. Each target was hidden, other races were assigned an age of 90 days, and a separate group from the same survey was used for training. Across 2,594 collegiate races from 674 runners, the errors were 4.12% and 4.11% respectively. With training alone both Lift and Curve Marathon scored 5.89% on 2,127 marathons.
 - **Limits** — These are retrospective comparisons. They include reused benchmarks and do not establish future performance. The training-only path extrapolates outside the marathon. Mixed histories have limited coverage of teenagers, women and track events. The intervals need separate calibration.
 - **Attribution** — CC BY 4.0. The frozen encoders use [NRCD v2.0.0](https://doi.org/10.5281/zenodo.20578527) and [BMClab](https://doi.org/10.6084/m9.figshare.16620238). The adjustments use the design split of the Vickers and Vertosick (2016) recreational running survey and development runners from [GoldenCheetah OpenData](https://osf.io/6hfpz/) (CC0).
 
+## Kestrel Soar-1.0 (`kestrel-soar-1.0.json`)
+
+Not the default. Pick it in the Lab to use it in place of Kestrel Lift-1.0.
+
+- **Task:** every distance from 55 m to the marathon, from races, training or both.
+- **How:** one network of 223,568 weights with no attention, plus 69 numbers for the starting curve. It holds an estimate of the runner and corrects it three times against every race and workout. The calculation is in [src/filter.js](../src/filter.js). Weights are stored at half precision.
+- **Trained on:** NRCD v2.0.0, BMClab, the Vickers and Vertosick survey and GoldenCheetah development runners. The licence note for NRCD under Kestrel Lift-1.0 applies here too.
+- **How good:** 4.91% on 20,000 UK results scored once (Kestrel Lift-1.0 5.08%); 7.39% on 2,440 marathon-length training days (7.69%). The 80% range held 82% on both, and is too wide on another set of marathon logs (90%).
+- **Good day:** with races alone the gap between a good and a typical day comes from the race curve, as in Kestrel Lift-1.0; about one result in five beats `fit`. It hands over to the network as the log reaches 15 recent running days.
+- **Limits:** worse than Kestrel Lift-1.0 at 10 km on the UK results (4.76% against 4.47%), and on good days with heart rate but no splits (5.35% against 4.99% on a reused test). Slow marathons come out too fast from training alone. The UK file states no licence, so it was used only for scoring.
+
 ## Curve Hover v1 (`curve-hover.json`)
 
-- **Task:** race time from whatever a runner has: one race, a few runs, or a watch log with heart rate. Try it in the Lab. It can be picked as an account's race model (watch runs are read for adults only), and Kestrel One uses it.
+- **Task:** race time from whatever a runner has: one race, a few runs, or a watch log with heart rate. Try it in the Lab. It can be picked as an account's race model (watch runs are read for adults only), and Kestrel Lift-1.0 uses it.
 - **How:** races only go to the Kestrel Curve, unchanged. With runs the answer is half way between one curve fitted to every race and run together and one of four sets of boosted trees, chosen by whether there is a race and whether there is heart rate. With a race and one or two runs it moves from the first to the second in steps, so one jog cannot make the estimate jump. It says how hard each source pulled on the answer.
 - **Trained on:** GoldenCheetah OpenData (OSF 6hfpz, CC0), 1,452 race-like runs from 435 runners, with the curve's shape taken from the Kestrel Curve (NRCD v2.0.0, CC BY 4.0). No Kestrel athlete's data was used.
 - **How good:** on 881 race-like runs of 279 unseen runners, scored once: 6.28% from past races, 4.53% with the whole log added, 4.92% from the log alone, 8.28% from one run with heart rate. A router with a separate model for each set of inputs does about as well (4.74%, 5.07% and 8.02% on the last three). Part of the gain from the log comes from how the test races were picked: on 1,205 runs picked without looking at the runs before them it is 7.02% to 6.31%, 0.7 points and not 1.75. Heart rate helps with one to three runs and no race, and adds about nothing after that.

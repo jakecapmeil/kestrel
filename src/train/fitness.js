@@ -308,7 +308,7 @@ export function computeFitness({ person, models = modelSet(), workouts, prWorkou
   const toFlatOn = (id, sec, m) => RM.toFlat(id, sec, m, factorOf(id));
   const toCourseOn = (id, flatSec, m) => RM.toCourse(id, flatSec, m, factorOf(id));
   const shortPrs = []; // PRs KestrelPredict-Short can use: { ev, sec, age }
-  const sprintPrs = []; // PRs only Kestrel One reads as evidence for other distances: the 100, the 200 and the steeples
+  const sprintPrs = []; // PRs only Kestrel Lift-1.0 reads as evidence for other distances: the 100, the 200 and the steeples
 
   // 1. Max efforts.
   const seenCourse = new Set(); // one race can sit under two course PRs (a typed one and a found one): count it once

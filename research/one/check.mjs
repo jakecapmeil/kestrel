@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fitOne, demand } from '../../src/one.js';
-import model from '../../models/kestrel-one.json' with { type:'json' };
+import model from '../../models/kestrel-lift-1.0.json' with { type:'json' };
 
 const w = model.weights;
 const distances = [400,800,1000,1500,1609.344,3000,5000,8000,10000,16093.44,21097.5,30000,42195];

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
 import { DEFAULTS, pickedModels, predictEvent, validateModel } from '../src/models.js';
-import file from '../models/kestrel-one.json' with { type: 'json' };
+import file from '../models/kestrel-lift-1.0.json' with { type: 'json' };
 import hoverFile from '../models/curve-hover.json' with { type: 'json' };
 import { fitOne } from '../src/one.js';
 import { hover } from '../src/hover.js';
@@ -11,7 +11,7 @@ import curveFile from '../models/kestrel-curve.json' with { type: 'json' };
 import cases from './hover-cases.json' with { type: 'json' };
 import { BUILTIN, adultRunner, modelSet } from '../src/models.js';
 
-const id = 'kestrel/kestrel-one';
+const id = 'kestrel/kestrel-lift-1.0';
 const reads = [];
 const DB = { prepare(sql) {
   let values;
@@ -46,7 +46,7 @@ assert.equal(cfg.defaults.race, id);
 assert.equal(cfg.defaults.marathon, id);
 assert.ok(cfg.oneEvents.find((e) => e.key === 'marathon' && e.m === 42195));
 assert.ok(!cfg.labEvents.find((e) => e.key === 'marathon'));
-const list = await request('lab/models?q=Kestrel%20One');
+const list = await request('lab/models?q=Kestrel%20Lift');
 assert.ok(list.models.some((m) => m.id === id && m.kind === 'unified-curve'));
 const path = 'lab/models/' + encodeURIComponent(id);
 assert.equal((await request(path)).model.version, file.version);
@@ -148,4 +148,4 @@ app.useLog(Array.from({ length: 40 }, (_, i) => ({ m: 8000, sec: 2400, days: 2 *
 const after = app.raceAny(results, { m: 10000, surf: 'track' }, '10K');
 assert.ok(before.sec > 0 && after.sec > 0 && before.sec !== after.sec, 'training did not reach the app estimate');
 assert.ok(app.curveNumbers(results, true).line.length > 8, 'no curve numbers on the default');
-console.log('ok: Kestrel One catalog, downloads, validation, forecasts, defaults and log ownership');
+console.log('ok: Kestrel Lift-1.0 catalog, downloads, validation, forecasts, defaults and log ownership');

@@ -1,6 +1,6 @@
-# Using Kestrel One
+# Using Kestrel Lift-1.0
 
-[Try Kestrel One in Lab](https://kestrel.jakecapmeil.workers.dev/lab/#/m/kestrel%2Fkestrel-one/try) or [download the weights](../../models/kestrel-one.json). Start with a prior race, or choose your own Kestrel log after signing in. The selected event sets the surface and highlights one estimate. Every row uses the same fit on that surface.
+[Try Kestrel Lift-1.0 in Lab](https://kestrel.jakecapmeil.workers.dev/lab/#/m/kestrel%2Fkestrel-lift-1.0/try) or [download the weights](../../models/kestrel-lift-1.0.json). Start with a prior race, or choose your own Kestrel log after signing in. The selected event sets the surface and highlights one estimate. Every row uses the same fit on that surface.
 
 The [model card](../../models/README.md) reports the comparisons and dataset credits. A training-only forecast has been evaluated only at the marathon. All intervals are provisional.
 
@@ -10,7 +10,7 @@ Use the Lab trial without a key or send a POST to `/api/v1/predict` with your Ke
 
 ```json
 {
-  "model": "kestrel/kestrel-one",
+  "model": "kestrel/kestrel-lift-1.0",
   "event": "marathon",
   "today": "2026-12-01",
   "prs": [{"event":"road5k", "time":"20:00", "date":"2026-11-15"}],

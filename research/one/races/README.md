@@ -1,4 +1,4 @@
-# Kestrel One: one curve from the sprints to the marathon
+# Kestrel Lift-1.0: one curve from the sprints to the marathon
 
 **Why.** A runner could be told a time several seconds slower than one they had just run. Two things were behind it. The app showed the middle of the races they might run, not what they could run, and every race carries a slowdown that is never negative. And nothing under 400 m counted as evidence at all.
 
@@ -19,7 +19,7 @@ Then, without training, chosen on development runners and the design half of the
 
 ## Results (runners never trained on)
 
-| Races | n | Kestrel One | The version before, as the app ran it | Riegel |
+| Races | n | Kestrel Lift-1.0 | The version before, as the app ran it | Riegel |
 |---|---|---|---|---|
 | 60-200 m | 689 | 2.83% | 3.26% | 7.00% |
 | 300-600 m | 396 | 3.41% | 3.79% | 8.65% |

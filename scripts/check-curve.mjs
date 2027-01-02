@@ -62,15 +62,17 @@ for (const [file, bad] of [[race, [{ mu: [] }, { cov: [[1]] }, { enc: {} }, { s:
   const pick = { models: { race: 'kestrel/kestrelpredict-lite', marathon: 'kestrel/kestrelpredict-marathon' },
     event_models: { 'race:5K': 'kestrel/vdot' } };
   const prior = modelSet(await pickedModels(null, 'runner', JSON.stringify(pick)), 'm');
-  ok(empty.ids.race === 'kestrel/kestrel-one' && empty.ids.marathon === 'kestrel/kestrel-one', 'wrong default models');
-  ok(empty.ids.short === 'kestrel/kestrel-one' && !empty.ids.course, 'wrong short default');
+  ok(empty.ids.race === 'kestrel/kestrel-lift-1.0' && empty.ids.marathon === 'kestrel/kestrel-lift-1.0', 'wrong default models');
+  ok(empty.ids.short === 'kestrel/kestrel-lift-1.0' && !empty.ids.course, 'wrong short default');
   ok(prior.ids.race === pick.models.race && prior.ids.marathon === pick.models.marathon && prior.ids['race:5K'] === 'kestrel/vdot', 'lost saved choices');
+  const old = modelSet(await pickedModels(null, 'runner', JSON.stringify({ models: { race: 'kestrel/kestrel-one' }, event_models: { 'race:5K': 'kestrel/kestrel-one' } })), 'm');
+  ok(old.ids.race === empty.ids.race && old.ids['race:5K'] === empty.ids.race, 'a pick saved under the old name was lost');
   const person = { sex: 'm', prs: JSON.stringify({ '1600': { time: '5:10', date: '2026-09-01' } }) };
   const workouts = Array.from({ length: 25 }, (_, i) => ({ date: new Date(Date.UTC(2026, 11, 28 - i * 3)).toISOString().slice(0, 10),
     category: 'easy', distance_mi: 5, moving_sec: 2700 }));
   const run = (models) => computeFitness({ person, workouts, days: [], models }, '2026-12-29');
   const a = run(empty), b = run(prior);
-  ok(a.curve && a.race_model.name === 'Kestrel One' && a.model_marathon.startsWith('Kestrel One'), 'fitness did not use curves');
+  ok(a.curve && a.race_model.name === 'Kestrel Lift-1.0' && a.model_marathon.startsWith('Kestrel Lift-1.0'), 'fitness did not use curves');
   ok(!b.curve && b.model === 'KestrelPredict-Lite v1.1' && b.model_marathon.startsWith('KestrelPredict-Marathon'), 'lost old models');
   const snap = JSON.parse(snapshotOf(b)).models;
   ok(snapshotModel(snap, '5K') === 'Daniels VDOT 1979' && snapshotModel(snap, 'marathon') === b.model_marathon &&

@@ -1,4 +1,4 @@
-// Kestrel One's reading of race results: one curve per runner from 55 m to the marathon, whose level moves through time.
+// Kestrel Lift-1.0's reading of race results: one curve per runner from 55 m to the marathon, whose level moves through time.
 // Trained in research/one/races (model.py is the same calculation in PyTorch; parity.mjs holds the two together). On top of the Kestrel Curve (curve.js):
 //   shared drift   results that are old together are wrong together, so last season's races cannot outvote last month's by number alone
 //   a start        ln t = ln(T(d) + t0): getting up to speed costs a fixed time, which is what separates 60 m from 200 m
@@ -108,6 +108,15 @@ function attend(w, xs) {
  * best: this is a PR with the other races behind it unknown. It was already a good day, so it carries only w.best of the usual slowdown.
  */
 export function fitRaces(w, results, male) {
+  return solveRaces(w, results, male, true);
+}
+
+// Research control. Keep the population curve and covariance, with no learned attention reweighting.
+export function fitRacePrior(w, results, male) {
+  return solveRaces(w, results, male, false);
+}
+
+function solveRaces(w, results, male, reweight) {
   const day = (r) => Math.max(1, Math.round(r.days ?? 365)), v = (r) => r.m / r.sec;
   let rs = (results || []).filter((r) => r && r.m >= 50 && r.m <= 45000 && r.sec > 0 && v(r) < 10.6 && v(r) > 0.8 && day(r) <= 730);
   if (!rs.length) return null;
@@ -126,17 +135,20 @@ export function fitRaces(w, results, male) {
   const mu = [mid[0] - w.slower[1] * under, mid[1] + w.slower[2] * under, mid[2], mid[3]];
   // Pass one: every result at face value. The network sees how each one compares, then sets how much it counts.
   const p = solve(w, mu, P0, wide, o, K, t0, undefined, 15), gap = Math.abs(p.z[0] - mid[0]) / Math.sqrt(w.cov[0][0]), on = Math.exp(-0.5 * (Math.max(0, gap - w.gate[0]) / w.gate[1]) ** 2);
-  const z3 = [0, 1, 2].map((i) => clamp((p.z[i] - mid[i]) / Math.sqrt(w.cov[i][i]), -3, 3));
-  const [each, all] = attend(w, o.map((r, i) => {
-    const e = clamp((r.y - r.bias - timeAt(r.d, p.z, t0)[0]) * 20, -4, 4); let dl = 0; for (let j = 0; j < n; j++) dl += K[i * n + j] * p.a[j];
-    return [r.d - 7.6, ...[0, 1, 2, 3, 4].map((f) => +(f === r.f)), r.a, Math.sqrt(r.a), e, Math.abs(e), clamp(dl * 20, -4, 4), g, +(r.a < 0.17), +(r.a < 0.08), Math.log(n), ...z3];
-  }));
-  // The network may doubt a slow race, never a recent fast one: nobody runs faster than they can, so a result ahead of the curve keeps its full say.
-  const real = o.map((r) => r.a * 365 <= w.trust && r.y - r.bias < timeAt(r.d, p.z, t0)[0]);
-  o = o.map((r, i) => ({ ...r, s: r.s * Math.exp(on * clamp(each[i][0], -2, real[i] ? 0 : 2)), lam: r.lam * Math.exp(on * clamp(each[i][1], -2, 2)), bias: r.bias + 0.05 * on * Math.tanh(each[i][2]) }));
-  const kk = Math.exp(on * clamp(all[8], -1.5, 1.5)); K = K.map((x) => x * kk);
-  const pull = [0, 1, 2, 3].map((i) => on * P0[i][i] * sp(all[i]) * Math.abs(Math.tanh(all[4 + i]))), extra = { P: pull, h: pull.map((x, i) => x * Math.tanh(all[4 + i]) * Math.sqrt(w.cov[i][i])) };
-  const m = solve(w, mu, P0, wide, o, K, t0, extra, 30);
+  let m = p, kk = 1;
+  if (reweight) {
+    const z3 = [0, 1, 2].map((i) => clamp((p.z[i] - mid[i]) / Math.sqrt(w.cov[i][i]), -3, 3));
+    const [each, all] = attend(w, o.map((r, i) => {
+      const e = clamp((r.y - r.bias - timeAt(r.d, p.z, t0)[0]) * 20, -4, 4); let dl = 0; for (let j = 0; j < n; j++) dl += K[i * n + j] * p.a[j];
+      return [r.d - 7.6, ...[0, 1, 2, 3, 4].map((f) => +(f === r.f)), r.a, Math.sqrt(r.a), e, Math.abs(e), clamp(dl * 20, -4, 4), g, +(r.a < 0.17), +(r.a < 0.08), Math.log(n), ...z3];
+    }));
+    // The network may doubt a slow race, never a recent fast one: nobody runs faster than they can, so a result ahead of the curve keeps its full say.
+    const real = o.map((r) => r.a * 365 <= w.trust && r.y - r.bias < timeAt(r.d, p.z, t0)[0]);
+    o = o.map((r, i) => ({ ...r, s: r.s * Math.exp(on * clamp(each[i][0], -2, real[i] ? 0 : 2)), lam: r.lam * Math.exp(on * clamp(each[i][1], -2, 2)), bias: r.bias + 0.05 * on * Math.tanh(each[i][2]) }));
+    kk = Math.exp(on * clamp(all[8], -1.5, 1.5)); K = K.map((x) => x * kk);
+    const pull = [0, 1, 2, 3].map((i) => on * P0[i][i] * sp(all[i]) * Math.abs(Math.tanh(all[4 + i]))), extra = { P: pull, h: pull.map((x, i) => x * Math.tanh(all[4 + i]) * Math.sqrt(w.cov[i][i])) };
+    m = solve(w, mu, P0, wide, o, K, t0, extra, 30);
+  }
 
   const known = new Map();
   const at = (d, f) => { // [location, spread, 1 / slowdown] in ln seconds
@@ -167,8 +179,8 @@ export function fitRaces(w, results, male) {
 const fin = (x) => typeof x === 'number' && Number.isFinite(x);
 const vec = (v, n, lo, hi) => Array.isArray(v) && v.length === n && v.every((x) => fin(x) && x >= lo && x <= hi);
 const layer = (l, i, o) => !!l && vec(l.b, o, -1e6, 1e6) && Array.isArray(l.w) && l.w.length === o && l.w.every((r) => vec(r, i, -1e6, 1e6));
-/** What is wrong with the weights, or null. */
-export function racesProblem(w) {
+/** What is wrong with the weights, or null. prior: only the curve and its spread are needed, as fitRacePrior reads them. */
+export function racesProblem(w, prior = false) {
   if (!w || !Array.isArray(w.mu) || w.mu.length !== 2 || !w.mu.every((r) => vec(r, P, -4, 9) && r[0] > 0 && r[0] < 2.3)) return 'mu: 2 rows (women, men) of 4 curve numbers';
   if (!(Array.isArray(w.cov) && w.cov.length === P && w.cov.every((r, i) => vec(r, P, -4, 4) && r[i] > 1e-6 && r.every((x, j) => Math.abs(x - w.cov[j]?.[i]) < 1e-9)))) return 'cov: a symmetric 4 x 4 covariance matrix';
   const L = cholesky(Float64Array.from(w.cov.flat()), P); if ([0, 1, 2, 3].some((i) => !(L[i * P + i] > 1e-6))) return 'cov must be positive definite';
@@ -176,6 +188,7 @@ export function racesProblem(w) {
   if (!vec(w.near, 2, 0, 5) || w.near[0] > 0.5 || w.near[1] < 0.05) return 'near: the size (at most 0.5) and width (at least 0.05) of a strength';
   if (!(fin(w.rate) && w.rate >= 0.1 && w.rate <= 50) || !(fin(w.bend) && Math.abs(w.bend) <= 0.2) || !(fin(w.best) && w.best > 0 && w.best <= 1) || !(fin(w.trust) && w.trust >= 0 && w.trust <= 731) || !(fin(w.grace) && w.grace >= 0 && w.grace <= 0.1) || !(fin(w.reach) && w.reach >= 1 && w.reach <= 10) || !(vec(w.gate, 2, 0, 10) && w.gate[1] > 0)) return 'rate, bend, best, trust, grace, reach or gate is out of range';
   if (w.room !== undefined && !(vec(w.room, 3, 0, 731) && w.room[0] <= 1 && w.room[2] >= 0.1)) return 'room: how much faster than a lone PR, for how many days, and how far along the curve';
+  if (prior) return null;
   const t = w.att, h = t?.inp?.b?.length;
   if (!(t && fin(t.u) && t.u > 0 && t.u <= 1 && h > 0 && h <= 128 && Number.isInteger(t.heads) && t.heads > 0 && h % t.heads === 0 && Array.isArray(t.blocks) && t.blocks.length >= 1 && t.blocks.length <= 4)) return 'att: 1 to 4 attention blocks up to 128 wide';
   const norm = (l) => vec(l?.w, h, -1e6, 1e6) && vec(l?.b, h, -1e6, 1e6);

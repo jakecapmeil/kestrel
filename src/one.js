@@ -1,4 +1,4 @@
-// Kestrel One: one front door for every distance from 55 m to the marathon. It answers with whatever tests best on the evidence it has.
+// Kestrel Lift-1.0: one front door for every distance from 55 m to the marathon. It answers with whatever tests best on the evidence it has.
 //   races only         the race curve (racefit.js). From 5K up, road results move it toward the head's curve, by the share of them that are road
 //   runs, no races     Curve Hover up to the half, the training-load curve at the marathon, a ramp between
 //   races and runs     the race curve up to the mile (nothing has tested training data there); from 5K, HEAD parts the head's curve and
@@ -6,6 +6,7 @@
 // With a race to go on it gives two times: `fit`, what the runner could run with nothing going wrong, and `sec`, the middle of the races
 // they would actually run. `lo` and `hi` hold 80% of those races. The head's encoders never receive a query distance, finish time or event.
 import { fitCurve, loadCurve, logTime, curveProblem, describe } from './curve.js';
+import { filterProblem, fitFilter } from './filter.js';
 import { hover, hoverProblem } from './hover.js';
 import { fitRaces, racesProblem } from './racefit.js';
 
@@ -126,6 +127,7 @@ export function fitOne(w, log = {}) {
       return x && y ? bothWays(x, y) : null;
     } };
   }
+  if (w.filter) return fitFilter(w, log);
   const head = fitHead(w, log);
   return w.races || w.hover ? mix(w, log, head) : head;
 }
@@ -223,6 +225,7 @@ export function oneForecast(weights, log, event, sex) {
 
 // Validate both embedded encoders and the exact shapes consumed by oneState.
 export function oneProblem(w) {
+  if (w?.filter) return filterProblem(w);
   for (const [key, kind] of [['race', 'speed-curve'], ['load', 'load-curve']]) {
     const enc = w?.[key];
     if (enc?.mu?.[0]?.length !== 4) return `weights.${key} needs four curve coordinates`;

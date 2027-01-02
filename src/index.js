@@ -10,7 +10,7 @@
 import { authUser, AuthError } from './auth.js';
 import { OPENAI_MCP, OPENAI_SCOPE, openaiOAuth, openaiConsent, openaiChallenge, openaiPerson, openaiConnections, disconnectOpenai, expireOpenai, readBoundedBody } from './openai-connector.js';
 import { EVENT, EVENTS, parseTime } from './events.js';
-import { BUILTIN, DEFAULTS, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, courseSlot, PLATFORM_NAME, predictEvent, hoverPredict, marathonAny, modelSet, fits, tasksOf, adultRunner, toCourse, validateModel, ModelError, MAX_MODEL_BYTES } from './models.js';
+import { BUILTIN, DEFAULTS, currentId, formerId, TASKS, KINDS, PURPOSES, SLOT_EVENTS, slotPurpose, courseSlot, PLATFORM_NAME, predictEvent, hoverPredict, marathonAny, modelSet, fits, tasksOf, adultRunner, toCourse, validateModel, ModelError, MAX_MODEL_BYTES } from './models.js';
 import { PLANS, plansOf, rankOf, milesOfRank, rankForMiles, libraryRank, validateTeamPlans, expandPlanSpec, PlanFormatError, levelByMiles, scaleLevel, setPlanCell, addLevel, removeLevel } from './train/plans.js';
 import { getLog, sessionsOf, setRunTag, addCustomTag, removeCustomTag, saveDay, setDayTrack, libraryMeta, setFiveK, fiveKFor, setPrs, getPrs, LogError } from './train/log.js';
 import { WORKOUTS, WORKOUT_GROUPS, workoutGroup, workoutTargets, personalWorkout } from './train/workouts.js';
@@ -47,6 +47,7 @@ import { loadRouter, route as sortMessage } from './train/windhover.js';
 import { hoverLog } from './train/hoverlog.js';
 import { huggingfaceProblem } from './publish.js';
 import { oneForecast } from './one.js';
+import { filterSize } from './filter.js';
 import { TrackError, prefsOf, cleanPrefs, trackMeta, xtrainView, saveXtrain, deleteXtrain, foodView, saveFood, deleteFood, recentFoods, goalsView, saveGoal, deleteGoal, goalFromProfile, setGoals, deleteGoalForCoach } from './train/tracking.js';
 import { shareOf, cleanShare, ShareError, exportDataset } from './train/dataset.js';
 import { getDays, rolesOf } from './train/log.js';
@@ -137,8 +138,8 @@ async function meView(db, me) {
     profile: settingsOf(me).profile || {},
     prefs: prefsOf(settingsOf(me)),
     modules: modulesFor(me, teams),
-    models: { ...DEFAULTS, ...Object.fromEntries(Object.entries(settingsOf(me).models || {}).filter(([k]) => TASKS[k])) },
-    event_models: settingsOf(me).event_models || {},
+    models: { ...DEFAULTS, ...Object.fromEntries(Object.entries(settingsOf(me).models || {}).filter(([k]) => TASKS[k]).map(([k, id]) => [k, currentId(id)])) },
+    event_models: Object.fromEntries(Object.entries(settingsOf(me).event_models || {}).map(([k, id]) => [k, currentId(id)])),
     data_share: shareOf(settingsOf(me)),
     ai_tasks: settingsOf(me).ai_tasks || {},
     // What powers Kestrel AI on this account: the choice and which providers have a key saved (never the key).
@@ -226,7 +227,7 @@ async function updateMe(db, me, b) {
       if (!TASKS[task]) throw new BadRequest(`Unknown task ${task}.`);
       // An empty pick, or the default itself, is not stored: the athlete follows the default when it changes.
       // (`course` has none, so empty puts every course back on its catalogue factor.)
-      if (!id || id === DEFAULTS[task]) { delete models[task]; continue; }
+      if (!id || currentId(id) === DEFAULTS[task]) { delete models[task]; continue; }
       const m = await findModel(db, me.id, String(id));
       if (!m) throw new BadRequest('That model does not exist or is private.');
       if (!fits(m, task)) throw new BadRequest(`${m.name} is a ${m.task} model, not ${task}.`);
@@ -1261,6 +1262,7 @@ const pub = (m) => ({
 });
 
 async function findModel(db, viewerId, id) {
+  id = currentId(id);
   const b = BUILTIN.find((m) => m.id === id);
   if (b) return b;
   const row = await db.prepare('SELECT m.*, p.name AS owner FROM models m JOIN people p ON p.id = m.owner_id WHERE m.id = ?').bind(id).first();
@@ -1276,8 +1278,8 @@ async function usedBy(db, id, task) {
   const r = await db.prepare(
     `SELECT COUNT(*) AS n FROM people p WHERE p.age_ok = 1 AND (
        COALESCE(json_extract(p.settings, '$.models.${task}'), ?) = ?
-       OR EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(p.settings, '$.event_models'), '{}')) j WHERE j.value = ?))`
-  ).bind(DEFAULTS[task] ?? '', id, id).first();
+       OR EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(p.settings, '$.event_models'), '{}')) j WHERE j.value IN (?, ?)))`
+  ).bind(DEFAULTS[task] ?? '', id, id, formerId(id)).first();
   return r?.n || 0;
 }
 
@@ -1426,7 +1428,7 @@ async function apiPredict(db, viewerId, b) {
     return { model: model.id, decision: sortMessage(loadRouter(model), text) };
   }
   if (model.task === 'coach') throw new BadRequest('That is a language model, not a predictor. Run it with Ollama or LM Studio and choose it as your coach in the Lab under Providers.');
-  // Kestrel One asked only for the marathon from a training log answers like any marathon model.
+  // Kestrel Lift-1.0 asked only for the marathon from a training log answers like any marathon model.
   if (model.task === 'marathon' || (model.kind === 'unified-curve' && task === 'marathon' && !b.model && !b.my_log && !b.runs && !(b.prs || []).length)) {
     const days = (Array.isArray(b.training) ? b.training : []).slice(0, 400).map((d) => ({ date: str(d?.date, 10), miles: Number(d?.miles) || 0, minutes: Number(d?.minutes) || 0 }));
     const today = isDate(b.today) ? b.today : todayInTz();
@@ -1493,6 +1495,8 @@ async function logPrediction(db, viewerId, model, ev, prs, b, today) {
     // A watch workout on a race day must not count the same performance again as training.
     const raceDays = new Set(log.races.map((r) => r.days));
     log.runs = adult || !log.races.length ? log.runs.filter((r) => !raceDays.has(r.days)) : [];
+    // The filter also reads age and the time of year. The other One is left exactly as it was tested.
+    if (model.weights.filter) log = { ...log, age, day: Math.round((Date.parse(today) - Date.parse(today.slice(0, 4) + '-01-01')) / 864e5) + 1 };
     const r = oneForecast(model.weights, log, ev, sex);
     const result = { model: model.id, event: ev.key };
     if (!r) return { ...result, prediction: null, note: 'Enter a prior result from the last two years or supply a log with at least 15 running days in the last 16 weeks and a usable run of 3 km or more.' };
@@ -2339,8 +2343,8 @@ async function route(request, env, url) {
     const parent = m.base_model ? await findModel(db, viewer?.id, m.base_model) : null;
     const { results } = await db.prepare(
       `SELECT m.id, m.slug, m.name, m.version, m.kind, m.task, m.license, m.description, m.base_model, m.visibility, m.size, m.downloads, m.owner_id, m.created_at, m.source_url, p.name AS owner
-       FROM models m JOIN people p ON p.id = m.owner_id WHERE m.base_model = ? AND (m.visibility = 'public' OR m.owner_id = ?) ORDER BY m.created_at DESC LIMIT 50`
-    ).bind(m.id, viewer?.id || '').all();
+       FROM models m JOIN people p ON p.id = m.owner_id WHERE m.base_model IN (?, ?) AND (m.visibility = 'public' OR m.owner_id = ?) ORDER BY m.created_at DESC LIMIT 50`
+    ).bind(m.id, formerId(m.id), viewer?.id || '').all();
     return json({ parent: parent ? pub(parent) : null, external_parent: !parent && m.base_model ? m.base_model : '', children: results.map(pub) });
   }
   if (path === '/api/lab/models' && method === 'GET') return json({ models: await listModels(db, viewer?.id, { task: str(q.get('task'), 20), q: str(q.get('q'), 60) }) });
@@ -3088,6 +3092,7 @@ function weightsSummary(m) {
   if (m.kind === 'speed-curve') return { 'curve numbers': w.mu[0].length, 'encoder size': w.enc?.tok?.[1]?.b.length || 0 };
   if (m.kind === 'curve-hover') return { 'curve numbers': w.fit.mu[0].length, trees: Object.values(w.trees).reduce((a, t) => a + t.trees.length, 0), 'weeks of log': 40 };
   if (m.kind === 'load-curve') return { 'curve numbers': w.mu[0].length, 'weeks of load': 26, 'recurrent size': w.inp.b.length };
+  if (m.kind === 'unified-curve' && w.filter) return { numbers: filterSize(w.filter), rounds: 3, surfaces: 5, distances: 12 };
   if (m.kind === 'unified-curve') return { 'curve numbers': 4, 'weeks of load': 26, 'adjustment networks': w.heads.length, ...(w.races ? { 'race network width': w.races.att.inp.b.length } : {}) };
   if (m.kind === 'router') return { 'phrase length': '1 to 4 words', cards: w.cards.length, answers: w.answers.length, threshold: Math.round(w.threshold * 1000) / 1000 };
   if (m.kind === 'riegel') return { exponent: w.exponent, sd: w.sd };

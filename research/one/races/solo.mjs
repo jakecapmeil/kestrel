@@ -1,6 +1,6 @@
 // What if the app knows one or two of a runner's PRs and nothing else?   node solo.mjs <v3 dir> 0 .015,365,.5 ...   (each a w.room to try; 0 for none)
 import { readFileSync } from 'node:fs'; import { fitRaces } from '../../../src/racefit.js';
-const dir=process.argv[2], w=JSON.parse(readFileSync(new URL('../../../models/kestrel-one.json', import.meta.url))).weights.races, R=JSON.parse(readFileSync(dir+'/dev.rows.json')),Y=JSON.parse(readFileSync(dir+'/dev.y.json')),S=['xc','track','indoor','road','steeple'];
+const dir=process.argv[2], w=JSON.parse(readFileSync(new URL('../../../models/kestrel-lift-1.0.json', import.meta.url))).weights.races, R=JSON.parse(readFileSync(dir+'/dev.rows.json')),Y=JSON.parse(readFileSync(dir+'/dev.y.json')),S=['xc','track','indoor','road','steeple'];
 const med=(a)=>[...a].sort((x,y)=>x-y)[a.length>>1],P=(x)=>(100*x).toFixed(2).padStart(6);
 for(const t of process.argv.slice(3)){ const W={...w,room:t==='0'?undefined:t.split(',').map(Number)}, o={};
  R.forEach((r,i)=>{ if(r.h.length<4||r.surf===4||i%2) return; const y=Math.exp(Y[i]);

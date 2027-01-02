@@ -1,7 +1,7 @@
 // Read one athlete as JSON on stdin. This research command needs no server.
 import { readFileSync } from 'node:fs';
 import { fitOne } from '../../src/one.js';
-import model from '../../models/kestrel-one.json' with { type:'json' };
+import model from '../../models/kestrel-lift-1.0.json' with { type:'json' };
 import { describe } from '../../src/curve.js';
 
 const { races, runs, sex, ageGroup, distances = [800,1609.344,5000,10000,21097.5,42195], surface = 'road' } = JSON.parse(readFileSync(0,'utf8'));

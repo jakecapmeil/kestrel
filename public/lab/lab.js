@@ -106,6 +106,17 @@ function md(text) {
 }
 
 function builtinReadme(m) {
+  if (m.slug === 'kestrel-soar-1.0' || m.id === 'kestrel/kestrel-soar-1.0') return [
+    m.description,
+    '**How it works**',
+    'It starts from the race curve, keeps an estimate of the runner, and checks that estimate against every race and workout three times. Each one says how far to move the estimate and how sure it is. Old evidence counts less, and repeats stop adding up.',
+    '**What we tested**',
+    'On 20,000 UK race results it had never seen, its error was 4.91% against 5.08% for Kestrel Lift-1.0. At a distance the runner had not raced in two years it was 6.84% against 7.46%. On 2,440 marathon-length days read from training alone it was 7.39% against 7.69%.',
+    '**Limits**',
+    'Kestrel Lift-1.0 is better at 10 km (4.47% against 4.76%), and on good days when a watch gives heart rate but no splits. Marathons of four hours and up come out about 9% too fast from training alone. Watch logs are untested on teenagers.',
+    m.trained_on,
+    `[Results and limits](${SOURCE}/models/README.md) · ${m.license}`,
+  ].join('\n\n');
   if (m.kind === 'unified-curve') return [
     m.description,
     '**How it works**',
@@ -179,7 +190,7 @@ async function viewLab() {
       <h2>Model kinds</h2>
       <dl class="lab-kv">
         <dt>Speed-curve</dt><dd>One curve of speed against time for each runner, fitted to all their results. A longer race never comes out at a faster pace.</dd>
-        <dt>Unified-curve</dt><dd><a href="#/m/kestrel%2Fkestrel-one/try">Kestrel One</a>, the default for race times and the marathon. It reads races, training or both and answers every distance from the sprints to the marathon, with what you could run on a good day and what a typical race would be.</dd>
+        <dt>Unified-curve</dt><dd><a href="#/m/kestrel%2Fkestrel-lift-1.0/try">Kestrel Lift-1.0</a>, the default for race times and the marathon. It reads races, training or both and answers every distance from the sprints to the marathon, with what you could run on a good day and what a typical race would be. <a href="#/m/kestrel%2Fkestrel-soar-1.0/try">Kestrel Soar-1.0</a> does the same with one network that reads races and training together.</dd>
         <dt>Curve-hover</dt><dd>One front door for whatever you have. Races only: the Kestrel Curve. Runs too: one curve fitted to both, which says how much each was trusted.</dd>
         <dt>Load-curve</dt><dd>The same kind of curve for the marathon, from training days and 26 weeks of load.</dd>
         <dt>Router</dt><dd>Sorts chat questions: a card with your numbers, or the coach. One part picks the card, the other can only rule cards out.</dd>
@@ -737,7 +748,7 @@ A model is one JSON file:
 - \`lite-trees\`: gradient-boosted trees over KestrelPredict-Lite's 21 features (race). Use this to fine-tune Lite.
 - \`short-pairs\`: one log-log line per event pair (short).
 - \`marathon-trees\`: trees over 15 training features (marathon).
-- \`unified-curve\` (race, short and marathon): Kestrel One, the default for every race. Call it with earlier PRs, dated runs or both. Use \`marathon\` as the event for a marathon. \`sec\` is a typical race, \`fit\` is what the runner could run on a good day, \`lo\` and \`hi\` hold 80% of races. The response includes all distances.
+- \`unified-curve\` (race, short and marathon): Kestrel Lift-1.0, the default for every race. Call it with earlier PRs, dated runs or both. Use \`marathon\` as the event for a marathon. \`sec\` is a typical race, \`fit\` is what the runner could run on a good day, \`lo\` and \`hi\` hold 80% of races. The response includes all distances.
 - \`speed-curve\` (race) and \`load-curve\` (marathon): one speed-duration curve per runner. Add \`"date"\` to each PR and it knows how old they are; with a \`"sex"\`, the answer includes the curve.
 - \`router\` (task \`route\`): sorts chat questions. Send \`"text"\` instead of PRs.
 - \`llm\` (task \`coach\`): a card for an open-weight language model. It points at weights on Hugging Face or Ollama and holds the tier (lite, standard, pro), parameters, memory needed, licence and eval scores. It is never used for a prediction.

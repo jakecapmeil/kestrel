@@ -1,6 +1,6 @@
-// Kestrel One's race curve (src/racefit.js) and what the app makes of it. Every runner here is made up.
+// Kestrel Lift-1.0's race curve (src/racefit.js) and what the app makes of it. Every runner here is made up.
 import assert from 'node:assert/strict';
-import one from '../models/kestrel-one.json' with { type: 'json' };
+import one from '../models/kestrel-lift-1.0.json' with { type: 'json' };
 import cases from './race-cases.json' with { type: 'json' };
 import { fitRaces, racesProblem } from '../src/racefit.js';
 import { modelSet } from '../src/models.js';

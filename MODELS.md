@@ -118,7 +118,9 @@ Limits: as above, with `b` up to 1, `t` up to 50 and `age` up to 3.
 
 ### `unified-curve` (tasks `race`, `short` and `marathon`)
 
-[Kestrel One](research/one/USAGE.md) is the default for sprints, race times and the marathon ([how it works](research/one/races/README.md), [how it weighs races against training](research/one/V2.md)). An earlier performance at the requested distance is usable evidence in a forecast. The Workbench hides the target PR during evaluation.
+[Kestrel Lift-1.0](research/one/USAGE.md) is the default for sprints, race times and the marathon ([how it works](research/one/races/README.md), [how it weighs races against training](research/one/V2.md)). An earlier performance at the requested distance is usable evidence in a forecast. The Workbench hides the target PR during evaluation.
+
+[Kestrel Soar-1.0](models/README.md) is the other one: a single network that reads races and training together. It is not the default. It had the lower average error on two sets of results scored once, and Lift is better at 10 km.
 
 A prediction can carry two times: `sec`, the middle of what race day tends to bring, and `fit`, what the runner can do when nothing goes wrong. `lo` and `hi` are an 80% range around `sec`.
 

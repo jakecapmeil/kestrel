@@ -8,7 +8,8 @@
 //   speed-curve     race      Kestrel Curve format: one speed-duration curve per runner (src/curve.js), fitted to all their results.
 //   curve-hover     race      Curve Hover format (src/hover.js): the Kestrel Curve when there are only races, one fit of races and runs when there is a log.
 //   load-curve      marathon  the same kind of curve from training days plus 26 weeks of load.
-//   unified-curve   race      Kestrel One (src/one.js): races, runs or both, for every distance from the sprints to the marathon.
+//   unified-curve   race      Kestrel Lift-1.0 (src/one.js): races, runs or both, for every distance from the sprints to the marathon.
+//                             With weights.filter it is one network for all of that (src/filter.js).
 //   router          route     Windhover format (src/train/windhover.js): which questions a card can answer.
 //   riegel          race | short   t2 = t1 * (d2/d1)^exponent from the nearest PR, with a log-SD for the range.
 //
@@ -24,7 +25,8 @@ import TANDA from '../models/tanda-2011.json' with { type: 'json' };
 import VC_FLAT from '../models/vc-flat-factor.json' with { type: 'json' };
 import CURVE from '../models/kestrel-curve.json' with { type: 'json' };
 import CURVE_MARATHON from '../models/kestrel-curve-marathon.json' with { type: 'json' };
-import ONE from '../models/kestrel-one.json' with { type: 'json' };
+import ONE from '../models/kestrel-lift-1.0.json' with { type: 'json' };
+import ONE_NEXT from '../models/kestrel-soar-1.0.json' with { type: 'json' };
 import HOVER from '../models/curve-hover.json' with { type: 'json' };
 import WINDHOVER from '../models/windhover.json' with { type: 'json' };
 import { fitCurve, loadCurve, describe, speedScore, curveProblem } from './curve.js';
@@ -35,10 +37,10 @@ import { routerProblem } from './train/windhover.js';
 // The platform's name, in one place. Server text uses it directly; /api/config hands it to the browser.
 export const PLATFORM_NAME = 'Kestrel Lab';
 
-// Kestrel One carries Curve Hover's weights inside it, so a download of One is complete on its own.
+// Kestrel Lift-1.0 carries Curve Hover's weights inside it, so a download of Lift is complete on its own.
 const ONE_FULL = { ...ONE, weights: { ...ONE.weights, hover: HOVER.weights } };
 
-export const BUILTIN = [CURVE, CURVE_MARATHON, ONE_FULL, HOVER, LITE, SHORT, MARATHON, RIEGEL, VDOT, TANDA, VC_FLAT, WINDHOVER].map((m) => ({ ...m, id: `kestrel/${m.slug}`, builtin: true }));
+export const BUILTIN = [CURVE, CURVE_MARATHON, ONE_FULL, ONE_NEXT, HOVER, LITE, SHORT, MARATHON, RIEGEL, VDOT, TANDA, VC_FLAT, WINDHOVER].map((m) => ({ ...m, id: `kestrel/${m.slug}`, builtin: true }));
 
 
 // PURPOSES are the places in the app where a model does a job. A published model declares exactly one (its `task`),
@@ -58,9 +60,9 @@ export const PURPOSES = {
 export const TASKS = Object.fromEntries(Object.entries(PURPOSES).filter(([, p]) => p.model).map(([k, p]) => [k, p.label]));
 // No default for `course`: a course with no model keeps its catalogue factor (Van Cortlandt 1.055, other cross-country 1.025).
 export const DEFAULTS = {
-  race: 'kestrel/kestrel-one', short: 'kestrel/kestrel-one', marathon: 'kestrel/kestrel-one',
+  race: 'kestrel/kestrel-lift-1.0', short: 'kestrel/kestrel-lift-1.0', marathon: 'kestrel/kestrel-lift-1.0',
 };
-// Curve Hover, and so Kestrel One's reading of watch logs, was tested on adults only. A school-age runner's easy days read as lost
+// Curve Hover, and so Kestrel Lift-1.0's reading of watch logs, was tested on adults only. A school-age runner's easy days read as lost
 // fitness, so their training does not move race estimates, and an unknown age counts as school age.
 export function adultRunner(person) {
   let born = null;
@@ -68,7 +70,7 @@ export function adultRunner(person) {
   if (person?.class_year === 'Adult' || person?.class_year === 'College') return true;
   return !person?.class_year && born != null && new Date().getFullYear() - born >= 19;
 }
-// The purposes a model can be picked for: its own, and every prediction for Kestrel One, which covers every distance.
+// The purposes a model can be picked for: its own, and every prediction for Kestrel Lift-1.0, which covers every distance.
 export const tasksOf = (m) => (m.kind === 'unified-curve' ? ['race', 'short', 'marathon'] : [m.task]);
 export const fits = (m, task) => tasksOf(m).includes(task);
 // Slots: a purpose can also be overridden per event, so an athlete can run the 5K on one model and the 1600 on
@@ -386,15 +388,15 @@ export function loadCurvePredict(w, training, today, sex = '', age = 3) {
   if (!f) return null;
   // Weeks before the log begins are unknown, not zero.
   const span = Math.max(112, ...byDay.keys());
-  const r = bothSexes((male) => sound(loadCurve(w, days, male, age, span)), sex);
+  const r = bothSexes((male) => sound(w.filter ? fitOne(w, { runs: days.map((d) => ({ m: d.km * 1000, sec: d.min * 60, days: d.off })), male })?.predict(42195, 'road') : loadCurve(w, days, male, age, span)), sex);
   return r && { sec: r.sec, lo: r.lo, hi: r.hi, feats: f, run_days: recent.filter((d) => d.km >= 1).length };
 }
 
 // Every marathon model behind one call.
 export function marathonAny(model, training, today, sex = '') {
   if (model.kind === 'tanda') return tandaPredict(model.weights, training, today);
-  // From a training log alone, Kestrel One's marathon is its load encoder.
-  if (model.kind === 'unified-curve') return loadCurvePredict(model.weights.load, training, today, sex);
+  // From a training log alone, Kestrel Lift-1.0's marathon is its load encoder, or its one network where it has no encoders.
+  if (model.kind === 'unified-curve') return loadCurvePredict(model.weights.filter ? model.weights : model.weights.load, training, today, sex);
   if (model.kind === 'load-curve') return loadCurvePredict(model.weights, training, today, sex);
   return marathonPredict(model.weights, training, today);
 }
@@ -660,6 +662,10 @@ export function validateModel(m) {
 // The built-in Short model's events, used for event keys whatever model is picked.
 export const SHORT_METERS = SHORT.weights.events;
 const BY_ID = new Map(BUILTIN.map((m) => [m.id, m]));
+// Models that were renamed: saved picks, old links and API calls keep working under the old id.
+export const RENAMED = { 'kestrel/kestrel-one': 'kestrel/kestrel-lift-1.0' };
+export const currentId = (id) => (Object.hasOwn(RENAMED, id) ? RENAMED[id] : id);
+export const formerId = (id) => Object.keys(RENAMED).find((k) => RENAMED[k] === id) ?? id;
 
 // A short-model event key for a result of m metres (1600 and 3200 are scaled to the mile and 3000).
 function shortSourceIn(events, m, sec) {
@@ -716,7 +722,7 @@ export function modelSet(picked = {}, sex = '') {
     return a && b ? bothWays(a, b) : null;
   };
 
-  // Only Kestrel One reads sprints and steeplechases as evidence for other distances. The rest get the results from 400 m up.
+  // Only Kestrel Lift and Soar read sprints and steeplechases as evidence for other distances. The rest get the results from 400 m up.
   const long = new WeakMap();
   const longOnly = (results) => { if (!long.has(results)) long.set(results, results.some((r) => r.steeple || r.m < 400) ? results.filter((r) => !r.steeple && r.m >= 400) : results); return long.get(results); };
 
@@ -778,7 +784,7 @@ export function modelSet(picked = {}, sex = '') {
   // and a 0-100 score (the predicted 5K speed as a share of the world record's). Needs the sex the curve is for.
   // With `line`, also the time and 80% range at distances from 400 m to the half marathon, to draw it.
   function curveNumbers(results, line = false) {
-    const curveModel = race.kind === 'speed-curve' ? race : race.kind === 'unified-curve' ? { weights: race.weights.race } : race.kind === 'curve-hover' ? CURVE : null;
+    const curveModel = race.kind === 'speed-curve' ? race : race.kind === 'unified-curve' ? { weights: race.weights.race || CURVE.weights } : race.kind === 'curve-hover' ? CURVE : null;
     if (!curveModel || !sex || !results?.length) return null;
     const male = sex === 'm' ? 1 : 0;
     const shape = (race.kind === 'unified-curve' && logFit(race, results)[0]?.shape) || curveOf(curveModel, longOnly(results), male);
@@ -822,6 +828,7 @@ export function modelSet(picked = {}, sex = '') {
 
 // One model by id for a purpose, for this viewer (private models count only for their owner), or null.
 async function resolveModel(db, personId, id, task) {
+  id = currentId(id);
   const eligible = (m) => (fits(m, task) ? m : null);
   if (BY_ID.has(id)) return eligible(BY_ID.get(id));
   const row = await db.prepare("SELECT body, task FROM models WHERE id = ? AND (visibility = 'public' OR owner_id = ?)").bind(id, personId).first();
@@ -837,7 +844,7 @@ export async function pickedModels(db, personId, settingsJson) {
   const picked = settings.models || {};
   const out = {};
   for (const task of Object.keys(TASKS)) {
-    const id = picked[task];
+    const id = currentId(picked[task]);
     if (!id || id === DEFAULTS[task]) continue;
     const m = await resolveModel(db, personId, id, task);
     if (m) out[task] = m;

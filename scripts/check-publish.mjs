@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import worker from '../src/index.js';
 import { BUILTIN, modelSet, pickedModels, validateModel, DEFAULTS } from '../src/models.js';
 import { huggingfaceProblem } from '../src/publish.js';
-import oneFile from '../models/kestrel-one.json' with { type: 'json' };
+import oneFile from '../models/kestrel-lift-1.0.json' with { type: 'json' };
 
 const mine = (weights, extra = {}) => ({ owner_id: 'me', weights, ...extra });
 const own = { exponent: 1.0777, sd: 0.05 };
@@ -83,6 +83,8 @@ r = await call('me', 'PUT', '/api/me', { models: { race: '', marathon: DEFAULTS.
 assert.equal(r.body.models.race, DEFAULTS.race);
 assert.equal(r.body.models.marathon, DEFAULTS.marathon);
 assert.ok(!('race' in stored().models) && !('marathon' in stored().models), 'the default was pinned');
+r = await call('me', 'PUT', '/api/me', { models: { race: 'kestrel/kestrel-one' }, event_models: { 'race:5K': 'kestrel/kestrel-one' } });
+assert.ok(!('race' in stored().models) && r.body.event_models['race:5K'] === DEFAULTS.race, 'the old name of the default was not followed');
 r = await call('me', 'PUT', '/api/me', { models: { marathon: 'kestrel/kestrel-curve' } });
 assert.equal(r.status, 400, 'a race model was accepted for the marathon');
 
